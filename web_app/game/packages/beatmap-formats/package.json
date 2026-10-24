@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "gen:pool": "node scripts/gen-pool.mjs"
   },
   "dependencies": {
     "@airhythm/shared": "workspace:*",

@@ -9,6 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@airhythm/shared": "workspace:*"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261003.1",
     "typescript": "7.0.2",

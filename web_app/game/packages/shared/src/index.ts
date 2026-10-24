@@ -6,4 +6,5 @@ export * from "./beatmap.js";
 export * from "./canonical.js";
 export * from "./rank.js";
 export * from "./server-time.js";
+export * from "./protocol.js";
 export * from "./multiplayer/seed.js";

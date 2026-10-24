@@ -9,3 +9,14 @@ class_name = "CounterDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CounterDO"]
+
+# W4 T5 — the Room DO is declared here (namespace-only use in index.ts; T7 adds
+# `export { RoomDO }`). A Worker cannot use both `migrations` and the newer
+# `exports` table — this append keeps the legacy path; do NOT migrate the file.
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "RoomDO"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RoomDO"]

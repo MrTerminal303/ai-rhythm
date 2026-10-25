@@ -15,7 +15,7 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, RESULT_ADVANCE_MS } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
 import { ensureSchema, matchSeedHex, mintMatchSeed, type RoomRow } from "./room/schema.js";
 import type { RoomState } from "./room/state.js";
@@ -27,6 +27,9 @@ import {
 import { recipients } from "./room/broadcast.js";
 import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
+import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
+import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
+import { reconcilePhase, type ReconcileEffect } from "./room/reconcile.js";
 
 /** sha256 over the stableJson encoding of an EMPTY decision log — the
  *  pre-start forfeit's replayHash (spec §5.6: a fixed constant, "[]"). */
@@ -83,6 +86,22 @@ export class RoomDO extends DurableObject<unknown> {
     const mine = this.ops.then(() => op());
     this.ops = mine.catch(() => {}); // the shared chain recovers
     return mine;
+  }
+
+  /** W4 T9 — per-socket rejection accounting (shared by admission stage 1 and
+   *  parse stage 3; the socket closes at MAX_REJECTIONS). Keyed by socket id —
+   *  a session-scoped bound; the entry drops on close. */
+  private readonly rejections = new Map<string, number>();
+
+  /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
+  private rejectFrame(socket: FakeSocketLike, code: "bad_batch" | "unknown_type"): void {
+    const n = (this.rejections.get(socket.id) ?? 0) + 1;
+    this.rejections.set(socket.id, n);
+    socket.send(JSON.stringify({ type: "error", code }));
+    if (rejectionExceeded(n)) {
+      this.rejections.delete(socket.id);
+      socket.close(4008, "too many malformed frames");
+    }
   }
 
   /** The DO's own clock — server time, never the client's. */
@@ -178,31 +197,18 @@ export class RoomDO extends DurableObject<unknown> {
 
   override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const socket = asSocket(ws);
-    let raw: string;
-    if (typeof message === "string") raw = message;
-    else {
-      // ponytail: binary frames are out of W4 scope (spec §5.3 "Skipped").
-      // A binary frame here is malformed for the text-only contract — refuse.
-      raw = "";
-    }
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      // malformed JSON: the socket stays open; no mutation, no error frame
-      // (the closed error set has no "bad_json" — unknown payloads are
-      // dropped until T9's rejections counter counts them)
-      return Promise.resolve();
-    }
-    // Serialized chain: inbound message handlers are the platform's void
-    // callbacks, so a rejection must surface through `reportSafely` — the
-    // .catch() path that can never reject itself (T11's dependency).
-    return this.enqueue(() => this.handleMessage(socket, msg, raw)).catch((e) => {
+    // W4 T9: NO pre-parse here. The raw frame (a string — or an ArrayBuffer,
+    // refused at stage 1, never string-converted) flows through the 5-stage
+    // pipeline inside the serialized queue.
+    return this.enqueue(() => this.handleMessage(socket, message)).catch((e) => {
       this.reportSafely("webSocketMessage", e);
     });
   }
 
   override webSocketClose(ws: WebSocket): void {
+    // W4 T9 — the rejection counter is session-scoped: drop the entry on
+    // close so the map cannot grow across sockets.
+    this.rejections.delete(asSocket(ws).id);
     // Serialized close handler: the void callback's own rejection must
     // surface through `reportSafely` — the .catch() form that can never
     // reject itself (T11 depends on the chain's ordering, not this handler's).
@@ -222,9 +228,13 @@ export class RoomDO extends DurableObject<unknown> {
     this.handleClose(asSocket(ws));
   }
 
-  private async handleMessage(socket: Socket, msg: Record<string, unknown>, raw: string): Promise<void> {
-    // The size guard belongs to T9 (bad_batch counter); T7 routes only.
-    void raw;
+  private async handleMessage(socket: Socket, frame: string | ArrayBuffer): Promise<void> {
+    // W4 T9 — the 5-stage pipeline, stages 1–3 (spec §5.6b): admission
+    // (the raw-frame DoS bound, BEFORE any JSON), reconciliation (T9's stub;
+    // T11 supplies the transitions), then the strict parse. The type routes
+    // to the stage-4 message rules (`judge_batch`) or the T7/T8 handlers;
+    // stages 5 (commit) and 10 (send) close out `handleJudgeBatch` +
+    // `commitJudge`.
     const row = this.roomRow();
     if (row === null || row.phase === "EXPIRED") {
       // Room missing or EXPIRED: close the socket, mutate nothing (no
@@ -241,17 +251,33 @@ export class RoomDO extends DurableObject<unknown> {
       socket.close(4002, "stale attachment");
       return;
     }
+    // W4 T9 — stage 1 (admission) BEFORE any parse: the raw-frame DoS bound.
+    // A binary frame or a frame over MAX_BATCH_BYTES is refused here; the O(1)
+    // string-length pre-check bounds how much is ever encoded.
+    const admit = admitFrame(frame, (s) => new TextEncoder().encode(s).byteLength);
+    if (!admit.ok) {
+      this.rejectFrame(socket, "bad_batch");
+      return;
+    }
+    // Stage 2 — reconciliation (T9 stub; delivery loop wired for T11):
+    // phase-dependent state is current before a batch is judged.
+    await this.reconcile(row, slotGen);
+    // Stage 3 — parse: JSON, type classification, strict schema. The
+    // unknown_type vs bad_batch split is decided HERE, against the reconciled
+    // round.
+    const parsed = parseMessage(frame as string);
+    if (!parsed.ok) {
+      this.rejectFrame(socket, parsed.code as "bad_batch" | "unknown_type");
+      return;
+    }
+    const msg = parsed.msg;
     if (msg.type !== "join") {
-      // Provisional socket: ONLY `join` is admissible (the two-stage rule).
+      // A joined-socket message; a PROVISIONAL socket is join-only — anything
+      // else is refused before a single mutation (the two-stage guard, T7).
       if (decision === "join-only") {
-        // No error frame is defined for a rejected provisional message in
-        // the closed set; the socket is closed so the client learns the
-        // shape is not a valid mid-join state.
         socket.close(4003, "join required");
         return;
       }
-      // A joined socket: T8 routes the lobby/readiness messages — set_settings
-      // (host only), client_ready (the §5.9a three-case table, activation).
       switch (msg.type) {
         case "set_settings":
           await this.handleSetSettings(socket, msg, row);
@@ -259,12 +285,15 @@ export class RoomDO extends DurableObject<unknown> {
         case "client_ready":
           await this.handleClientReady(socket, msg, row);
           return;
-        default:
-          // Every other type (judge_batch, ping, unknown): T9+ owns the
-          // handling. T7's closed error set has no entry for "not a join,
-          // not T8's types", so the message is dropped without mutation.
+        case "judge_batch":
+          await this.handleJudgeBatch(socket, msg, row, slotGen);
+          return;
+        case "ping":
+          // T9 does not own the pong (T11 clock service); admitted and parsed,
+          // then ignored — no mutation, no reply.
           return;
       }
+      return;
     }
     await this.handleJoin(socket, msg, row, slotGen);
   }
@@ -395,12 +424,31 @@ export class RoomDO extends DurableObject<unknown> {
       );
       // state_self{playerId, resumeToken, expectedSeq} → this socket ONLY
       // (the credential is private; it never appears in the broadcast).
+      // W4 T9 — expectedSeq is the SENDER's persisted next seq, not a
+      // constant: an activated round continues its sequence space
+      // (`last_seq + 1`); a fresh / unactivated selection (including a
+      // post-forfeit next selection) starts at 1.
+      const attempt = sql.exec<{ round_attempt_id: string | null }>(
+        "SELECT round_attempt_id FROM room WHERE code = ?",
+        this.code(),
+      )
+        .one()
+        .round_attempt_id;
+      const roundActivated =
+        attempt !== null &&
+        sql.exec("SELECT 1 FROM rounds WHERE round_id = ?", attempt).toArray().length > 0;
+      const myLastSeq = sql.exec<{ last_seq: number | null }>(
+        "SELECT last_seq FROM players WHERE player_id = ?",
+        playerId,
+      )
+        .one()
+        .last_seq;
       socket.send(
         JSON.stringify({
           type: "state_self",
           playerId,
           resumeToken: tokenValue,
-          expectedSeq: 1, // T7: no activated round exists yet (W4 join flow)
+          expectedSeq: roundActivated ? (myLastSeq ?? 0) + 1 : 1,
         }),
       );
     });
@@ -626,6 +674,212 @@ export class RoomDO extends DurableObject<unknown> {
     }
   }
 
+  /** W4 T9 — stage 2 (reconciliation) call + effect delivery. The stub
+   *  returns empty transitions/effects; T11 replaces the body, this call
+   *  site and the delivery loop stay unchanged. */
+  private async reconcile(row: RoomRow, slotGen: (slot: 1 | 2) => number | null): Promise<void> {
+    void row;
+    const res = await reconcilePhase({
+      db: this.sql(),
+      storage: this.state.storage,
+      sockets: () => this.state.storage.getWebSockets() as unknown as { send(data: string): void }[],
+      now: this.nowMs(),
+    });
+    for (const eff of res.effects) this.deliverReconcileEffect(eff, slotGen);
+  }
+
+  /** One reconciliation effect (post-commit delivery — the general rule;
+   *  expiry's inline close is T11's documented exception). */
+  private deliverReconcileEffect(eff: ReconcileEffect, slotGen: (slot: 1 | 2) => number | null): void {
+    const row = this.roomRow();
+    if (row === null) return;
+    const outs = this.recipients(row.generation, slotGen);
+    switch (eff.kind) {
+      case "broadcastState": {
+        const frame = JSON.stringify({ type: "state", snapshot: eff.snapshot });
+        for (const o of outs) o.send(frame);
+        break;
+      }
+      case "sendResult": {
+        const frame = JSON.stringify(eff.result);
+        for (const o of outs) o.send(frame);
+        break;
+      }
+      case "oppMiss": {
+        // The miss reaches ONLY the other player's live socket (best-effort
+        // animation): resolve the slot at delivery time; a disconnected
+        // opponent simply receives nothing.
+        const live = outs.find((o) => {
+          const a = parseAttachment(o.getAttachment());
+          return a !== null && a.joined === true && a.slot === eff.slot;
+        });
+        if (live !== undefined) {
+          live.send(JSON.stringify({ type: "opp_miss", noteId: eff.noteId, kind: eff.target, atMs: eff.atMs }));
+        }
+        break;
+      }
+    }
+  }
+
+  /** W4 T9 — `judge_batch`, stages 4–5 (spec §5.6b). The sender's OWN
+   *  sequence space: the round-identity check precedes every seq test,
+   *  the same-seq replay/conflict pair precedes staleness, staleness
+   *  precedes the PHASE GATE, and the phase gate precedes the gap check —
+   *  any advancing `seq` is a NEW batch, so `ROUND_RESULT` (and lobby
+   *  phases) answer `round_closed`, never `seq_gap`.
+   *
+   *  1. `roundId != room.round_attempt_id` → `round_closed` (before any
+   *     target lookup, before seq).
+   *  2. `seq == last_seq`: identical payload → REPLAY the stored ack iff the
+   *     phase can follow a committed batch (`PLAYING` / `ROUND_RESULT`); in
+   *     `SYNC_START` or a lobby phase the same "retry" is `round_closed`
+   *     (spec §5.3: no batch of that attempt can have committed there, so a
+   *     replay would be a lie). Different payload → `seq_conflict`.
+   *  3. `seq < last_seq` → `stale_seq`.
+   *  4. `seq > last_seq`: the PHASE GATE runs first (outside `PLAYING` →
+   *     `round_closed`, no sequence consumed); only in `PLAYING` does
+   *     `seq == last_seq + 1` proceed and `seq > last_seq + 1` become
+   *     `seq_gap{expectedSeq}`.
+   *  5. The commit + outbound (`state` both, `judge_ack` sender, `opp_judge`
+   *     opponent) run ONLY after the transaction commits. */
+  private async handleJudgeBatch(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+    slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    const att = parseAttachment(socket.getAttachment());
+    if (att === null || att.joined === false) return; // provisional: refuse, no mutation
+    const room = this.roomRow();
+    if (room === null) {
+      socket.close(4001, "room gone");
+      return;
+    }
+    if (msg.type !== "judge_batch") return; // the switch only routes it here
+    const { roundId, seq, events } = msg;
+
+    // Rule 1 — round identity, before anything else.
+    if (roundId !== room.round_attempt_id) {
+      socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+      return;
+    }
+    const sql = this.sql();
+    const ack = sql
+      .exec<{ last_seq: number | null; last_ack_seq: number | null; last_ack_json: string | null; last_ack_payload_hash: string | null }>(
+        "SELECT last_seq, last_ack_seq, last_ack_json, last_ack_payload_hash FROM players WHERE player_id = ?",
+        att.playerId,
+      )
+      .one();
+    const lastSeq = ack.last_seq ?? 0;
+
+    if (seq === lastSeq && lastSeq > 0) {
+      // Rule 2 — same seq: replay or conflict, decided by the payload hash
+      // (sha256 over the canonical batch payload — the handler's async
+      // boundary, computed OUTSIDE the transaction below).
+      const payloadHash = await this.sha256Hex(canonicalBatchPayload(roundId, seq, events));
+      if (payloadHash === ack.last_ack_payload_hash) {
+        if (room.phase === "PLAYING" || room.phase === "ROUND_RESULT") {
+          // The retry replays the STORED ack — no re-judging, no sequence
+          // consumed, no new commit.
+          socket.send(ack.last_ack_json ?? JSON.stringify({ type: "judge_ack", roundId, seq, accepted: 0, results: [], score: 0, combo: 0 }));
+          return;
+        }
+        // `SYNC_START` / a lobby phase: no batch of this attempt can have
+        // committed there — a replay would be a lie.
+        socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+        return;
+      }
+      socket.send(JSON.stringify({ type: "error", code: "seq_conflict", roundId: roundId }));
+      return;
+    }
+    // Rule 3 — staleness, before the phase gate.
+    if (seq < lastSeq) {
+      socket.send(JSON.stringify({ type: "error", code: "stale_seq", roundId: roundId }));
+      return;
+    }
+    // Rule 4 — an advancing seq is a NEW batch: the PHASE GATE runs BEFORE
+    // the gap check (the reverse order would answer `seq_gap` to a new batch
+    // in `ROUND_RESULT`, contradicting spec §5.3's phase table).
+    if (seq > lastSeq) {
+      if (room.phase !== "PLAYING") {
+        socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+        return;
+      }
+      if (seq !== lastSeq + 1) {
+        socket.send(JSON.stringify({ type: "error", code: "seq_gap", expectedSeq: lastSeq + 1, roundId: roundId }));
+        return;
+      }
+    }
+    await this.commitJudge(socket, att.playerId, att.slot, roundId, seq, events, slotGen);
+  }
+
+  /** Stage 5 — commit, then send. The payload hash is computed OUTSIDE the
+   *  transaction (the async boundary); the judging + the ack-cache persist
+   *  are ONE `transactionSync` commit. `last_ack_payload_hash` is persisted
+   *  by THIS commit (step 9) — `processBatch` owns steps 6–8 and returns the
+   *  outcome the ack is built from; the handler closes the transaction. */
+  private async commitJudge(
+    socket: Socket,
+    playerId: string,
+    senderSlot: 1 | 2,
+    roundId: string,
+    seq: number,
+    events: { noteId: number; kind: TargetKind; dt: number }[],
+    slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    const payloadHash = await this.sha256Hex(canonicalBatchPayload(roundId, seq, events));
+    // The batch's recv time in SONG time: the rounds row's start instant is
+    // the anchor; the column is `recv_server_song_ms`, not wall time.
+    const startAt = this.sql()
+      .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
+      .one()
+      .start_at_ms;
+    const recvServerSongMs = this.nowMs() - (startAt ?? 0);
+    // Step 9 — judging + the ack-cache persist are ONE commit. The callback
+    // assigns both locals; the definite-assignment comment documents that the
+    // transactionSync always runs the callback before returning.
+    let outcome: BatchOutcome | undefined;
+    let ackJson = "";
+    this.state.storage.transactionSync(() => {
+      const o = processBatch(this.sql(), { roundId, playerId, seq, events, recvServerSongMs });
+      const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
+      ackJson = JSON.stringify(ack);
+      this.sql().exec(
+        "UPDATE players SET last_seq = ?, last_ack_seq = ?, last_ack_json = ?, last_ack_payload_hash = ? WHERE player_id = ?",
+        seq,
+        seq,
+        ackJson,
+        payloadHash,
+        playerId,
+      );
+      outcome = o;
+    });
+    // Step 10 — outbound ONLY after the commit: `state` to both, `judge_ack`
+    // to the sender, one `opp_judge` per accepted event to the opponent.
+    this.broadcastState();
+    socket.send(ackJson);
+    if (outcome === undefined) return; // unreachable: the sync tx callback assigns before return
+    const oppSlot: 1 | 2 = senderSlot === 1 ? 2 : 1;
+    const roomGen = this.roomRow()?.generation ?? "";
+    const outs = this.recipients(roomGen, slotGen);
+    const oppSock = outs.find((o) => {
+      const a = parseAttachment(o.getAttachment());
+      return a !== null && a.joined === true && a.slot === oppSlot;
+    });
+    if (oppSock !== undefined) {
+      for (const r of outcome!.results) {
+        oppSock.send(JSON.stringify({ type: "opp_judge", noteId: r.noteId, kind: r.kind, grade: r.grade }));
+      }
+    }
+    // The sweep's rows emit one `opp_miss` each (§5.3) — T10's body makes
+    // this reach the wire; T9's placeholder sweeps nothing.
+    for (const s of outcome!.swept) {
+      if (oppSock !== undefined) {
+        oppSock.send(JSON.stringify({ type: "opp_miss", noteId: s.noteId, kind: s.kind, atMs: s.atMs }));
+      }
+    }
+  }
+
   private handleClose(socket: Socket): void {
     const row = this.roomRow();
     const att = parseAttachment(socket.getAttachment());
@@ -663,11 +917,11 @@ export class RoomDO extends DurableObject<unknown> {
     for (const s of this.recipients(row.generation)) s.send(row.last_result_json);
   }
 
-  private recipients(roomGen: string): Socket[] {
+  private recipients(roomGen: string, slotGenFn?: (slot: 1 | 2) => number | null): Socket[] {
     return recipients(
       this.state.storage.getWebSockets() as unknown as Socket[],
       roomGen,
-      this.slotSocketGen(),
+      slotGenFn ?? this.slotSocketGen(),
     );
   }
 

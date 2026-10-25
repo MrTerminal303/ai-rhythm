@@ -106,6 +106,7 @@ export class RoomDO extends DurableObject<unknown> {
 
   /** The DO's own clock — server time, never the client's. */
   private nowMs(): number {
+    // The DO's own clock — server time, never the client's.
     return Date.now();
   }
 
@@ -862,20 +863,30 @@ export class RoomDO extends DurableObject<unknown> {
     const oppSlot: 1 | 2 = senderSlot === 1 ? 2 : 1;
     const roomGen = this.roomRow()?.generation ?? "";
     const outs = this.recipients(roomGen, slotGen);
-    const oppSock = outs.find((o) => {
-      const a = parseAttachment(o.getAttachment());
-      return a !== null && a.joined === true && a.slot === oppSlot;
-    });
+    const slotSockets = new Map<1 | 2, (typeof outs)[number] | undefined>();
+    for (const s of [1, 2] as const) {
+      slotSockets.set(
+        s,
+        outs.find((o) => {
+          const a = parseAttachment(o.getAttachment());
+          return a !== null && a.joined === true && a.slot === s;
+        }),
+      );
+    }
+    const oppSock = slotSockets.get(oppSlot);
     if (oppSock !== undefined) {
       for (const r of outcome!.results) {
         oppSock.send(JSON.stringify({ type: "opp_judge", noteId: r.noteId, kind: r.kind, grade: r.grade }));
       }
     }
-    // The sweep's rows emit one `opp_miss` each (§5.3) — T10's body makes
-    // this reach the wire; T9's placeholder sweeps nothing.
+    // The sweep's rows emit one `opp_miss` each (§5.3) — routed per row to the
+    // row's OTHER slot (a sweep of the opponent's targets goes to the sender;
+    // a sweep of the sender's own targets goes to the opponent).
     for (const s of outcome!.swept) {
-      if (oppSock !== undefined) {
-        oppSock.send(JSON.stringify({ type: "opp_miss", noteId: s.noteId, kind: s.kind, atMs: s.atMs }));
+      const otherSlot: 1 | 2 = s.playerId === playerId ? oppSlot : senderSlot;
+      const sock = slotSockets.get(otherSlot);
+      if (sock !== undefined) {
+        sock.send(JSON.stringify({ type: "opp_miss", noteId: s.noteId, kind: s.kind, atMs: s.atMs }));
       }
     }
   }

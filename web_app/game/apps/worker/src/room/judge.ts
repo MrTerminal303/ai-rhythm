@@ -29,6 +29,7 @@ import {
 } from "@airhythm/shared";
 import type { SqlLike } from "./schema.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
+import { appendBatchEntry } from "./log.js";
 
 /** The transaction handle `processBatch` reads/writes through (the open
  *  `transactionSync`'s SQL view — no nested transactions, no awaits). */
@@ -153,13 +154,41 @@ export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
     results.push({ noteId: ev.noteId, kind: ev.kind, grade: g });
   }
 
-  // Step 7: recompute the aggregates over the SENDER's rows ONLY — per-player
-  // isolation, the opponent's rows are touched by the opponent's own batches.
-  // `pending` (and every non-hit) contributes weight 0 and resets the combo.
+  // Step 8: the batch `event_log` row (`log_order` assigned by the log
+  // append), then the trailing sweep — the sweep's call site is in its final
+  // contract position: BEFORE the ack is built, inside the batch transaction.
+  // The sweep re-writes the owners' aggregates as a side effect; step 8b
+  // recomputes the SENDER's over the post-sweep rows so the ack carries
+  // exactly what is durable when the transaction closes.
+  appendBatchEntry(tx, {
+    roundId: a.roundId,
+    playerId: a.playerId,
+    seq: a.seq,
+    canonicalJson: canonicalBatchPayload(a.roundId, a.seq, a.events),
+    recvServerSongMs: a.recvServerSongMs,
+    outcomes: results,
+  });
+  const swept = sweepDueTargets(tx, a.recvServerSongMs);
+  // Step 8b: the post-sweep recompute — the same chart-order walk over the
+  // sender's post-sweep rows (`pending` is impossible after the sweep for the
+  // due targets; the rest stay pending and count as a Miss for combo purposes,
+  // §5.6d). This UPDATE lands in the SAME transaction as the sweep, so the
+  // ack and the commit are one unit.
+  const postRows = tx
+    .exec<TargetRow>(
+      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, c.t_ms AS t_ms " +
+        "FROM target_judgements j " +
+        "JOIN chart_targets c ON c.round_id = j.round_id AND c.note_id = j.note_id AND c.kind = j.kind " +
+        "WHERE j.round_id = ? AND j.player_id = ? " +
+        "ORDER BY c.t_ms, j.note_id, j.kind",
+      a.roundId,
+      a.playerId,
+    )
+    .toArray();
   let weightsSum = 0;
   let combo = 0;
   let maxCombo = 0;
-  for (const r of rows) {
+  for (const r of postRows) {
     if (targetHit(r.state, r.grade)) {
       combo += 1;
       if (combo > maxCombo) maxCombo = combo;
@@ -168,7 +197,7 @@ export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
       combo = 0;
     }
   }
-  const totalTargets = rows.length;
+  const totalTargets = postRows.length;
   const score = scoreFromWeights(weightsSum, totalTargets, maxCombo);
   tx.exec(
     "UPDATE players SET score = ?, combo = ?, max_combo = ?, weights_sum = ? WHERE player_id = ?",
@@ -178,44 +207,6 @@ export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
     weightsSum,
     a.playerId,
   );
-
-  // Step 8: the batch `event_log` row (`log_order` assigned HERE), then the
-  // trailing sweep and ITS rows appended after it. The sweep call site is in
-  // its final contract position — before the ack is built, inside the batch
-  // transaction. T9's placeholder sweeps nothing.
-  const nextOrderRow = tx
-    .exec<{ m: number }>("SELECT COALESCE(MAX(log_order), -1) AS m FROM event_log WHERE round_id = ?", a.roundId)
-    .toArray();
-  const nextOrder = (nextOrderRow[0]?.m ?? -1) + 1;
-  tx.exec(
-    "INSERT INTO event_log (round_id, log_order, entry_kind, player_id, batch_seq, canonical_json, recv_server_song_ms, outcomes_json) " +
-      "VALUES (?, ?, 'batch', ?, ?, ?, ?, ?)",
-    a.roundId,
-    nextOrder,
-    a.playerId,
-    a.seq,
-    canonicalBatchPayload(a.roundId, a.seq, a.events),
-    a.recvServerSongMs,
-    JSON.stringify(results),
-  );
-  const swept = sweepDueTargets(tx, {
-    roundId: a.roundId,
-    playerId: a.playerId,
-    recvServerSongMs: a.recvServerSongMs,
-  });
-  let order = nextOrder + 1;
-  for (const s of swept) {
-    tx.exec(
-      "INSERT INTO event_log (round_id, log_order, entry_kind, player_id, batch_seq, canonical_json, recv_server_song_ms, outcomes_json) " +
-        "VALUES (?, ?, 'sweep', ?, NULL, NULL, ?, ?)",
-      a.roundId,
-      order,
-      a.playerId,
-      s.atMs,
-      JSON.stringify([{ noteId: s.noteId, kind: s.kind, grade: "miss" }]),
-    );
-    order += 1;
-  }
 
   // Step 9's input: the ack is built from THIS post-sweep state.
   return { accepted: results.length, results, score, combo, swept };

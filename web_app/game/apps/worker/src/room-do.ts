@@ -701,10 +701,11 @@ export class RoomDO extends DurableObject<unknown> {
     // `round` appears only once activated: its row must exist (the attempt
     // id is minted BEFORE activation and only matches a row after it).
     let round: Record<string, unknown> | null = null;
+    let startAt: { serverTimeMs: number } | null = null;
     if (row.round_attempt_id !== null) {
       const r = sql
-        .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | null }>(
-          "SELECT round_id, pool_id, content_hash, round_seed FROM rounds WHERE round_id = ?",
+        .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | null; start_at_ms: number | null }>(
+          "SELECT round_id, pool_id, content_hash, round_seed, start_at_ms FROM rounds WHERE round_id = ?",
           row.round_attempt_id,
         )
         .toArray();
@@ -720,6 +721,9 @@ export class RoomDO extends DurableObject<unknown> {
               ? ""
               : Array.from(rr.round_seed, (b) => b.toString(16).padStart(2, "0")).join(""),
         };
+        // `startAt` is populated on the activation commit (spec §5.3: the
+        // snapshot carries the round's start instant once the rounds row exists).
+        startAt = { serverTimeMs: rr.start_at_ms ?? 0 };
       }
     }
     return {
@@ -747,7 +751,7 @@ export class RoomDO extends DurableObject<unknown> {
         accuracy: 0, // T10 derives accuracy from the committed aggregates
         weightsSum: p.weights_sum,
       })),
-      startAt: null,
+      startAt,
       deadlineMs: row.next_alarm_ms,
     };
   }

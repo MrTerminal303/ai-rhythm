@@ -6,7 +6,6 @@
 // `idFromName()`); the harness fills it via `makeState({ code })`. The DO's
 // routes are the REWRITTEN paths the Worker forwards: POST /create, GET /ws.
 import { describe, expect, it } from "vitest";
-import { IDLE_EXPIRY_MS } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./room/attachment.js";
 import { RoomDO } from "./room-do.js";
 import { makeState } from "./test-harness.js";
@@ -83,7 +82,17 @@ function frames(ws: TestSocket): Record<string, unknown>[] {
 
 describe("POST /create — the atomic reservation", () => {
   it("reserves; a replay collides (409) — two simultaneous requests cannot both win", async () => {
-    const { h, doer } = await create();
+    const { h, doer } = make();
+    // Two reservations raced: both are awaited before ANY assertion. The
+    // first must land the 201; the second must observe the existing row and
+    // return 409 { taken: true } — under this harness the DO is single-threaded,
+    // so both fetches resolve and the ordering proves "two simultaneous requests
+    // cannot both win".
+    const first = doer.fetch(new Request("https://do/create", { method: "POST" }));
+    const second = doer.fetch(new Request("https://do/create", { method: "POST" }));
+    const [res, replay] = await Promise.all([first, second]);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ taken: false });
     const row = h.sql
       .exec<{ phase: string; next_alarm_ms: number; next_alarm_kind: string; match_seed: Uint8Array; revision: number }>(
         "SELECT phase, next_alarm_ms, next_alarm_kind, match_seed, revision FROM room",
@@ -101,8 +110,7 @@ describe("POST /create — the atomic reservation", () => {
     // "armed + persisted to the DB". (On a healthy machine the two read
     // the same value.)
     expect(h.alarm()).toBeGreaterThanOrEqual(row.next_alarm_ms - 1);
-    // Replay: same DO, same code → 409 { taken: true }
-    const replay = await doer.fetch(new Request("https://do/create", { method: "POST" }));
+    // The replay observed the pre-existing row → 409 { taken: true }
     expect(replay.status).toBe(409);
     expect(await replay.json()).toEqual({ taken: true });
     // No second reservation happened — revision is still 0
@@ -338,4 +346,3 @@ describe("the expiry contract", () => {
 // The harness's registry never captures the DO's `ws.close()` calls (the
 // fake client's `close` is the test's own capture). The DO's close path is
 // therefore asserted via `client.closed` above, not via the registry.
-void IDLE_EXPIRY_MS; // the alarm invariant is asserted via h.alarm() directly

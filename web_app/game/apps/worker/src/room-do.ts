@@ -21,9 +21,7 @@ import type { RoomState } from "./room/state.js";
 import {
   type FakeSocketLike,
   parseAttachment,
-  isEligible,
   admits,
-  OPEN,
 } from "./room/attachment.js";
 import { recipients } from "./room/broadcast.js";
 
@@ -443,39 +441,15 @@ export class RoomDO extends DurableObject<unknown> {
       (slot === 1 ? g1[0]?.socket_gen ?? null : g2[0]?.socket_gen ?? null);
   }
 
-  private playerIdentity(slot: 1 | 2): { playerId: string } | null {
-    const rows = this.sql()
-      .exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = ?", slot)
-      .toArray();
-    return rows.length === 0 ? null : { playerId: rows[0]!.player_id };
-  }
-
   /** The `state` broadcast frame — the snapshot is built ONCE and shared
-   *  by every recipient (no per-socket re-read of the DB mid-broadcast). */
+   *  by every recipient (no per-socket re-read of the DB mid-broadcast).
+   *  Only ever called from `broadcastState`, which bails when the room
+   *  row is missing or EXPIRED — so the row is always present here. */
   private broadcastFrame(): string {
-    const row = this.roomRow();
-    return JSON.stringify({ type: "state", snapshot: row === null ? this.emptySnapshot() : this.snapshot(row) });
+    const row = this.roomRow()!;
+    return JSON.stringify({ type: "state", snapshot: this.snapshot(row) });
   }
 
-  private emptySnapshot(): Record<string, unknown> {
-    return {
-      revision: 0,
-      room: {
-        code: this.code(),
-        phase: "EXPIRED",
-        hostId: "",
-        matchSeed: "",
-        selectedPoolId: "",
-        selectedContentHash: "",
-        selectionId: null,
-      },
-      round: null,
-      deadlineKind: null,
-      players: [],
-      startAt: null,
-      deadlineMs: null,
-    };
-  }
   private snapshot(row: RoomRow): Record<string, unknown> {
     const sql = this.sql();
     const players = sql
@@ -562,5 +536,3 @@ export class RoomDO extends DurableObject<unknown> {
     });
   }
 }
-
-export { isEligible, OPEN, parseAttachment };

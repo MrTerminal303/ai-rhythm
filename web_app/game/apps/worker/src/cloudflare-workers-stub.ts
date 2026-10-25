@@ -44,6 +44,7 @@ export type FakeSocket = {
   close(code?: number, reason?: string): void;
 };
 export type DurableObjectStateLike = {
+  id: { name: string };
   storage: {
     sql: RoomSql;
     transactionSync<T>(fn: () => T): T;

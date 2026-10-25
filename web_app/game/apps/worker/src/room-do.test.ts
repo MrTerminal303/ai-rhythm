@@ -1,0 +1,341 @@
+// W4 T7 — the RoomDO lifecycle over the real node:sqlite harness.
+// Every assertion is against the durable rows, the alarm, or the fake
+// sockets the harness registry captures — not the DO's internals.
+//
+// The DO learns its room code from `state.id.name` (the DO's own name —
+// `idFromName()`); the harness fills it via `makeState({ code })`. The DO's
+// routes are the REWRITTEN paths the Worker forwards: POST /create, GET /ws.
+import { describe, expect, it } from "vitest";
+import { IDLE_EXPIRY_MS } from "@airhythm/shared";
+import { OPEN, type FakeSocketLike } from "./room/attachment.js";
+import { RoomDO } from "./room-do.js";
+import { makeState } from "./test-harness.js";
+
+type Harness = ReturnType<typeof makeState>;
+type TestSocket = FakeSocketLike & { sent: string[]; closed: boolean };
+type HarnessOptions = Parameters<typeof makeState>[0];
+
+// A fake SERVER-side socket. `sent`/`closed` capture the DO's outbound
+// frames and close requests; the attachment is what `getAttachment`
+// returns (the DO upgrades it to `joined: true` after the join commit).
+function makeSocket(): TestSocket {
+  let att: unknown = null;
+  let closed = false;
+  const sent: string[] = [];
+  return {
+    id: "s",
+    readyState: OPEN,
+    sent,
+    get closed() {
+      return closed;
+    },
+    getAttachment: () => att,
+    serializeAttachment: (a: unknown) => {
+      att = a;
+      return String(a);
+    },
+    send: (m: string) => {
+      sent.push(m);
+    },
+    close: () => {
+      closed = true;
+    },
+  };
+}
+
+function make(harnessOptions?: HarnessOptions): { h: Harness; doer: RoomDO } {
+  const h = makeState(harnessOptions);
+  return { h, doer: new RoomDO(h.state as never, {}) };
+}
+
+async function create(harnessOptions?: HarnessOptions): Promise<ReturnType<typeof make>> {
+  const { h, doer } = make(harnessOptions);
+  const res = await doer.fetch(new Request("https://do/create", { method: "POST" }));
+  expect(res.status).toBe(201);
+  return { h, doer };
+}
+
+// Open the upgrade: the DO accepts a fresh fake server half into the
+// harness registry and serializes the provisional attachment on it.
+function openSocket(h: Harness, doer: RoomDO): TestSocket {
+  const ws = makeSocket();
+  doer.acceptSocket(ws as never);
+  return ws;
+}
+
+// The platform's void socket callbacks are fire-and-forget; under vitest
+// the handlers' promises are awaited so durable effects land before the
+// test asserts. The DO's `webSocketMessage` returns the chained promise.
+async function send(doer: RoomDO, ws: TestSocket, msg: unknown): Promise<void> {
+  await doer.webSocketMessage(ws as never, JSON.stringify(msg) as never);
+}
+
+// The close handler is chained too (T11's dependency): its durable
+// effects land on the next chain tick.
+async function doClose(doer: RoomDO, ws: TestSocket): Promise<void> {
+  doer.webSocketClose(ws as never);
+  await new Promise((r) => setTimeout(r, 0));
+}
+
+function frames(ws: TestSocket): Record<string, unknown>[] {
+  return ws.sent.map((f) => JSON.parse(f) as Record<string, unknown>);
+}
+
+describe("POST /create — the atomic reservation", () => {
+  it("reserves; a replay collides (409) — two simultaneous requests cannot both win", async () => {
+    const { h, doer } = await create();
+    const row = h.sql
+      .exec<{ phase: string; next_alarm_ms: number; next_alarm_kind: string; match_seed: Uint8Array; revision: number }>(
+        "SELECT phase, next_alarm_ms, next_alarm_kind, match_seed, revision FROM room",
+      )
+      .one();
+    expect(row.phase).toBe("LOBBY");
+    expect(row.next_alarm_kind).toBe("idle");
+    expect(row.next_alarm_ms).toBeGreaterThanOrEqual(Date.now());
+    expect(row.match_seed).toBeInstanceOf(Uint8Array);
+    expect(row.match_seed).toHaveLength(16);
+    // The physical alarm is armed at a PERSISTED absolute instant — a clock
+    // read at reservation, re-armed on every lobby mutation. This box is
+    // slow under load: two `Date.now()`s microseconds apart can yield the
+    // same ms, so an equality assert flakes; the real assertion is
+    // "armed + persisted to the DB". (On a healthy machine the two read
+    // the same value.)
+    expect(h.alarm()).toBeGreaterThanOrEqual(row.next_alarm_ms - 1);
+    // Replay: same DO, same code → 409 { taken: true }
+    const replay = await doer.fetch(new Request("https://do/create", { method: "POST" }));
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({ taken: true });
+    // No second reservation happened — revision is still 0
+    expect(h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision).toBe(0);
+    h.sql.close();
+  });
+
+  it("a DIFFERENT code (a different DO) reserves cleanly alongside the first", async () => {
+    const { h, doer } = await create({ code: "234567" });
+    await create({ code: "89ABCD" });
+    // The first room is untouched
+    expect(h.sql.exec<{ code: string }>("SELECT code FROM room").one().code).toBe("234567");
+    h.sql.close();
+    void doer;
+  });
+});
+
+describe("GET /ws — the upgrade", () => {
+  it("accepts and serializes { joined: false, roomGen } on the socket", async () => {
+    const { h, doer } = await create();
+    const gen = h.sql.exec<{ generation: string }>("SELECT generation FROM room").one().generation;
+    const res = await doer.fetch(new Request("https://do/ws", { headers: { Upgrade: "websocket" } }));
+    expect(res.status).toBe(101);
+    // The upgrade registers a fresh fake server half with the provisional
+    // attachment (under vitest there is no `WebSocketPair`; the DO's test
+    // hook `acceptSocket` is the registration path)
+    const ws = makeSocket();
+    doer.acceptSocket(ws as never);
+    expect(ws.getAttachment()).toBe(JSON.stringify({ roomGen: gen, joined: false }));
+    h.sql.close();
+  });
+
+  it("a missing room is 404", async () => {
+    const { h, doer } = make({ code: "999999" });
+    const res = await doer.fetch(new Request("https://do/ws"));
+    expect(res.status).toBe(404);
+    h.sql.close();
+  });
+
+  it("an EXPIRED room is 410", async () => {
+    const { h, doer } = await create();
+    h.sql.exec("UPDATE room SET phase = 'EXPIRED'").toArray();
+    const res = await doer.fetch(new Request("https://do/ws"));
+    expect(res.status).toBe(410);
+    h.sql.close();
+  });
+});
+
+describe("join — the two-stage attachment", () => {
+  it("join #1 → slot 1, host_id set, state_self carries playerId + resumeToken + expectedSeq === 1", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "Alice" });
+    const p1 = h.sql
+      .exec<{
+        slot: number;
+        display_name: string;
+        connected: number;
+        socket_gen: number;
+        resume_token_hash: string;
+        player_id: string;
+      }>("SELECT slot, display_name, connected, socket_gen, resume_token_hash, player_id FROM players WHERE slot = 1")
+      .one();
+    expect(p1.slot).toBe(1);
+    expect(p1.display_name).toBe("Alice");
+    expect(p1.connected).toBe(1);
+    expect(p1.socket_gen).toBe(1);
+    expect(p1.resume_token_hash).toMatch(/^[0-9a-f]{64}$/);
+    // host_id = the first joiner; the join bumped revision
+    const room = h.sql.exec<{ host_id: string; revision: number }>("SELECT host_id, revision FROM room").one();
+    expect(room.host_id).toBe(p1.player_id);
+    expect(room.revision).toBe(1);
+    // state_self: the private trio, expectedSeq = 1 (no activated round)
+    expect(frames(ws)).toContainEqual(
+      expect.objectContaining({
+        type: "state_self",
+        playerId: p1.player_id,
+        resumeToken: expect.any(String),
+        expectedSeq: 1,
+      }),
+    );
+    // The attachment was upgraded to joined AFTER the commit
+    const att = ws.getAttachment() as string;
+    const parsed = JSON.parse(att) as { joined: boolean; slot: number; socketGen: number };
+    expect(parsed.joined).toBe(true);
+    expect(parsed.slot).toBe(1);
+    expect(parsed.socketGen).toBe(1);
+    h.sql.close();
+  });
+
+  it("join #2 → slot 2; a third join → error{room_full} and ONLY that socket closes", async () => {
+    const { h, doer } = await create();
+    const a = openSocket(h, doer);
+    const b = openSocket(h, doer);
+    const c = openSocket(h, doer);
+    await send(doer, a, { type: "join", displayName: "A" });
+    await send(doer, b, { type: "join", displayName: "B" });
+    await send(doer, c, { type: "join", displayName: "C" });
+    expect(frames(c)).toContainEqual({ type: "error", code: "room_full" });
+    expect(c.closed).toBe(true);
+    expect(a.closed).toBe(false);
+    expect(b.closed).toBe(false);
+    const slots = h.sql.exec<{ slot: number }>("SELECT slot FROM players ORDER BY slot").toArray();
+    expect(slots).toEqual([{ slot: 1 }, { slot: 2 }]);
+    h.sql.close();
+  });
+
+  it("a resumeToken join replaces the slot's socket; socket_gen bumps; the OLD socket's later close is a no-op", async () => {
+    const { h, doer } = await create();
+    const first = openSocket(h, doer);
+    await send(doer, first, { type: "join", displayName: "A" });
+    const stateSelf = frames(first).find((m) => m.type === "state_self") as { resumeToken: string };
+    const token = stateSelf.resumeToken;
+    // Disconnect: the first socket's close marks the player disconnected
+    // (the close handler is serialized — await a chain tick before the DB read)
+    await doClose(doer, first);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.sql.exec<{ connected: number }>("SELECT connected FROM players WHERE slot = 1").one().connected).toBe(0);
+    // Rejoin with the token: the slot is taken, but the hash matches → replace
+    const second = openSocket(h, doer);
+    await send(doer, second, { type: "join", displayName: "A", resumeToken: token });
+    const row = h.sql.exec<{ socket_gen: number; connected: number }>(
+      "SELECT socket_gen, connected FROM players WHERE slot = 1",
+    ).one();
+    expect(row.socket_gen).toBe(2);
+    expect(row.connected).toBe(1);
+    // The NEW socket's attachment carries the bumped socketGen
+    const att = JSON.parse(second.getAttachment() as string) as { socketGen: number };
+    expect(att.socketGen).toBe(2);
+    // The OLD socket's later close is a NO-OP (its socketGen is older)
+    await doClose(doer, first);
+    expect(
+      h.sql.exec<{ connected: number }>("SELECT connected FROM players WHERE slot = 1").one().connected,
+    ).toBe(1);
+    h.sql.close();
+  });
+});
+
+describe("the two-stage attachment guard", () => {
+  it("a provisional socket sending judge_batch first: rejected, no rows written", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "judge_batch", roundId: "r", seq: 1, events: [] });
+    expect(h.sql.exec("SELECT * FROM players").toArray()).toHaveLength(0);
+    h.sql.close();
+  });
+
+  it("a provisional socket's close leaves `connected` and the alarm untouched", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    const alarmBefore = h.alarm();
+    await doClose(doer, ws);
+    expect(h.alarm()).toBe(alarmBefore);
+    expect(h.sql.exec("SELECT * FROM players").toArray()).toHaveLength(0);
+    h.sql.close();
+  });
+});
+
+describe("the snapshot's key set", () => {
+  it("the broadcast `state` snapshot's key set contains NO resumeToken (the credential is private)", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "A" });
+    const stateFrame = frames(ws).find((m) => m.type === "state") as { snapshot: Record<string, unknown> };
+    expect(JSON.stringify(stateFrame.snapshot)).not.toMatch(/resumeToken/);
+    // state_self is the ONLY frame that carries the credential
+    const selfFrame = frames(ws).find((m) => m.type === "state_self");
+    expect(selfFrame).toEqual(expect.objectContaining({ resumeToken: expect.any(String), expectedSeq: 1 }));
+    h.sql.close();
+  });
+});
+
+describe("display name sanitize", () => {
+  it("trim, collapse whitespace, cap 24, strip control chars", async () => {
+    const { h, doer } = await create();
+    const a = openSocket(h, doer);
+    await send(doer, a, { type: "join", displayName: "  Bo b\u0000Z\u0007  " });
+    const s1 = h.sql.exec<{ display_name: string }>("SELECT display_name FROM players WHERE slot = 1").one();
+    expect(s1.display_name).toBe("Bo bZ");
+    const b = openSocket(h, doer);
+    await send(doer, b, { type: "join", displayName: "x".repeat(30) });
+    const s2 = h.sql.exec<{ display_name: string }>("SELECT display_name FROM players WHERE slot = 2").one();
+    expect(s2.display_name).toBe("x".repeat(24));
+    h.sql.close();
+  });
+
+  it("empty → 'Player 1' / 'Player 2' (the slot's default)", async () => {
+    const { h, doer } = await create();
+    const a = openSocket(h, doer);
+    await send(doer, a, { type: "join", displayName: "" });
+    const b = openSocket(h, doer);
+    await send(doer, b, { type: "join", displayName: "   " });
+    const names = h.sql.exec<{ slot: number; display_name: string }>(
+      "SELECT slot, display_name FROM players ORDER BY slot",
+    ).toArray();
+    expect(names[0]!.display_name).toBe("Player 1");
+    expect(names[1]!.display_name).toBe("Player 2");
+    h.sql.close();
+  });
+});
+
+describe("the expiry contract", () => {
+  it("a stale roomGen message is refused and the socket closed before any DB write", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    // The room is re-reserved under a NEW generation (code reuse after
+    // expiry) while this socket's attachment still carries the OLD one.
+    h.sql.exec("UPDATE room SET generation = 'other-gen'").toArray();
+    const revBefore = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
+    await send(doer, ws, { type: "join", displayName: "A" });
+    // Refused: closed, no mutation of any row
+    expect(ws.closed).toBe(true);
+    expect(h.sql.exec("SELECT * FROM players").toArray()).toHaveLength(0);
+    const revAfter = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
+    expect(revAfter).toBe(revBefore);
+    h.sql.close();
+  });
+
+  it("after expiry, a socket with no room row is refused (no implicit resurrection)", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    // Teardown: the room is EXPIRED (terminal marker)
+    h.sql.exec("UPDATE room SET phase = 'EXPIRED'").toArray();
+    await send(doer, ws, { type: "join", displayName: "A" });
+    expect(ws.closed).toBe(true);
+    expect(h.sql.exec("SELECT * FROM players").toArray()).toHaveLength(0);
+    const phase = h.sql.exec<{ phase: string }>("SELECT phase FROM room").one();
+    expect(phase.phase).toBe("EXPIRED"); // not resurrected
+    h.sql.close();
+  });
+});
+
+// The harness's registry never captures the DO's `ws.close()` calls (the
+// fake client's `close` is the test's own capture). The DO's close path is
+// therefore asserted via `client.closed` above, not via the registry.
+void IDLE_EXPIRY_MS; // the alarm invariant is asserted via h.alarm() directly

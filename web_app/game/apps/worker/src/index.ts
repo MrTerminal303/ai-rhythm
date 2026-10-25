@@ -1,10 +1,14 @@
 import { CounterDO } from "./counter-do.js";
+// W4 T7: the Room DO class — the Worker still forwards by namespace only
+// (`env.ROOM.idFromName(code).get()`); the import + re-export is what the
+// `[[durable_objects.bindings]]` ROOM/RoomDO binding needs at deploy time.
+import { RoomDO } from "./room-do.js";
 import { isFresh, nextCache, type HealthCache } from "./health-cache.js";
 import { originAllowed } from "./origin.js";
 import { preflightHeaders } from "./cors.js";
 import { isValidRoomCode, mintRoomCode } from "./room-code.js";
 
-export { CounterDO };
+export { CounterDO, RoomDO };
 
 let healthCache: HealthCache = null;
 

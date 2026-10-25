@@ -55,7 +55,11 @@ export interface FakeSocket {
 
 // Mirrors `DurableObjectStateLike` from the cloudflare:workers stub (the
 // node-only counterpart of the DO storage surface the harness implements).
+// `id.name` is the DO's OWN name (the room code, via `idFromName()`) — the
+// 2026-03-15 platform API; `makeState({ code })` fills it so `RoomDO.code()`
+// resolves without reading the (rewritten) request URL.
 export interface DurableObjectStateLike {
+  id: { name: string };
   storage: {
     sql: SqlLike;
     transactionSync<T>(fn: () => T): T;
@@ -84,12 +88,13 @@ export interface HarnessSql extends SqlLike {
  * The workerd runtime DOES enforce it; the schema test asserts the DDL
  * declares `STRICT` as the observable proof available under `node:sqlite`.
  */
-export function makeState(): {
+export function makeState(opts?: { code?: string }): {
   state: DurableObjectStateLike;
   sql: HarnessSql;
   sockets(): FakeSocket[];
   alarm(): number | null;
 } {
+  const code = opts?.code ?? "234567";
   const db = new DatabaseSync(":memory:");
   for (const stmt of DDL) db.exec(stmt);
 
@@ -98,7 +103,6 @@ export function makeState(): {
 
   const sql: HarnessSql = {
     exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): SqlCursor<T> {
-      const stmt = db.prepare(query);
       const trimmed = query.trimStart().toUpperCase();
       const isDml =
         trimmed.startsWith("INSERT") ||
@@ -107,7 +111,21 @@ export function makeState(): {
         trimmed.startsWith("CREATE") ||
         trimmed.startsWith("DROP") ||
         trimmed.startsWith("PRAGMA");
-      if (bindings.length > 0 || isDml) {
+      if (isDml && bindings.length === 0) {
+        // Schema/exec DML (no bindings): run directly, no rows returned
+        db.exec(query);
+        return {
+          one: () => {
+            throw new Error("no rows returned by exec() on a non-SELECT statement");
+          },
+          toArray: () => [] as T[],
+        };
+      }
+      const stmt = db.prepare(query);
+      if (isDml) {
+        // Bound DML: execute; the cursor has no rows (the workerd `changes`
+        // field is NOT surfaced by this engine — T7's reservation discriminator
+        // is a pre-SELECT, not the insert's row count)
         stmt.run(...(bindings as [unknown, ...unknown[]]));
         return {
           one: () => {
@@ -116,7 +134,12 @@ export function makeState(): {
           toArray: () => [] as T[],
         };
       }
-      const rows = stmt.all() as T[];
+      // SELECT — fetch the rows. Probe-verified on node:sqlite (24.x): a
+      // bare `all()` silently ignores any `?` binding (returns the whole
+      // table or []) — the binding must ride the `all()` call INLINE as
+      // variadic args (`stmt.all(...bindings)`), not a prior `run()` (which
+      // binds but does not fetch on a SELECT).
+      const rows = stmt.all(...(bindings as [unknown, ...unknown[]])) as T[];
       return {
         one: () => {
           const r = rows[0];
@@ -145,6 +168,7 @@ export function makeState(): {
 
   return {
     state: {
+      id: { name: code },
       storage: {
         sql,
         transactionSync,

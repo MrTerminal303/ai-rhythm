@@ -1,12 +1,27 @@
 // Stub for vitest — the real module is a Workers-only virtual module.
 // Only the DurableObject base class + namespace type are needed at import time.
+// W4 T7 — widened: the WebSocket lifecycle handlers `RoomDO` overrides are
+// declared here, and `webSocketError` takes both `(ws, err)` (the platform
+// passes the error); `webSocketMessage` may return `void | Promise<void>`.
+// `WebSocketPair`/`acceptWebSocket` stay undefined under vitest: the node:
+// sqlite harness drives upgrades through RoomDO's `acceptSocket` hook (the
+// platform's upgrade handshake is unconstructable in undici).
 export class DurableObject<Env = unknown> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   ctx!: never;
   env: Env;
-  constructor(_ctx: unknown, env: Env) {
+  constructor(ctx: unknown, env: Env) {
+    // The stub does not bind `ctx` (the real platform's state handle is
+    // unreachable under vitest — `RoomDO` therefore keeps its OWN field);
+    // the `ctx` parameter must still be accepted for the `super(ctx, env)`
+    // call in derived constructors.
+    void ctx;
     this.env = env;
   }
+  webSocketConnect(_ws: WebSocket): void {}
+  webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): void | Promise<void> {}
+  webSocketClose(_ws: WebSocket): void {}
+  webSocketError(_ws: WebSocket, _err: unknown): void {}
 }
 export class DurableObjectNamespace {}
 export type DurableObjectState = {
@@ -39,3 +54,8 @@ export type DurableObjectStateLike = {
     getWebSockets(): FakeSocket[];
   };
 };
+
+// W4 T7 — the storage surface the RoomDO's own-field state handle reads lives
+// in `room/state.ts` (a production type, not a `cloudflare:workers` export:
+// the real module does not export `RoomState`). The stub stays the import
+// target for `DurableObject` only.

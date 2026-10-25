@@ -715,7 +715,8 @@ export class RoomDO extends DurableObject<unknown> {
           roundId: rr.round_id,
           poolId: rr.pool_id,
           contentHash: rr.content_hash,
-          // The BLOB is the 16-byte seed; the wire form is its 32-hex string.
+          // The BLOB is the full 32-byte SHA-256 digest; the wire form is its
+          // 64-char lowercase hex (the protocol's `roundSeed` schema).
           roundSeed:
             rr.round_seed === null
               ? ""

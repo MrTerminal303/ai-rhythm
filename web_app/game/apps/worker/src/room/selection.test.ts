@@ -10,8 +10,8 @@ import { poolSlot, targetList, totalTargets } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./attachment.js";
 import { RoomDO } from "../room-do.js";
 import { makeState } from "../test-harness.js";
+import { matchSeedHex } from "./schema.js";
 import { planActivation } from "./selection.js";
-
 type Harness = ReturnType<typeof makeState>;
 type TestSocket = FakeSocketLike & { sent: string[]; closed: boolean };
 
@@ -306,9 +306,9 @@ describe("activation — one transaction", () => {
     expect(rounds[0]!.round_id).toBe(sel);
     expect(rounds[0]!.start_at_ms).toBeGreaterThan(0);
     expect(rounds[0]!.chart_end_ms).toBe(slot.chartEndMs);
-    // The BLOB column holds the seed's first 16 bytes (T6 CHECK).
+    // The BLOB column holds the seed's full 32 bytes (the relaxed T6 CHECK).
     expect(rounds[0]!.round_seed).toBeInstanceOf(Uint8Array);
-    expect(rounds[0]!.round_seed).toHaveLength(16);
+    expect(rounds[0]!.round_seed).toHaveLength(32);
     // chart_targets: one row per target, exactly two target_judgements per target
     // (one per player), all pending, no grades yet.
     const nTargets = targetList(slot.chart).length;
@@ -403,6 +403,47 @@ describe("activation — one transaction", () => {
     expect(revs.indexOf(afterHostReady)).toBeLessThan(revs.length - 1);
     // Strictly increasing across every state frame.
     for (let i = 1; i < revs.length; i++) expect(revs[i]).toBeGreaterThan(revs[i - 1]!);
+    h.sql.close();
+  });
+});
+
+describe("round_seed BLOB → wire hex round-trip (T8 fix r1)", () => {
+  it("the column holds all 32 digest bytes; BLOB→hex expansion matches `roundSeedHex` and the wire schema", async () => {
+    const { h, doer } = await create();
+    const host = openSocket(h, doer);
+    const guest = openSocket(h, doer);
+    await send(doer, host, { type: "join", displayName: "Host" });
+    await send(doer, guest, { type: "join", displayName: "Guest" });
+    await send(doer, host, { type: "set_settings", poolId: "short" });
+    const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+    const slot = poolSlot("short")!;
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    // The BLOB column holds the FULL digest — every hex pair of the 64-char
+    // round seed, not a truncated first half.
+    const row = h.sql.exec<{ round_id: string; round_seed: Uint8Array }>("SELECT round_id, round_seed FROM rounds").one();
+    expect(row.round_id).toBe(sel);
+    expect(row.round_seed).toBeInstanceOf(Uint8Array);
+    expect(row.round_seed).toHaveLength(32);
+    // Independent recomputation: SHA-256 over `${matchSeedHex}:${roundId}` via
+    // node:crypto — not the implementation's `roundSeedHex` output.
+    const matchSeed = h.sql.exec<{ match_seed: Uint8Array }>("SELECT match_seed FROM room").one().match_seed;
+    // eslint-disable-next-line @typescript-eslint/no-implied-dynamic-variable
+    const CRYPTO_MODULE = "node:" + "crypto" as string;
+    interface NodeCrypto {
+      createHash(alg: string): { update(s: string, e?: string): { digest(f: string): string } };
+    }
+    const crypto = (await import(CRYPTO_MODULE)) as unknown as NodeCrypto;
+    const expectedHex = crypto.createHash("sha256").update(`${matchSeedHex(matchSeed)}:${sel}`, "utf8").digest("hex");
+    expect(expectedHex).toMatch(/^[0-9a-f]{64}$/);
+    // The stored BLOB is the byte form of that 64-hex string.
+    const back = Array.from(row.round_seed, (b) => b.toString(16).padStart(2, "0")).join("");
+    expect(back).toBe(expectedHex);
+    // And the activation snapshot's `round.roundSeed` is that same 64-hex.
+    const snapFrames = frames(host).filter((m) => m.type === "state" && (m as { snapshot?: unknown }).snapshot !== undefined) as {
+      snapshot: { round?: { roundSeed?: string } };
+    }[];
+    expect(snapFrames.at(-1)!.snapshot.round!.roundSeed).toBe(expectedHex);
     h.sql.close();
   });
 });

@@ -15,15 +15,14 @@
 import type { SqlLike } from "./schema.js";
 import type { ActivationPlan } from "./selection.js";
 
-/** W4 T8 — `rounds.round_seed` is `BLOB CHECK (length = 16)`: the BOUNDARY
+/** W4 T8 — `rounds.round_seed` is `BLOB CHECK (length = 32)`: the BOUNDARY
  *  helper that turns the plan's 64-hex `roundSeed` (the SHA-256 digest) into
- *  its 16-byte BLOB form. The `rounds` table stores the raw bytes; the wire
+ *  its 32-byte BLOB form. The `rounds` table stores the full digest; the wire
  *  form is the 64-char hex. The CHECK is the schema's own authority. */
 function roundSeedBLOB(roundSeedHex: string): Uint8Array {
-  // 64 hex chars = 32 bytes; the column holds 16. Take the FIRST 16 bytes
-  // (the schema CHECK is the authority — T6 froze `length(round_seed) = 16`).
-  const out = new Uint8Array(16);
-  for (let i = 0; i < 16; i += 1) {
+  // 64 hex chars = 32 bytes; the column holds all of it.
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i += 1) {
     out[i] = Number.parseInt(roundSeedHex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;

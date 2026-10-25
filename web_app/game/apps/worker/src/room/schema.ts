@@ -56,7 +56,7 @@ export const DDL: readonly string[] = [
     content_hash        TEXT NOT NULL,
     start_at_ms         INTEGER NULL,
     chart_end_ms        INTEGER NULL,
-    round_seed          BLOB NULL CHECK (length(round_seed) = 16)
+    round_seed          BLOB NULL CHECK (length(round_seed) = 32)
   )`,
   `CREATE TABLE IF NOT EXISTS chart_targets (
     STRICT,

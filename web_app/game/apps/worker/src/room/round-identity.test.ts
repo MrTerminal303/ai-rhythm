@@ -11,6 +11,7 @@ import { poolSlot } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./attachment.js";
 import { RoomDO } from "../room-do.js";
 import { makeState } from "../test-harness.js";
+import { matchSeedHex } from "./schema.js";
 
 type Harness = ReturnType<typeof makeState>;
 type TestSocket = FakeSocketLike & { sent: string[]; closed: boolean };
@@ -164,12 +165,24 @@ describe("round identity — successive single-round matches (D38a)", () => {
     // The snapshot carries round two's identity only.
     const states = frames(host).filter((m) => m.type === "state") as { snapshot: { round: { roundId: string } | null } }[];
     const last = states.at(-1)!;
+    // T8 fix r1: the wire `roundSeed` is the FULL SHA-256 digest — 64 lowercase
+    // hex chars — recomputed independently with node:crypto, not pasted from
+    // the implementation.
+    const matchSeed = h.sql.exec<{ match_seed: Uint8Array }>("SELECT match_seed FROM room").one().match_seed;
+    // eslint-disable-next-line @typescript-eslint/no-implied-dynamic-variable
+    const CRYPTO_MODULE = "node:" + "crypto" as string;
+    interface NodeCrypto {
+      createHash(alg: string): { update(s: string, e?: string): { digest(f: string): string } };
+    }
+    const crypto = (await import(CRYPTO_MODULE)) as unknown as NodeCrypto;
+    const expectedRoundSeed = crypto.createHash("sha256").update(`${matchSeedHex(matchSeed)}:${selTwo}`, "utf8").digest("hex");
     expect((last.snapshot as { round: { roundId: string } }).round).toEqual({
       roundId: selTwo,
       poolId: "taps",
       contentHash: slotTwo.contentHash,
-      roundSeed: expect.any(String),
+      roundSeed: expectedRoundSeed,
     });
+    expect(expectedRoundSeed).toMatch(/^[0-9a-f]{64}$/);
     h.sql.close();
   });
 });

@@ -166,14 +166,15 @@ describe("forfeit case 2 — opponent joined but NOT matched: cancel, no round_r
     expect(row.last_result_json).toBeNull(); // NO round_result anywhere
     // The cancellation is broadcast to BOTH players (the general rule, §5.3).
     for (const ws of [host, guest]) {
-      const states = frames(ws).filter((m) => m.type === "state") as { snapshot: { revision: number; room: { selectionId: string | null; selectedPoolId: string } } }[];
-      expect(states.at(-1)!).toBeDefined();
-      const last = states.at(-1)!;
-      expect(last.snapshot.revision).toBeGreaterThan(revBefore);
-      expect(last.snapshot.room.selectionId).toBeNull();
+      const last = frames(ws).filter((m) => m.type === "state").at(-1)!.snapshot as {
+        revision: number;
+        room: { selectionId: string | null; selectedPoolId: string };
+      };
+      expect(last.revision).toBeGreaterThan(revBefore);
+      expect(last.room.selectionId).toBeNull();
       // `selectedPoolId` is a non-nullable string on the wire (the protocol
       // schema maps NULL → "") — the cleared selection is the empty string.
-      expect(last.snapshot.room.selectedPoolId).toBe("");
+      expect(last.room.selectedPoolId).toBe("");
     }
     // The mismatcher alone gets the hash_mismatch error frame.
     expect(frames(guest)).toContainEqual({ type: "error", code: "hash_mismatch" });
@@ -235,12 +236,12 @@ describe("host-auth — a host departure does NOT promote anyone", () => {
     expect(after.next_alarm_kind).toBe("idle"); // the room idles toward expiry
     expect(after.next_alarm_ms).not.toBeNull();
     // The survivor sees the committed state: LOBBY with a deadline.
-    const lastState = frames(guest).filter((m) => m.type === "state").at(-1)!.snapshot as {
+    const last = frames(guest).filter((m) => m.type === "state").at(-1)!.snapshot as {
       room: { phase: string };
       deadlineMs: number | null;
     };
-    expect(lastState.room.phase).toBe("LOBBY");
-    expect(lastState.deadlineMs).not.toBeNull();
+    expect(last.room.phase).toBe("LOBBY");
+    expect(last.deadlineMs).not.toBeNull();
     h.sql.close();
   });
 });

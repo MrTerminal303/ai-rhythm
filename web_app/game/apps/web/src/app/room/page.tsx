@@ -1,0 +1,426 @@
+"use client";
+
+// W4 T13 — the /room lobby screen: create/join a room, two identity slots
+// (§6.2 colors: you cyan, opponent magenta), host-only pool picker, the
+// Ready button (the PRIMARY audio-unlock gesture — a WebSocket `start_at` is
+// NOT a user gesture, so the AudioContext is created/resumed HERE while the
+// click is live), the countdown from `start_at`, and the honest notice
+// (spec §5.7, verbatim).
+//
+// Ready handler flow:
+//   1. `new AudioContext()` → `await ctx.resume()` — the ONLY construction
+//      site in the page; no code path outside a click may build or resume a
+//      context.
+//   2. Decode the picked pool's `/songs/<audioName>.webm` in flight (while
+//      the round is still being prepared — the decode overlaps SYNC_START).
+//   3. Re-read the CURRENT `selectionId` (from a live ref, not a stale
+//      closure value); if it moved while the decode was in flight, DISCARD
+//      the result — never store the handoff, never send `client_ready` for
+//      the stale selection (§5.4b staleness hole).
+//   4. Store `{ ctx, buffer, audioName, poolId, selectionId }` in the
+//      module-scoped AudioHandoff that /play (T14) reads. The handoff is
+//      bound to the selection it was decoded for.
+//   5. Forward `ready()` to the store — which sends `client_ready` for the
+//      CURRENT selection.
+//
+// The page keeps the context alive across same-document navigation (it is
+// NOT closed on unmount of /room); /play closes it on exit.
+//
+// This is a Next client component: its generated .next/types OmitWithTag
+// constraint forbids extra named exports, so the test seam is a module-scope
+// registry the test imports (same discipline as the calibrate page's
+// __calibrateTest, but module-scope so the OmitWithTag check stays clean).
+
+import { useEffect, useRef, useState } from "react";
+import { POOL, poolSlot, type PoolId } from "@airhythm/shared";
+import { useRoom, type UseRoomStore } from "../../multiplayer/use-room.js";
+import { RoomConnection } from "../../multiplayer/connection.js";
+import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
+import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
+
+// ---------------------------------------------------------------------------
+// Module-scope test seam (the OmitWithTag constraint forbids named exports
+// from a client page — the test imports this registry, not the page).
+// ---------------------------------------------------------------------------
+type RoomTestHooks = {
+  storeFactory?: () => UseRoomStore;
+  displayName?: string;
+};
+const roomTestHooks: RoomTestHooks = {};
+
+// ---------------------------------------------------------------------------
+// Room identity persistence (session-scoped; the T12 connection reads the
+// resumeToken from sessionStorage — the room code + name mirror that).
+// ---------------------------------------------------------------------------
+const ROOM_CODE_KEY = "airhythm.roomCode";
+const DISPLAY_NAME_KEY = "airhythm.displayName";
+
+function readStoredRoomCode(): string | null {
+  try {
+    return sessionStorage.getItem(ROOM_CODE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function persistRoomCode(code: string, displayName: string): void {
+  try {
+    sessionStorage.setItem(ROOM_CODE_KEY, code);
+    sessionStorage.setItem(DISPLAY_NAME_KEY, displayName);
+  } catch {
+    /* storage unavailable — the room simply won't survive a reload */
+  }
+}
+
+function defaultDisplayName(): string {
+  try {
+    return sessionStorage.getItem(DISPLAY_NAME_KEY) ?? "Player";
+  } catch {
+    return "Player";
+  }
+}
+
+function defaultStoreFactory(): UseRoomStore {
+  const code = readStoredRoomCode() ?? "";
+  return new RoomConnection({
+    code,
+    displayName: defaultDisplayName(),
+    onMessage: () => {},
+    onStatus: () => {},
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The screen. A pure component over the useRoom hook — the connection, the
+// create/join transport, and the audio-unlock Ready gesture all live here.
+// ---------------------------------------------------------------------------
+const NOTICE_TEXT =
+  "Timing is reported by each player's browser; scores here are not anti-cheat verified.";
+
+type RoomPageProps = {
+  /** Test seam: a fake store factory. The test populates `roomTestHooks`
+   * BEFORE render; the page reads it once on mount. Absent in production
+   * (the registry is only filled by the test module). */
+  __testHooks?: RoomTestHooks;
+};
+
+export default function RoomPage({ __testHooks }: RoomPageProps) {
+  const hooks = __testHooks ?? roomTestHooks;
+  const displayName = hooks.displayName ?? defaultDisplayName();
+  const room = useRoom(hooks.storeFactory ?? defaultStoreFactory);
+
+  const [roomCode, setRoomCode] = useState<string | null>(() => readStoredRoomCode());
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [joinInput, setJoinInput] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState<number>(0);
+
+  // Live refs — the Ready handler re-reads the CURRENT selection after the
+  // in-flight decode resolves; a stale closure value is exactly the bug T13
+  // must not ship.
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
+  // -- create / join --------------------------------------------------------
+  const onCreate = async (): Promise<void> => {
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const res = await fetch(`${workerHttpOrigin()}/room`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      if (!res.ok) throw new Error(`room creation failed (HTTP ${res.status})`);
+      const body = (await res.json()) as { code?: string };
+      if (typeof body.code !== "string" || body.code.length === 0) {
+        throw new Error("room creation returned no code");
+      }
+      persistRoomCode(body.code, displayName);
+      setRoomCode(body.code);
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : "room creation failed");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onJoin = (): void => {
+    const code = joinInput.trim();
+    if (code.length === 0) {
+      setJoinError("enter a room code");
+      return;
+    }
+    setJoinError(null);
+    persistRoomCode(code, displayName);
+    setRoomCode(code);
+  };
+
+  // -- countdown (from the hook's anchored `startAt`) ----------------------
+  // `startAt` is serverTimeMs, anchored by the connection's ClockAnchor
+  // (the hook's doc says "already anchored"). Remaining = startAt - now,
+  // clamped to 0. Tick at 250 ms while the round is being prepared; the
+  // value only re-renders when it changes.
+  const startAt = room.startAt;
+  useEffect(() => {
+    if (startAt === null) {
+      setCountdown(0);
+      return;
+    }
+    const tick = (): void => {
+      // `startAt` is anchored server-now: the connection's ClockAnchor has
+      // already folded the server offset in, so the remaining wall-time is
+      // `startAt - performance.now()` — the anchored value is client-domain.
+      const remaining = Math.max(0, Math.ceil((startAt - performance.now()) / 1000));
+      setCountdown(remaining);
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [startAt]);
+
+  // -- the Ready handler: the primary audio-unlock gesture -----------------
+  const onReady = async (): Promise<void> => {
+    const liveRoom = roomRef.current;
+    const currentSelection = liveRoom.selectionId;
+    const poolId = liveRoom.selectedPoolId;
+    if (currentSelection === null || poolId === null) return;
+    const slot = poolSlot(poolId);
+    if (slot === undefined) return;
+
+    // 1. Create + resume the context WHILE the click is live — the ONLY
+    //    construction site in the page. A rejected `resume()` surfaces an
+    //    error; it does NOT hide the /play enable gate (the second unlock
+    //    path). No `new AudioContext()` or `resume()` outside a click.
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioContext();
+      await ctx.resume();
+    } catch {
+      setCreateError("audio context could not be unlocked — the /play enable gate will take over");
+      return;
+    }
+
+    // 2. Decode the picked pool's audio IN FLIGHT (the round is still being
+    //    prepared — the decode overlaps SYNC_START). The page NEVER constructs
+    //    a context on load; this decode is the only audio work the lobby does.
+    let buffer: AudioBuffer;
+    try {
+      const res = await fetch(`/songs/${slot.audioName}.webm`);
+      if (!res.ok) throw new Error(`could not load the audio track (HTTP ${res.status})`);
+      buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+    } catch {
+      setCreateError("audio decode failed — the /play enable gate will take over");
+      return;
+    }
+
+    // 3. Re-read the CURRENT selection. If it moved while the decode was in
+    //    flight, DISCARD — never store the handoff, never send client_ready
+    //    for the stale selection.
+    const nowSelection = roomRef.current.selectionId;
+    if (nowSelection !== currentSelection) return;
+
+    // 4. Store the handoff (module-scoped; /play reads it).
+    storeAudioHandoff({
+      ctx,
+      buffer,
+      audioName: slot.audioName,
+      poolId: slot.id,
+      selectionId: currentSelection,
+    });
+
+    // 5. Forward ready to the store — `client_ready` for the CURRENT
+    //    selection (the re-read value), never the decode's binding.
+    roomRef.current.ready();
+  };
+
+  // -- derived view state ----------------------------------------------------
+  // The lobby renders when we hold a slot (the wire truth — the socket has
+  // joined and the server assigned us a slot). The create/join form renders
+  // BEFORE the socket answers `state_self` (mySlot is null).
+  const inLobby = room.mySlot !== null;
+  const isHost = room.mySlot === 1;
+  const hasPool = room.selectedPoolId !== null;
+  const players = room.players;
+  const slot1 = players.find((p) => p.slot === 1) ?? null;
+  const slot2 = players.find((p) => p.slot === 2) ?? null;
+
+  return (
+    <main
+      data-testid="room-screen"
+      className="flex min-h-screen flex-col items-center justify-center gap-6 p-6"
+      style={{ background: "var(--bg)", color: "var(--text)" }}
+    >
+      <h1 className="text-3xl font-semibold tracking-tight">Room</h1>
+
+      {/* The room code: visible in both the create/join form (the identity
+          we just minted or entered) and the lobby. */}
+      {roomCode !== null && (
+        <div
+          data-testid="room-code"
+          className="text-4xl font-mono tracking-widest"
+          style={{ color: "var(--you)" }}
+        >
+          {roomCode}
+        </div>
+      )}
+
+      {!inLobby ? (
+        <>
+          <section className="flex flex-col items-center gap-3" style={{ width: "100%", maxWidth: 320 }}>
+            <button
+              data-testid="room-create"
+              onClick={() => void onCreate()}
+              disabled={creating}
+              className="rounded-[10px] border px-6 py-3 text-sm"
+              style={{
+                borderColor: "var(--line)",
+                background: "var(--surface)",
+                color: "var(--you)",
+                opacity: creating ? 0.5 : 1,
+              }}
+            >
+              {creating ? "Creating…" : "Create a room"}
+            </button>
+            {createError !== null && (
+              <p data-testid="room-create-error" style={{ color: "var(--judge-miss)" }}>
+                {createError}
+              </p>
+            )}
+          </section>
+
+          <section className="flex flex-col items-center gap-3" style={{ width: "100%", maxWidth: 320 }}>
+            <label className="text-sm" style={{ color: "var(--text-dim)" }} htmlFor="room-join-input">
+              Join with a code
+            </label>
+            <input
+              id="room-join-input"
+              data-testid="room-join-input"
+              value={joinInput}
+              onChange={(e) => setJoinInput(e.target.value)}
+              placeholder="2M4JK9"
+              className="rounded-[10px] border px-4 py-3 text-sm"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+            />
+            <button
+              data-testid="room-join"
+              onClick={onJoin}
+              className="rounded-[10px] border px-6 py-3 text-sm"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+            >
+              Join
+            </button>
+            {joinError !== null && (
+              <p data-testid="room-join-error" style={{ color: "var(--judge-miss)" }}>
+                {joinError}
+              </p>
+            )}
+          </section>
+        </>
+      ) : (
+        <>
+          {/* Two identity slots (§6.2: slot 1 cyan, slot 2 magenta). */}
+          <section className="flex gap-6" style={{ width: "100%", maxWidth: 560 }}>
+            <div
+              data-testid="room-slot"
+              className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border p-4"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)" }}
+            >
+              <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+                {room.mySlot === 1 ? "you" : "slot 1"}
+              </span>
+              <span className="text-lg" data-testid="room-slot-1-name">
+                {slot1?.displayName ?? "—"}
+              </span>
+              <span
+                className="text-xs"
+                style={{ color: slot1?.ready ? "var(--judge-perfect)" : "var(--text-dim)" }}
+              >
+                {slot1?.ready ? "ready" : slot1 ? "not ready" : "empty"}
+              </span>
+            </div>
+            <div
+              data-testid="room-slot"
+              className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border p-4"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--opp)" }}
+            >
+              <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+                {room.mySlot === 2 ? "you" : "slot 2"}
+              </span>
+              <span className="text-lg" data-testid="room-slot-2-name">
+                {slot2?.displayName ?? "—"}
+              </span>
+              <span
+                className="text-xs"
+                style={{ color: slot2?.ready ? "var(--judge-perfect)" : "var(--text-dim)" }}
+              >
+                {slot2?.ready ? "ready" : slot2 ? "not ready" : "empty"}
+              </span>
+            </div>
+          </section>
+
+          {/* Host-only pool picker — a non-host sees NO picker. */}
+          {isHost && (
+            <section data-testid="room-pool-picker" className="flex gap-3" style={{ width: "100%", maxWidth: 320 }}>
+              {POOL.map((p) => (
+                <button
+                  key={p.id}
+                  data-testid={`room-pool-${p.id}`}
+                  onClick={() => room.pick(p.id)}
+                  className="flex-1 rounded-[10px] border px-4 py-3 text-sm"
+                  style={{
+                    borderColor: room.selectedPoolId === p.id ? "var(--you)" : "var(--line)",
+                    background: "var(--surface)",
+                    color: room.selectedPoolId === p.id ? "var(--you)" : "var(--text-dim)",
+                  }}
+                >
+                  {p.id}
+                </button>
+              ))}
+            </section>
+          )}
+
+          {/* Ready — disabled until a pool is selected. The click is the
+               primary audio-unlock gesture (the /play enable gate is the
+               second, and the only one /play owns). */}
+          <button
+            data-testid="room-ready"
+            onClick={() => void onReady()}
+            disabled={!hasPool}
+            className="rounded-[10px] border px-8 py-4 text-base font-semibold"
+            style={{
+              borderColor: "var(--line)",
+              background: hasPool ? "var(--surface)" : "var(--bg)",
+              color: hasPool ? "var(--you)" : "var(--text-dim)",
+              opacity: hasPool ? 1 : 0.4,
+            }}
+          >
+            Ready
+          </button>
+
+          {/* Countdown from start_at (the hook's anchored serverTimeMs). */}
+          {startAt !== null && (
+            <div
+              data-testid="room-countdown"
+              className="text-5xl font-mono"
+              style={{ color: "var(--energy)" }}
+            >
+              {countdown}
+            </div>
+          )}
+
+          {/* Honest notice (spec §5.7 — a product constraint, not
+               decoration. Asserted verbatim in the test.) */}
+          <p
+            data-testid="room-notice"
+            className="max-w-md text-center text-xs"
+            style={{ color: "var(--text-dim)" }}
+          >
+            {NOTICE_TEXT}
+          </p>
+        </>
+      )}
+    </main>
+  );
+}

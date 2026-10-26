@@ -51,8 +51,8 @@ import { workerWsUrl } from "./worker-origin.js";
 // ---------------------------------------------------------------------------
 
 /** The room-scoped snapshot the hook observes — the protocol's own fields,
- * verbatim. `startAt` is serverTimeMs, already anchored by the connection's
- * ClockAnchor. */
+ * verbatim. `startAt` is a RAW server-domain timestamp (serverTimeMs); the
+ * shared projection into the client's perf domain is `RoomConnection.remainingMs()` / `serverSongMs`. */
 export interface RoomSnapshot {
   phase: Extract<ServerMessage, { type: "state" }>["snapshot"]["room"]["phase"];
   players: {
@@ -68,6 +68,8 @@ export interface RoomSnapshot {
     weightsSum: number;
   }[];
   mySlot: 1 | 2 | null;
+  /** `startAt` is a RAW server-domain timestamp (serverTimeMs) — NOT anchored.
+   * The client-domain readout is `RoomConnection.remainingMs()`. */
   startAt: number | null;
   deadlineMs: number | null;
   deadlineKind: DeadlineKind | null;
@@ -212,6 +214,40 @@ export class RoomConnection {
     this.clearReSync();
     this.ws?.close();
     this.ws = null;
+  }
+
+  // -- T13 lobby seams ------------------------------------------------------
+
+  /** Join a different room: close the current socket and reconnect with the
+   * new code. Clears the in-flight slot / queued batch so a join mid-round
+   * doesn't leak state across rooms. */
+  join(code: string): void {
+    if (code === this.options.code) return;
+    this.options.code = code;
+    this.ws?.close();
+    this.ws = null;
+    this.open = null;
+    this.closed = false; // join() explicitly re-arms a closed connection
+    this.inFlightSeq = null;
+    this.inFlightEvents = [];
+    this.queuedEvents = null;
+    this.nextSeq = 1;
+    this.halted = false;
+    this.anchorValue = null; // fresh room → re-anchor the clock on reconnect
+    void this.connect().then(() => {
+      // Anchor the clock against the NEW room (join re-connects on the lobby
+      // path, where nothing else drives the first sync round).
+      this.syncClock().catch(() => {});
+    });
+  }
+
+  /** The lobby's countdown readout: ms remaining until `startAt`, projected
+   * through the connection's ClockAnchor into the client's own perf domain
+   * (one shared timing path — display-only, never a `dt` source). Null while
+   * the clock is unanchored or no start time is set. */
+  remainingMs(): number | null {
+    if (this.anchorValue === null || this.snapshot.startAt === null) return null;
+    return Math.max(0, this.snapshot.startAt - serverNowMs(this.anchorValue, this.nowMs()));
   }
 
   // -- messages -----------------------------------------------------------
@@ -369,6 +405,13 @@ export class RoomConnection {
     this.inFlightRoundId = null;
     this.inFlightEvents = [];
     this.queuedEvents = null;
+    // `start_at` carries a raw server-domain timestamp: publish it into the
+    // snapshot so the lobby's countdown projection (remainingMs) can see it.
+    this.publish({
+      ...this.snapshot,
+      startAt: m.serverTimeMs,
+      deadlineKind: "sync_start",
+    });
     this.options.onMessage(m);
   }
 

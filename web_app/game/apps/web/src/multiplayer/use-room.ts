@@ -18,6 +18,13 @@ export type UseRoom = RoomSnapshot & {
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
+  /** Switch rooms: closes the current socket and reopens against the new code. */
+  join(code: string): void;
+  /** Remaining time until `startAt`, projected through the connection's
+   * ClockAnchor into the client's own perf domain (ms, clamped to 0 when
+   * already started); null until the clock is synced and a start time is set.
+   * The lobby's ONLY countdown readout — display-only, never a `dt` source. */
+  remainingMs(): number | null;
 };
 
 /** Store shape the hook reads from — a RoomConnection (or a mock).
@@ -31,6 +38,8 @@ export interface UseRoomStore {
   setReady(): void;
   subscribe(fn: () => void): () => void;
   getSnapshot(): RoomSnapshot | null;
+  join(code: string): void;
+  remainingMs(): number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -51,6 +60,10 @@ const EMPTY: UseRoom = {
   ready() {},
   pick() {},
   setReady() {},
+  join() {},
+  remainingMs(): number | null {
+    return null;
+  },
 };
 
 /**
@@ -82,9 +95,11 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   const ready = useCallback(() => store.ready(), [store]);
   const pick = useCallback((poolId: PoolId) => store.pick(poolId), [store]);
   const setReady = useCallback(() => store.setReady(), [store]);
+  const join = useCallback((code: string) => store.join(code), [store]);
+  const remainingMs = useCallback(() => store.remainingMs(), [store]);
 
   return useMemo(
-    () => ({ ...snap, ready, pick, setReady }),
-    [snap, ready, pick, setReady],
+    () => ({ ...snap, ready, pick, setReady, join, remainingMs }),
+    [snap, ready, pick, setReady, join, remainingMs],
   );
 }

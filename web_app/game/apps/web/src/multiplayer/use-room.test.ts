@@ -18,6 +18,8 @@ function makeStoreImpl() {
     ready: vi.fn(),
     pick: vi.fn(),
     setReady: vi.fn(),
+    join: vi.fn(),
+    remainingMs: vi.fn().mockReturnValue(null as number | null),
     subscribe: vi.fn((fn: () => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -99,16 +101,22 @@ describe("useRoom", () => {
     expect(result.current.revision).toBe(7);
   });
 
-  it("ready()/pick()/setReady() delegate to the store", () => {
+  it("ready()/pick()/setReady()/join()/remainingMs() delegate to the store", () => {
     const store = makeStoreImpl();
     store._set(snap());
     const { result } = renderHook(() => useRoom(() => store as unknown as UseRoomStore));
     act(() => result.current.ready());
     act(() => result.current.pick("taps"));
     act(() => result.current.setReady());
+    act(() => result.current.join("4BQZR1"));
+    act(() => {
+      expect(result.current.remainingMs()).toBe(null);
+    });
     expect(store.ready).toHaveBeenCalled();
     expect(store.pick).toHaveBeenCalledWith("taps");
     expect(store.setReady).toHaveBeenCalled();
+    expect(store.join).toHaveBeenCalledWith("4BQZR1");
+    expect(store.remainingMs).toHaveBeenCalled();
   });
 
   it("stable snapshot identity — unchanged store state does not tear down / resubscribe", () => {

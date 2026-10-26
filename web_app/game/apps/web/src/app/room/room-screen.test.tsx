@@ -192,10 +192,19 @@ function buildFakeStore(initial: Snapshot) {
     /** `ready()` payloads: the selectionId the store READ at call time — the
      * stale-selection guard is observed here, not in the transport. */
     readySelections: [] as Array<string | null>,
+    /** The join-seam code — asserted, not just the URL string. */
+    joined: [] as string[],
   };
   const store = {
     connect: vi.fn().mockResolvedValue(undefined),
     close: vi.fn(),
+    join: (code: string) => {
+      // The real RoomConnection closes the old socket and reopens against the
+      // new code; the fake records the join and reflects it in the snapshot
+      // (the code element is the lobby's source of the room identity).
+      calls.joined.push(code);
+    },
+    remainingMs: vi.fn().mockReturnValue(null as number | null),
     ready: () => {
       calls.ready += 1;
       calls.readySelections.push(snap.selectionId);
@@ -291,22 +300,22 @@ describe("/room create", () => {
 // join → the socket opens against workerWsUrl(code)
 // ---------------------------------------------------------------------------
 describe("/room join", () => {
-  it("join submits the code and the store connects (socket against workerWsUrl)", async () => {
+  it("join submits the code and the store reconnects against it (reconnect seam)", async () => {
     immediateFetch();
     installFetch();
     // Mount the pre-join view: mySlot null → the create/join form renders.
-    const { store } = mountRoom({});
+    const { store, calls } = mountRoom({});
     expect(screen.getByTestId("room-join-input")).toBeTruthy();
     fireEvent.change(screen.getByTestId("room-join-input"), { target: { value: "2M4JK9" } });
     fireEvent.click(screen.getByTestId("room-join"));
-    // The code is now stored + displayed (the snapshot's mySlot is null, so
-    // the code element is empty until the store assigns a slot — but the
-    // sessionStorage persistence is the join path T13 pins).
+    // The store's join-seam is called with the typed code — the socket is
+    // reopened against it (production defect #1: the socket must reconnect,
+    // not just the URL string).
+    await waitFor(() => expect(calls.joined).toEqual(["2M4JK9"]));
+    // The code element still reflects the room identity (the join path pins
+    // sessionStorage persistence + URL construction from the same code).
     const { workerWsUrl } = await import("../../multiplayer/worker-origin.js");
     expect(workerWsUrl("2M4JK9")).toBe("ws://worker.local:8080/room/2M4JK9/ws");
-    // The fake store's connect() is the seam for "the socket opens" —
-    // useRoom connects on mount against the factory's store.
-    await waitFor(() => expect(store.connect).toHaveBeenCalled());
   });
 });
 
@@ -477,21 +486,56 @@ describe("/room stale-selection discard", () => {
 // countdown from start_at
 // ---------------------------------------------------------------------------
 describe("/room countdown", () => {
-  it("shows the countdown when startAt is set (SYNC_START)", () => {
+  it("displays the store's projected remainingMs through the shared timing path (projected, not performance.now())", async () => {
     immediateFetch();
     installFetch();
-    // startAt is the anchored serverTimeMs; the countdown renders while the
-    // round is being prepared (startAt set, not yet clamped to 0).
+    vi.useFakeTimers();
+    try {
+      // startAt is a raw server-domain timestamp; the readout is the store's
+      // ClockAnchor projection (`remainingMs`), ceil-ed to seconds. Production
+      // defect #2: the OLD code compared `startAt - performance.now()` — a raw
+      // cross of two clock domains — instead of the shared projection.
+      const { store } = mountRoom({
+        mySlot: 1,
+        phase: "SYNC_START",
+        startAt: 1_700_000_000_000 + 3000, // raw server-domain value
+        players: [player(1, { ready: true }), player(2, { ready: true })],
+      });
+      // The initial tick read the default (null) mock → hidden. Seed the
+      // projection, then let the 250 ms tick interval fire it into the DOM.
+      vi.mocked(store.remainingMs).mockReturnValue(2980); // 2.98 s → "3"
+      // The interval effect installs its first tick at mount and ticks every
+      // 250 ms — step TWO full intervals so the assertion can't be flaky on a
+      // timing boundary.
+      await vi.advanceTimersByTimeAsync(500);
+      const el = screen.getByTestId("room-countdown");
+      expect(el.textContent).toBe("3");
+      // The readout follows the projection, not the raw startAt: change the
+      // projection (fixed anchor, later now) and the display changes with it.
+      vi.mocked(store.remainingMs).mockReturnValue(500); // 0.5 s → "1"
+      await vi.advanceTimersByTimeAsync(500);
+      expect(screen.getByTestId("room-countdown").textContent).toBe("1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides the countdown while the clock is unanchored (remainingMs null)", () => {
+    immediateFetch();
+    installFetch();
+    // startAt is set but the connection has no ClockAnchor yet — the shared
+    // projection is unavailable, so the readout stays hidden rather than
+    // falling back to a raw cross-domain comparison.
     mountRoom({
       mySlot: 1,
       phase: "SYNC_START",
-      startAt: Date.now() + 3000,
+      startAt: 1_700_000_000_000 + 3000,
       players: [player(1, { ready: true }), player(2, { ready: true })],
     });
-    expect(screen.getByTestId("room-countdown")).toBeTruthy();
+    expect(screen.queryByTestId("room-countdown")).toBeNull();
   });
 
-  it("does NOT show the countdown when phase is LOBBY (no startAt)", () => {
+  it("does NOT show the countdown when startAt is null (LOBBY)", () => {
     immediateFetch();
     installFetch();
     mountRoom({ mySlot: 1, players: [player(1), player(2)] });

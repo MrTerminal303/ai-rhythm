@@ -155,13 +155,18 @@ export default function RoomPage({ __testHooks }: RoomPageProps) {
     setJoinError(null);
     persistRoomCode(code, displayName);
     setRoomCode(code);
+    // Reconnect the socket against the typed code — the store was built on
+    // mount with whatever code storage held then (possibly empty), so the
+    // socket would otherwise stay on the stale URL.
+    roomRef.current.join(code);
   };
 
-  // -- countdown (from the hook's anchored `startAt`) ----------------------
-  // `startAt` is serverTimeMs, anchored by the connection's ClockAnchor
-  // (the hook's doc says "already anchored"). Remaining = startAt - now,
-  // clamped to 0. Tick at 250 ms while the round is being prepared; the
-  // value only re-renders when it changes.
+  // -- countdown (from the hook's shared timing projection) ----------------
+  // `startAt` is a raw server-domain timestamp (serverTimeMs). The lobby's
+  // ONLY countdown readout projects it into the client's perf domain through
+  // the connection's ClockAnchor (`room.remainingMs()` — one shared timing
+  // path, display-only, never a `dt` source for judging). Tick at 250 ms
+  // while a start time is set; the value only re-renders when it changes.
   const startAt = room.startAt;
   useEffect(() => {
     if (startAt === null) {
@@ -169,11 +174,10 @@ export default function RoomPage({ __testHooks }: RoomPageProps) {
       return;
     }
     const tick = (): void => {
-      // `startAt` is anchored server-now: the connection's ClockAnchor has
-      // already folded the server offset in, so the remaining wall-time is
-      // `startAt - performance.now()` — the anchored value is client-domain.
-      const remaining = Math.max(0, Math.ceil((startAt - performance.now()) / 1000));
-      setCountdown(remaining);
+      const remainingMs = roomRef.current.remainingMs();
+      // Unanchored (clock not yet synced): hide the readout rather than fall
+      // back to a raw cross-domain comparison.
+      setCountdown(remainingMs === null ? 0 : Math.ceil(remainingMs / 1000));
     };
     tick();
     const id = window.setInterval(tick, 250);
@@ -399,8 +403,10 @@ export default function RoomPage({ __testHooks }: RoomPageProps) {
             Ready
           </button>
 
-          {/* Countdown from start_at (the hook's anchored serverTimeMs). */}
-          {startAt !== null && (
+          {/* Countdown from start_at — the value is projected through the
+               connection's ClockAnchor (room.remainingMs()), one shared
+               timing path; hidden until the clock is anchored. */}
+          {startAt !== null && countdown > 0 && (
             <div
               data-testid="room-countdown"
               className="text-5xl font-mono"

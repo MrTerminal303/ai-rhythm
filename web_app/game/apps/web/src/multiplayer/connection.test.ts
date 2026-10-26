@@ -648,3 +648,73 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.stubEnv("NEXT_PUBLIC_WORKER_ORIGIN", WORKER_ORIGIN);
 });
+
+// ---------------------------------------------------------------------------
+// 7 — join() reconnect seam + remainingMs projection (W4 T13 fix r1)
+// ---------------------------------------------------------------------------
+
+describe("join() reconnect seam (T13 fix r1 finding #1)", () => {
+  it("join(code) closes the current socket and reopens against the new code", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    expect(h.socket.url).toBe(`${WORKER_ORIGIN.replace(/^http/, "ws")}/room/ABCDEF/ws`);
+
+    h.conn.join("2M4JK9");
+    // The re-opened socket is created with autoOpen:false — open it manually.
+    h.socket.open();
+    await h.conn.open;
+
+    // The old socket is closed; a new one opens against the JOINED code.
+    expect(h.sockets).toHaveLength(2);
+    expect(h.sockets[0]!.readyState).toBe(3);
+    expect(h.sockets[1]!.url).toBe(`${WORKER_ORIGIN.replace(/^http/, "ws")}/room/2M4JK9/ws`);
+    // The re-opened socket re-sends its join frame with the new code.
+    expect(h.sockets[1]!.parsed().some((f) => (f as { type?: string }).type === "join")).toBe(true);
+    // The re-open triggers a clock sync round (8 pings on the NEW socket) so
+    // the countdown projection stays anchored after the switch.
+    expect(h.sockets[1]!.parsed().filter((f) => (f as { type?: string }).type === "ping").length).toBe(8);
+  });
+
+  it("join(sameCode) is a no-op — no socket churn", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.join("ABCDEF");
+    expect(h.sockets).toHaveLength(1);
+  });
+});
+
+describe("remainingMs() — countdown through the shared projection (T13 fix r1 finding #2)", () => {
+  it("null until the clock is anchored OR no startAt (display must stay hidden)", async () => {
+    const h = makeHarness();
+    // No start_at frame yet — snapshot.startAt is null → hidden.
+    expect(h.conn.remainingMs()).toBeNull();
+    h.socket.server({
+      type: "start_at",
+      serverTimeMs: 1_000_000,
+      roundId: R1,
+    });
+    // startAt published, but no ClockAnchor yet → still hidden.
+    expect(h.conn.remainingMs()).toBeNull();
+    // Anchor the clock — now the projection is available.
+    await runSync(h);
+    expect(h.conn.remainingMs()).toBe(999_000);
+  });
+
+  it("projects startAt through the ClockAnchor: value follows a fixed anchor, not performance.now()", async () => {
+    const h = makeHarness({ rttMs: 50, serverOffsetMs: 1000 });
+    await runSync(h); // anchored at server epoch = 1000 (offset 1000, perf 0)
+    // startAt = anchorEpoch + 3000 → 3.0 s remaining at perf 0.
+    h.socket.server({
+      type: "start_at",
+      serverTimeMs: 1000 + 3000,
+      roundId: R1,
+    });
+    expect(h.conn.remainingMs()).toBe(3000);
+    // Advance the client clock — the projection follows the anchor, not the
+    // raw startAt: 2.0 s left at perf 1000, clamped to 0 past startAt.
+    h.clock.advance(1000);
+    expect(h.conn.remainingMs()).toBe(2000);
+    h.clock.advance(3000);
+    expect(h.conn.remainingMs()).toBe(0);
+  });
+});

@@ -83,9 +83,9 @@ export class RoomDO extends DurableObject<unknown> {
    *  failure) while the shared chain recovers. T7 declares it; T11 is the
    *  first task whose handlers depend on its ordering. */
   enqueue(op: () => Promise<void>): Promise<void> {
-    const mine = this.ops.then(() => op());
-    this.ops = mine.catch(() => {}); // the shared chain recovers
-    return mine;
+    const mine = this.ops.then(() => op()); // this op's own outcome — REJECTS on failure
+    this.ops = mine.then(() => undefined, () => undefined); // the shared queue ALWAYS recovers
+    return mine; // the caller still sees the error
   }
 
   /** W4 T9 — per-socket rejection accounting (shared by admission stage 1 and
@@ -210,23 +210,29 @@ export class RoomDO extends DurableObject<unknown> {
     // W4 T9 — the rejection counter is session-scoped: drop the entry on
     // close so the map cannot grow across sockets.
     this.rejections.delete(asSocket(ws).id);
-    // Serialized close handler: the void callback's own rejection must
-    // surface through `reportSafely` — the .catch() form that can never
-    // reject itself (T11 depends on the chain's ordering, not this handler's).
-    this.enqueue(() => {
+    // W4 T11 — the close mutates durable state (the `connected` row, the
+    // revision, the re-arm), so it is QUEUED like every other operation:
+    // a close landing between finalization's A and B would otherwise
+    // re-arm the alarm against a phase that is about to change. The
+    // void callback's rejection must surface through `reportSafely` — the
+    // `.catch()` boundary that can never reject itself.
+    this.enqueue(async () => {
       this.handleClose(asSocket(ws));
-      return Promise.resolve();
     }).catch((e) => {
       this.reportSafely("webSocketClose", e);
     });
   }
 
   override webSocketError(ws: WebSocket, err: unknown): void {
-    // The platform already closed the socket; report + mark disconnected
-    // via the SAME guard as handleClose (a replaced/unknown socket is a
-    // no-op, so a late error on a stale handle cannot clobber a live one).
-    this.reportSafely("webSocketError", err);
-    this.handleClose(asSocket(ws));
+    // W4 T11 — the platform already closed the socket; the error is QUEUED
+    // (it mutates the same rows the close does) and its rejection is
+    // reported through the same `reportSafely` boundary.
+    this.enqueue(async () => {
+      this.reportSafely("webSocketError", err);
+      this.handleClose(asSocket(ws));
+    }).catch((e) => {
+      this.reportSafely("webSocketError", e);
+    });
   }
 
   private async handleMessage(socket: Socket, frame: string | ArrayBuffer): Promise<void> {
@@ -237,15 +243,30 @@ export class RoomDO extends DurableObject<unknown> {
     // stages 5 (commit) and 10 (send) close out `handleJudgeBatch` +
     // `commitJudge`.
     const row = this.roomRow();
-    if (row === null || row.phase === "EXPIRED") {
+    // W4 T11 — reconciliation FIRST: the EXPIRED-recovery / the
+    // LOBBY-idle-deadline expiry pass runs before ANY phase-dependent
+    // work (the queued op's first statement, per the ordering rule). A
+    // pass that deletes the room row leaves the handler with no room to
+    // act on (the socket is closed by the teardown's inline boundary).
+    if (row !== null && row.phase !== "EXPIRED") {
+      await this.reconcile(row, this.slotSocketGen());
+    }
+    // Re-read: the reconcile pass may have DELETED the room row (the
+    // LOBBY-expiry teardown's step 3) or marked it EXPIRED (step 1,
+    // delete pending on the next pass).
+    const rowNow = this.roomRow();
+    if (rowNow === null || rowNow.phase === "EXPIRED") {
       // Room missing or EXPIRED: close the socket, mutate nothing (no
-      // implicit resurrection — spec §5.9a expiry contract).
+      // implicit resurrection — spec §5.9a expiry contract). The expiry
+      // recovery step (just run) has already closed the registry's
+      // sockets; this close is the socket's own terminal.
       socket.close(4001, "room unavailable");
       return;
     }
+    const rowAfter = rowNow; // the handler's work runs against the RE-READ row
     const slotGen = this.slotSocketGen();
     const att = parseAttachment(socket.getAttachment());
-    const decision = admits(att, row.generation, slotGen);
+    const decision = admits(att, rowAfter.generation, slotGen);
     if (decision === "none") {
       // stale roomGen, replaced socket, or an unparseable attachment:
       // refused and closed BEFORE any DB write (the brief's test row).
@@ -260,9 +281,8 @@ export class RoomDO extends DurableObject<unknown> {
       this.rejectFrame(socket, "bad_batch");
       return;
     }
-    // Stage 2 — reconciliation (T9 stub; delivery loop wired for T11):
-    // phase-dependent state is current before a batch is judged.
-    await this.reconcile(row, slotGen);
+    // Stage 2 — the reconciled row (the pass ran before stage 1; the handler reads the post-pass state).
+    void rowAfter;
     // Stage 3 — parse: JSON, type classification, strict schema. The
     // unknown_type vs bad_batch split is decided HERE, against the reconciled
     // round.
@@ -281,13 +301,13 @@ export class RoomDO extends DurableObject<unknown> {
       }
       switch (msg.type) {
         case "set_settings":
-          await this.handleSetSettings(socket, msg, row);
+          await this.handleSetSettings(socket, msg, rowAfter);
           return;
         case "client_ready":
-          await this.handleClientReady(socket, msg, row);
+          await this.handleClientReady(socket, msg, rowAfter);
           return;
         case "judge_batch":
-          await this.handleJudgeBatch(socket, msg, row, slotGen);
+          await this.handleJudgeBatch(socket, msg, rowAfter, slotGen);
           return;
         case "ping":
           // T9 does not own the pong (T11 clock service); admitted and parsed,
@@ -296,7 +316,7 @@ export class RoomDO extends DurableObject<unknown> {
       }
       return;
     }
-    await this.handleJoin(socket, msg, row, slotGen);
+    await this.handleJoin(socket, msg, rowAfter, slotGen);
   }
 
   private async handleJoin(
@@ -675,16 +695,20 @@ export class RoomDO extends DurableObject<unknown> {
     }
   }
 
-  /** W4 T9 — stage 2 (reconciliation) call + effect delivery. The stub
-   *  returns empty transitions/effects; T11 replaces the body, this call
-   *  site and the delivery loop stay unchanged. */
+  /** W4 T11 — stage 2 (reconciliation) call + effect delivery. The
+   *  caller's `now` is captured ONCE and passed through (the absolute
+   *  deadline rule); the call site + the delivery loop are unchanged
+   *  since T9. */
   private async reconcile(row: RoomRow, slotGen: (slot: 1 | 2) => number | null): Promise<void> {
     void row;
     const res = await reconcilePhase({
       db: this.sql(),
       storage: this.state.storage,
-      sockets: () => this.state.storage.getWebSockets() as unknown as { send(data: string): void }[],
+      sockets: () => this.state.storage.getWebSockets() as unknown as import("./room/expiry.js").SocketLike[],
       now: this.nowMs(),
+      code: this.code(),
+      generation: row.generation,
+      slotSocketGen: slotGen,
     });
     for (const eff of res.effects) this.deliverReconcileEffect(eff, slotGen);
   }
@@ -899,14 +923,30 @@ export class RoomDO extends DurableObject<unknown> {
     if (att.roomGen !== row.generation) return; // stale: no-op
     const current = this.slotSocketGen()(att.slot);
     if (current === null || att.socketGen !== current) return; // replaced
+    // W4 T11 — the DIRECTIONAL guard (repair-first ordering): the presence
+    // repair may have already committed `connected = 0` for this slot, in
+    // which case this close's own transition is a no-op (no re-apply, no
+    // re-arm — a second LOBBY arm would push idle expiry a further 30 min;
+    // a PLAYING re-arm would duplicate the fallback sweep).
+    const sql = this.sql();
+    const connected = sql
+      .exec<{ c: number }>("SELECT COUNT(*) AS c FROM players WHERE slot = ? AND connected = 1", att.slot)
+      .one().c;
+    const slotGenFn = this.slotSocketGen();
+    const stillLive = this.recipients(row.generation, slotGenFn).some((s) => s === socket);
+    if (!stillLive && connected === 0) return;
     // Phase-aware disconnect (T7 scope: LOBBY; T8+ owns the round phases).
     this.state.storage.transactionSync(() => {
-      this.sql().exec(
+      sql.exec(
         "UPDATE players SET connected = 0 WHERE slot = ? AND socket_gen = ?",
         att.slot,
         att.socketGen,
       );
     });
+    // T11: the close re-reads the reconciled phase + re-arms the alarm
+    // (its own pass sees the new phase; the re-arm is the close's arm,
+    // the one the repair did not make).
+    void this.reconcile(row, slotGenFn);
     this.broadcastState();
   }
 

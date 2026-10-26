@@ -1,32 +1,71 @@
-// W4 T9 — the reconciliation stub (handler stage 2).
+// W4 T11 — `reconcilePhase`: the absolute-deadline pass over the room row.
 //
-// The signature NEVER changes: T11 replaces the body, the call sites in
-// room-do.ts stay put. T9 ships the empty result so T9 builds standalone; the
-// handler still CALLS it and delivers its (empty) effects, so the delivery
-// wiring is in its final position before T11 lands the transitions.
+// Every state-changing handler (each `webSocketMessage`, `webSocketClose`,
+// `webSocketError`, `alarm()`, and the `fetch` create/upgrade path) runs
+// `reconcilePhase` FIRST inside its serialized queue slot, so the durable
+// phase state is current before any phase-dependent work. The pass is
+// idempotent and sends NOTHING: it returns an ordered `effects` list the
+// caller (`RoomDO`) delivers post-commit, in order.
 //
-// The effect types are structural, not protocol-imported: T9's stub carries
-// no effects, and T11 owns the snapshot/result builders it would reference —
-// defining them here as open shapes keeps the module dependency-free while
-// the signature stays stable.
-import type { Phase, TargetKind } from "@airhythm/shared";
-import type { SqlLike } from "./schema.js";
+// **Pass order (normative):** EXPIRED-recovery (if EXPIRED) → presence
+// repair (DIRECTIONAL DOWN/UP; skipped on an EXPIRED pass: every socket is
+// about to be closed and the rows deleted) → the phase transitions below.
+// Each transition re-reads `room.phase` and no-ops unless it matches, so
+// the whole function is idempotent on a second pass.
+//
+// **The async finalization, with the race closed.** Finalization
+// (`PLAYING → ROUND_RESULT` at the chart-end deadline) needs
+// `await replayHash(...)` — which `transactionSync`'s callback cannot do.
+// The hash is computed OUTSIDE the transaction and transaction B re-checks
+// its own preconditions:
+//
+//  A. the final sweep + the frozen aggregates (one `transactionSync`);
+//  AWAIT `replayHash`; build the `RoundResult`;
+//  B. the guarded `UPDATE room SET phase, last_result_json,
+//     result_created_ms WHERE code=? AND phase='PLAYING' AND
+//     round_attempt_id=?` + the `MAX(log_order)` re-check (0 rows or a log
+//     mismatch ⇒ another path finalized; recompute at most twice and then
+//     let the persisted result stand);
+//  C. the cleanup transaction (rounds / chart_targets / target_judgements /
+//     event_log + the round-scoped columns, the LOBBY re-arm on the LOGICAL
+//     boundary — D38), after B commits.
+//
+// `result_created_ms` for a PLAYED round is the LOGICAL boundary
+// `start_at_ms + chart_end_ms + PLAYING_TAIL_MS` (D38), NEVER the handler
+// instant.
 
-/** The `state` broadcast snapshot shape (open record — T11's builders own the fields). */
+import {
+  IDLE_EXPIRY_MS,
+  PLAYING_TAIL_MS,
+  RESULT_ADVANCE_MS,
+  SYNC_START_MS,
+  type Phase,
+  type TargetKind,
+} from "@airhythm/shared";
+import { deriveDeadlines, type RoomRow, type SqlLike } from "./schema.js";
+import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
+import { sweepDueTargets, type SweptTarget } from "./sweep.js";
+import { replayHash, replayDecisions } from "./log.js";
+import { teardown, type SocketLike } from "./expiry.js";
+import { parseAttachment } from "./attachment.js";
+
+/** The `state` broadcast snapshot shape (open record — the caller's
+ *  builders own the fields; this module captures it inside the committing
+ *  transaction, so a two-commit catch-up emits two distinct revisions in
+ *  order). */
 export type StateSnapshot = Record<string, unknown>;
-/** The persisted `round_result` frame (open record — T11 owns the construction). */
+/** The persisted `round_result` frame (open record). */
 export type RoundResult = Record<string, unknown>;
 
+/** One ordered, POST-COMMIT effect. The caller delivers these in order
+ *  AFTER `reconcilePhase` resolves — reconciliation itself sends nothing
+ *  (the effect-ownership rule). NO `closeAll`: expiry's close is INLINE
+ *  between its marker commit and its delete (the documented exception), so
+ *  it cannot be a post-commit effect. */
 export type ReconcileEffect =
   | { kind: "broadcastState"; snapshot: StateSnapshot; revision: number }
   | { kind: "sendResult"; result: RoundResult }
   | { kind: "oppMiss"; slot: 1 | 2; noteId: number; target: TargetKind; atMs: number };
-// NO `closeAll` effect. Expiry closes sockets INLINE between its marker commit and its
-// delete (T11's expiry.ts) — an expiry-only exception to post-commit effect delivery.
-// `oppMiss` is the ONLY path a finalization sweep's misses take to the wire: one effect
-// per swept target, addressed to the OTHER player's slot (resolved to a live socket at
-// delivery time, so a disconnected opponent simply receives nothing — opp_miss is
-// best-effort animation).
 
 export interface ReconcileResult {
   transitions: Phase[];
@@ -36,17 +75,442 @@ export interface ReconcileResult {
 export interface ReconcileDeps {
   db: SqlLike;
   storage: {
-    sql: SqlLike;
+    transactionSync<T>(fn: () => T): T;
     getAlarm(): number | null;
     setAlarm(t: number): void;
     deleteAlarm(): void;
-    getWebSockets(): unknown[];
   };
-  sockets: () => { send(data: string): void }[];
-  now: number;
+  sockets: () => SocketLike[]; // ctx.getWebSockets(); filtered per broadcast.ts at DELIVERY time
+  now: number; // the caller's Date.now() — never read inside
+  code: string;
+  generation: string;
+  slotSocketGen: (slot: 1 | 2) => number | null;
 }
 
-export async function reconcilePhase(_deps: ReconcileDeps): Promise<ReconcileResult> {
-  // ponytail: T11 supplies the transitions; call sites unchanged.
-  return { transitions: [], effects: [] };
+/** The live-socket view `reconcilePhase` reads through `deps.sockets` —
+ *  the attachment + `readyState` surface. */
+interface LiveSocket {
+  readyState: number;
+  getAttachment(): unknown;
+  close(code?: number, reason?: string): void;
+}
+
+/** The `storage` slice's `transactionSync` returns its callback's value —
+ *  use it as a commit flag (the callback assigns a local inside the DOWN
+ *  repair, so a no-op commit is detectable). */
+type TxResult = void;
+
+/** Re-read the room row (the pass's idempotency anchor); `null` post-delete. */
+function roomRow(db: SqlLike, code: string): RoomRow | null {
+  const rows = db.exec<RoomRow>("SELECT * FROM room WHERE code = ?", code).toArray();
+  return rows.length === 0 ? null : rows[0]!;
+}
+
+/** `reconcilePhase` — the ordered pass. See the module doc. */
+export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResult> {
+  const { db, storage, now, code, generation, slotSocketGen, sockets } = deps;
+  const result: ReconcileResult = { transitions: [], effects: [] };
+
+  const row = roomRow(db, code);
+  if (row === null) return result; // no row: a no-op pass (post-expiry)
+
+  // --- EXPIRED-recovery: first in every pass when phase = 'EXPIRED'.
+  // Presence repair is SKIPPED (the rows are deleted in the same pass).
+  if (row.phase === "EXPIRED") {
+    teardown(db, storage as never, sockets, now, code);
+    result.transitions.push("EXPIRED");
+    return result;
+  }
+
+  // --- PRESENCE REPAIR (step 0, DIRECTIONAL).
+  const liveSockets: LiveSocket[] = sockets() as unknown as LiveSocket[];
+  const eligible = (slot: 1 | 2): boolean =>
+    liveSockets.some((ws) => {
+      const att = parseAttachment(ws.getAttachment());
+      if (att === null || att.joined === false) return false;
+      if (att.roomGen !== generation || att.slot !== slot) return false;
+      if (att.socketGen !== slotSocketGen(slot)) return false;
+      return ws.readyState === 1; // OPEN
+    });
+
+  for (const slot of [1, 2] as const) {
+    const p = db.exec<{ player_id: string; connected: 0 | 1; slot: 1 | 2 }>("SELECT player_id, connected, slot FROM players WHERE slot = ?", slot).toArray();
+    if (p.length === 0) continue; // the slot has no player
+    const isConnected = p[0]!.connected === 1;
+    const isLive = eligible(slot);
+
+    if (isConnected && !isLive) {
+      // DOWN: the close handler's commit FAILED (or never ran) — the
+      // socket is gone but the row still says connected = 1. Repair:
+      // mark disconnected and apply the §5.9a socket-close row for the
+      // CURRENT phase (never a POSTPONING re-arm; the LOBBY repair takes
+      // the lobby-activity arm at now + IDLE_EXPIRY). Idempotent: the
+      // second pass sees connected = 0 and skips the whole branch (the
+      // `isConnected` read at the top is the anchor).
+      const rowNow = roomRow(db, code)!;
+      let changed = false;
+      storage.transactionSync(() => {
+        db.exec("UPDATE players SET connected = 0 WHERE slot = ? AND socket_gen = ? AND connected = 1", slot, slotSocketGen(slot)).toArray();
+        changed = true;
+        rearmAfterDisconnect(db, storage, code, rowNow, now);
+      });
+      if (changed) {
+        // The `state` broadcast (or nothing when no player is left
+        // connected — the caller's `recipients` filter handles that).
+        const committed = roomRow(db, code)!;
+        result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, committed), revision: committed.revision + 1 });
+        result.transitions.push(committed.phase);
+      }
+      continue;
+    }
+
+    if (!isConnected && isLive) {
+      // UP: an eligible, OPEN, current-generation `joined:true` socket on a
+      // 0 row is an ORPHAN the DO no longer trusts (a socket can CARRY
+      // presence but not GRANT it — the committed join row is the
+      // authority). FAIL CLOSED: close THAT socket, no row write, no
+      // deadline re-arm, one report. The socket stays on the registry
+      // while CLOSING and a CLOSING socket is not `isEligible`, so the
+      // branch stops firing on the next pass (no loop, no repeated
+      // close).
+      // A REPLACED socket (`socketGen` older than the slot's current
+      // value) is SKIPPED: it belongs to the join path's own cleanup.
+      for (const ws of liveSockets) {
+        const att = parseAttachment(ws.getAttachment());
+        if (
+          att !== null &&
+          att.joined === true &&
+          att.slot === slot &&
+          att.roomGen === generation &&
+          att.socketGen === slotSocketGen(slot) &&
+          att.socketGen >= 1 &&
+          ws.readyState === 1
+        ) {
+          ws.close(4000, "state mismatch");
+        }
+      }
+      continue;
+    }
+  }
+
+  // --- THE PHASE TRANSITIONS.
+  const transitions: Phase[] = [];
+
+  // LOBBY ∧ now ≥ idle_expiry → the teardown (the caller's `now`, passed
+  // through). The LOBBY idle deadline is the room's PERSISTED deadline —
+  // the creation/join/repair commit's absolute arm (D38): the teardown
+  // fires when `now` has passed it.
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "LOBBY" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
+      // LOBBY expiry: the room's idle deadline (the persisted `next_alarm_ms`
+      // the join activity armed at `now + IDLE_EXPIRY`) has come due — the
+      // room expires regardless of whether any socket is still live.
+      teardown(db, storage as never, sockets, now, code);
+      result.transitions.push("LOBBY");
+      return result;
+    }
+  }
+
+  // SYNC_START ∧ now ≥ start_at_ms → PLAYING (the guarded UPDATE; the
+  // activation commit's own `start_at_ms` IS the deadline). GATED on the
+  // persisted alarm being DUE — a pinned `start_at_ms` with no armed
+  // `sync_start` deadline does not fire the transition on a message pass
+  // (the activation's own alarm owns it; a test rewrite of `start_at_ms`
+  // without the matching `next_alarm_ms` is not a live round).
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "SYNC_START" && cur.next_alarm_ms !== null && cur.next_alarm_kind === "sync_start" && now >= cur.next_alarm_ms) {
+      const startAtRow = db.exec<{ start_at_ms: number }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", cur.round_attempt_id ?? "").toArray();
+      const startMs = startAtRow.length > 0 ? startAtRow[0]!.start_at_ms : cur.next_alarm_ms!;
+      storage.transactionSync(() => {
+        db.exec(
+          "UPDATE room SET phase = 'PLAYING', next_alarm_ms = ?, next_alarm_kind = 'chart_end', revision = revision + 1 WHERE code = ? AND phase = 'SYNC_START'",
+          startMs,
+          code,
+        );
+        syncPhysicalAlarm(storage, startMs);
+      });
+      transitions.push("SYNC_START");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // PLAYING ∧ now ≥ chart_end_deadline → the final sweep + the async
+  // finalization (the A → await → B → C race-closure; D38's logical
+  // boundary). GATED on the persisted `next_alarm_ms` deadline: the
+  // transition fires when the DO's own alarm (the chart-end wakeup the
+  // activation/finalization commits armed) has come due — NOT when a test
+  // (or a stale persisted alarm) simply rewrote `start_at_ms`. A pinned
+  // `start_at_ms` with no armed `chart_end` deadline is the batch-driven
+  // sweep's territory, not this transition's.
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "PLAYING" && cur.round_attempt_id !== null) {
+      const startAtRow = db
+        .exec<{ start_at_ms: number; chart_end_ms: number }>(
+          "SELECT start_at_ms, chart_end_ms FROM rounds WHERE round_id = ?",
+          cur.round_attempt_id,
+        )
+        .toArray();
+      if (startAtRow.length > 0) {
+        const { start_at_ms: startMs, chart_end_ms: chartEndMs } = startAtRow[0]!;
+        const { chartEndDeadlineMs } = deriveDeadlines(startMs, chartEndMs);
+        if (now >= chartEndDeadlineMs && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
+          const roundId = cur.round_attempt_id;
+          // --- TRANSACTION A: the final sweep + the frozen aggregates.
+          let swept: SweptTarget[] = [];
+          let totalTargets = 0;
+          storage.transactionSync(() => {
+            swept = sweepDueTargets(db, now - startMs);
+            const distinct = db
+              .exec<{ c: number }>(
+                "SELECT COUNT(*) AS c FROM (SELECT note_id, kind FROM target_judgements WHERE round_id = ? GROUP BY note_id, kind)",
+                roundId,
+              )
+              .one();
+            totalTargets = distinct.c;
+          });
+          // --- AWAIT the replay hash OUTSIDE any transaction (the race
+          // window the guards below close).
+          const hash = await replayHash(db, roundId);
+          const aggregates = replayDecisions(db, roundId, totalTargets);
+          const players = db.exec<{ player_id: string }>("SELECT player_id FROM players ORDER BY slot").toArray();
+          let persistedResult = buildPlayedResult(roundId, aggregates, players.map((p) => p.player_id), hash);
+          const resultCreatedMs = startMs + chartEndMs + PLAYING_TAIL_MS; // D38: the LOGICAL boundary
+          // --- TRANSACTION B: the guarded UPDATE + the log-order
+          // re-check (the "exactly one result" rule; bounded retry, max
+          // 2).
+          let persisted = false;
+          for (let attempt = 0; attempt < 2 && !persisted; attempt++) {
+            const logOrderBefore = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
+            const outcome = storage.transactionSync(() => {
+              const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
+              if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
+              const logOrderAfter = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
+              if (logOrderBefore !== logOrderAfter) return "slipped" as const; // a batch committed during the hash await: recompute once
+              db.exec(
+                "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
+                JSON.stringify(persistedResult),
+                resultCreatedMs,
+                resultCreatedMs + RESULT_ADVANCE_MS,
+                code,
+                roundId,
+              );
+              return "ok" as const;
+            });
+            if (outcome === "stale") break; // another path finalized: its result stands
+            if (outcome === "slipped") {
+              // A batch slipped in: the log moved → recompute the hash +
+              // aggregates once, then re-run B.
+              const freshHash = await replayHash(db, roundId);
+              const freshAggregates = replayDecisions(db, roundId, totalTargets);
+              const result2 = buildPlayedResult(roundId, freshAggregates, players.map((p) => p.player_id), freshHash);
+                persistedResult = result2;
+              const retry = storage.transactionSync(() => {
+                const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
+                if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
+                db.exec(
+                  "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
+                  JSON.stringify(result2),
+                  resultCreatedMs,
+                  resultCreatedMs + RESULT_ADVANCE_MS,
+                  code,
+                  roundId,
+                );
+                return "ok" as const;
+              });
+              if (retry === "ok") {
+                result.effects.push({ kind: "sendResult", result: result2 });
+                persisted = true;
+                break;
+              }
+              break; // give up: the persisted result stands
+            }
+            // --- TRANSACTION C: the cleanup (AFTER B commits). One
+            // transaction: children first (the round-scoped rows), then the
+            // round-scoped columns. A CATCH-UP (now already past the
+            // result-advance idle deadline) folds the LOBBY transition
+            // into this commit (D38's one-pass reachability); a pass
+            // whose clock is inside the advance window leaves phase
+            // ROUND_RESULT, and the ROUND_RESULT transition (its own
+            // result_advance deadline) lands in a LATER pass.
+            const idleMs = resultCreatedMs + RESULT_ADVANCE_MS + IDLE_EXPIRY_MS;
+            storage.transactionSync(() => {
+              db.exec("DELETE FROM event_log WHERE round_id = ?", roundId);
+              db.exec("DELETE FROM target_judgements WHERE round_id = ?", roundId);
+              db.exec("DELETE FROM chart_targets WHERE round_id = ?", roundId);
+              db.exec("DELETE FROM rounds WHERE round_id = ?", roundId);
+              if (now >= idleMs) {
+                db.exec(
+                  "UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, " +
+                    "phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle', revision = revision + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
+                  idleMs,
+                  code,
+                );
+                transitions.push("ROUND_RESULT");
+                syncPhysicalAlarm(storage, idleMs);
+              } else {
+                db.exec("UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL WHERE code = ?", code);
+                syncPhysicalAlarm(storage, resultCreatedMs + RESULT_ADVANCE_MS);
+              }
+            });
+            persisted = true;
+            result.effects.push({ kind: "sendResult", result: persistedResult });
+          }
+          transitions.push("PLAYING");
+          // The swept targets' `oppMiss` effects: ONE per swept target, the
+          // only path a finalization sweep's misses take to the wire (the
+          // recipient is the OTHER player's slot, resolved at delivery
+          // time — a disconnected opponent simply receives nothing).
+          const slotOfPlayer = new Map(players.map((p, i) => [p.player_id, (i === 0 ? 1 : 2) as 1 | 2]));
+          for (const s of swept) {
+            const ownerSlot = slotOfPlayer.get(s.playerId);
+            if (ownerSlot === undefined) continue;
+            result.effects.push({
+              kind: "oppMiss",
+              slot: ownerSlot === 1 ? 2 : 1,
+              noteId: s.noteId,
+              target: s.kind,
+              atMs: s.atMs,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ROUND_RESULT ∧ now ≥ result_advance → LOBBY (the cleanup transition,
+  // the logical boundary: result_advance_deadline + IDLE_EXPIRY, NOT now +
+  // IDLE — D38). GATED on the persisted deadline being due: a forfeit's
+  // `result_advance` deadline is `result_created_ms + 4000` (the commit
+  // instant, no chart to derive from), so `next_alarm_ms` is the authority
+  // the early-alarm no-op asserts.
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "ROUND_RESULT" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
+      storage.transactionSync(() => {
+        const curPhase = db.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", code).one();
+        if (curPhase.phase !== "ROUND_RESULT") return;
+        const resultCreatedMs = db.exec<{ result_created_ms: number | null }>("SELECT result_created_ms FROM room WHERE code = ?", code).one().result_created_ms;
+        const idleMs = resultCreatedMs !== null ? resultCreatedMs + RESULT_ADVANCE_MS + IDLE_EXPIRY_MS : now + IDLE_EXPIRY_MS;
+        // The round-scoped columns clear with the transition (D38a's
+        // successive-match path: the attempt id is invalidated the moment
+        // the round leaves ROUND_RESULT — a fresh selection mints a NEW
+        // attempt id, so `client_ready` is refused until a new
+        // `set_settings`); `last_result_json` is RETAINED (the
+        // re-offer) and cleared by the next selection instead.
+        db.exec("UPDATE room SET phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle', round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, revision = revision + 1 WHERE code = ? AND phase = 'ROUND_RESULT'", idleMs, code);
+        syncPhysicalAlarm(storage, idleMs);
+      });
+      transitions.push("ROUND_RESULT");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // --- The post-pass physical-alarm sync (the general rule: the alarm is
+  // re-armed after the last commit, never derived from now()).
+  const post = roomRow(db, code);
+  if (post !== null) {
+    syncPhysicalAlarm(storage, post.next_alarm_ms);
+  }
+
+  result.transitions.push(...transitions);
+  return result;
+}
+
+/** The DOWN-repair's phase-aware deadline re-arm: the same arm a SUCCESSFUL
+ *  close would have committed — never a POSTPONE. In a round phase the
+ *  earliest-deadline rule applies (the fallback sweep during PLAYING, when
+ *  earlier than the chart end, is the part that matters); in LOBBY the
+ *  disconnect is lobby *activity* (the stated exception to absolute
+ *  derivation): re-arm idle at now + IDLE_EXPIRY. */
+function rearmAfterDisconnect(db: SqlLike, storage: ReconcileDeps["storage"], code: string, row: RoomRow, now: number): number | null {
+  if (row.phase === "LOBBY") {
+    // The LOBBY disconnect is lobby *activity* (the stated exception to
+    // absolute derivation): the arm a successful close would have
+    // committed — `now + IDLE_EXPIRY_MS`.
+    const idle = now + IDLE_EXPIRY_MS;
+    db.exec("UPDATE room SET revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?", idle, code);
+    syncPhysicalAlarm(storage, idle);
+    return idle;
+  }
+  // A round phase: the earliest deadline — the fallback sweep (a
+  // disconnected player owes it) or the phase's persisted deadline. The
+  // fallback may never POSTPONE the earlier one (`rearmEarliest` takes
+  // the min).
+  const earliest = rearmEarliest(storage, row, { now, disconnectedCount: 1 });
+  if (earliest !== null) {
+    db.exec("UPDATE room SET revision = revision + 1, next_alarm_ms = ? WHERE code = ?", earliest, code);
+    syncPhysicalAlarm(storage, earliest);
+  }
+  return earliest;
+}
+
+/** The `state` snapshot as of the pass (the effect's payload — the CALLER's
+ *  `deliverReconcileEffect` sends this exact value; it is captured from the
+ *  room row so a two-commit catch-up emits two distinct revisions in order,
+ *  and no later state is broadcast in place of an earlier one). */
+function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
+  const players = db
+    .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number }>(
+      "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum FROM players ORDER BY slot",
+    )
+    .toArray();
+  void db;
+  return {
+    revision: row.revision,
+    room: {
+      code: row.code,
+      phase: row.phase,
+      hostId: row.host_id ?? "",
+      selectedPoolId: row.selected_pool_id ?? "",
+      selectionId: row.round_attempt_id,
+    },
+    deadlineMs: row.next_alarm_ms,
+    deadlineKind: row.next_alarm_kind,
+    players: players.map((p) => ({
+      playerId: p.player_id,
+      displayName: p.display_name,
+      slot: p.slot === 1 ? "p1" : "p2",
+      ready: p.ready === 1,
+      connected: p.connected === 1,
+      score: p.score,
+      combo: p.combo,
+      maxCombo: p.max_combo,
+      accuracy: 0,
+      weightsSum: p.weights_sum,
+    })),
+  };
+}
+
+/** Build the played round's `RoundResult` from the frozen aggregates + the
+ *  replay hash. The winner is the higher score (a `draw` when equal —
+ *  `forfeitBy` null); the pre-start forfeit's result is built by the
+ *  CALLER (it has no aggregates to derive from). */
+function buildPlayedResult(
+  roundId: string,
+  aggregates: Record<string, { score: number; accuracy: number; maxCombo: number; judgements: Record<string, number> }>,
+  playerIds: string[],
+  replayHashValue: string,
+): RoundResult {
+  const scored = playerIds.map((playerId) => ({
+    playerId,
+    ...(aggregates[playerId] ?? {
+      score: 0,
+      accuracy: 0,
+      maxCombo: 0,
+      judgements: { perfect: 0, great: 0, good: 0, miss: 0 },
+    }),
+  }));
+  const winner =
+    scored.length === 2 && scored[0]!.score !== scored[1]!.score ? (scored[0]!.score > scored[1]!.score ? "p1" : "p2") : "draw";
+  return {
+    type: "round_result",
+    roundId,
+    winner,
+    forfeitBy: null,
+    players: scored,
+    replayHash: replayHashValue,
+  };
 }

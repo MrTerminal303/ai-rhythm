@@ -89,8 +89,6 @@ export interface RoomConnectionOptions {
   webSocketFactory?: (url: string) => WebSocket;
   /** Test seam: defaults to `performance.now`. */
   nowMs?: () => number;
-  /** Test seam: overrides the re-sync interval (default 10 s). */
-  reSyncIntervalMs?: number;
 }
 
 // The shared serverMessageSchema validates the wire; these Extract<> types are
@@ -148,7 +146,7 @@ export class RoomConnection {
   constructor(options: RoomConnectionOptions) {
     this.options = options;
     this.nowMs = options.nowMs ?? (() => performance.now());
-    this.reSyncMs = options.reSyncIntervalMs ?? 10_000;
+    this.reSyncMs = 10_000;
     this.snapshot = {
       phase: "LOBBY",
       players: [],
@@ -183,8 +181,8 @@ export class RoomConnection {
   // -- lifecycle ----------------------------------------------------------
 
   connect(): Promise<void> {
-    if (this.open) return this.open;
     if (this.closed) return Promise.reject(new Error("RoomConnection is closed"));
+    if (this.open) return this.open;
     const url = workerWsUrl(this.options.code);
     const factory = this.options.webSocketFactory ?? ((u: string) => new WebSocket(u));
     this.options.onStatus("connecting");
@@ -365,6 +363,12 @@ export class RoomConnection {
   private onStartAt(m: StartAtMsg): void {
     this.currentRoundId = m.roundId;
     this.nextSeq = 1; // seq starts at 1 per round
+    // A new round begins: any in-flight batch or queued events from the
+    // previous round are STALE — drop them, never carry forward.
+    this.inFlightSeq = null;
+    this.inFlightRoundId = null;
+    this.inFlightEvents = [];
+    this.queuedEvents = null;
     this.options.onMessage(m);
   }
 
@@ -464,6 +468,9 @@ export class RoomConnection {
         if (this.pendingResolve !== null) {
           this.pendingResolve = null;
           this.syncing = false;
+          // Even a timed-out round reschedules the next re-sync tick so the
+          // loop survives a single failed round.
+          this.scheduleReSync();
           reject(new Error("syncClock timed out: 8 pongs did not arrive"));
         }
       }, this.reSyncMs * 10);

@@ -552,6 +552,95 @@ describe("close() and serverSongMs", () => {
     expect(h.conn.serverSongMs(startAt)).toBe(-500);
     expect(h.conn.serverSongMs(startAt)).toBe(serverNowMs(anchor, h.clock.now) - startAt);
   });
+
+  it("connect() after close() REJECTS — close() is terminal, no reconnect", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.close();
+    await expect(h.conn.connect()).rejects.toThrow(/closed/);
+  });
+
+  it("syncClock timeout re-arms the next re-sync tick (10 s later)", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    await runSync(h); // 8 pings (round 1), scheduleReSync t=10 s
+    // Turn off pongs so round 2's 8 pings are never answered → guard fires.
+    h.socket.autoPong = false;
+    const p1 = h.pings(); // 8
+    await vi.advanceTimersByTimeAsync(10_000); // t=10 s: round 2 fires, 8 pings
+    expect(h.pings()).toBe(p1 + 8);
+    // Round 2's guard fires at +100 s (reSyncMs*10): it must REJECT AND
+    // re-arm the 10 s tick (the finding #2 fix — pre-fix the tick died).
+    let rejected: string | null = null;
+    h.conn.syncClock().catch((e) => {
+      rejected = e.message; // "already in flight" → not the guard reject
+    });
+    const p2 = h.pings(); // still 16 — round 2's pings already sent
+    await vi.advanceTimersByTimeAsync(100_000); // t=110 s: round 2's guard
+    // The guard's own reject is already consumed by round 2's promise; the
+    // re-armed 10 s tick now fires at t=120 s: round 3 sends 8 more pings.
+    await vi.advanceTimersByTimeAsync(10_000 + 1_000);
+    expect(h.pings()).toBe(p2 + 8); // re-arm happened — round 3 ran
+    vi.useRealTimers();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6 — start_at: in-flight slot + pending queue reset (W4 T12 fix r1, finding #1)
+// ---------------------------------------------------------------------------
+
+describe("start_at reset (fix r1 finding #1)", () => {
+  it("start_at clears in-flight slot AND pending queue; new-round acks are not discarded", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    // Enqueue a batch in the old round → seq 1 in flight.
+    const ev1 = [{ noteId: 1, kind: "tap" as const, dt: 0 }];
+    h.conn.enqueueEvents(ev1);
+    expect(h.judgeBatches()).toHaveLength(1);
+    // Queue a second batch (blocked by in-flight).
+    const ev2 = [{ noteId: 2, kind: "head" as const, dt: 1 }];
+    h.conn.enqueueEvents(ev2);
+    expect(h.judgeBatches()).toHaveLength(1); // still only 1 — 2nd is queued
+
+    // Server sends start_at for a NEW round. This must drop the old in-flight
+    // slot AND the queued events.
+    h.socket.server({ type: "start_at", serverTimeMs: 1_000_000, roundId: "round-2" });
+
+    // Now an ack for the NEW round should NOT be discarded.
+    // In the old code inFlightRoundId still held R1, so this ack (round-2)
+    // would be discarded and the sender would deadlock.
+    const ev3 = [{ noteId: 3, kind: "tap" as const, dt: 2 }];
+    h.conn.enqueueEvents(ev3); // this should send with seq 1 for round-2
+    const batches = h.judgeBatches();
+    // Exactly 2 batches total: the old round-1 seq-1 frame + the new round-2 seq-1 frame.
+    expect(batches).toHaveLength(2);
+    expect(batches[1]!.roundId).toBe("round-2");
+    expect(batches[1]!.seq).toBe(1);
+    expect(batches[1]!.events).toEqual(ev3);
+  });
+
+  it("after start_at, ack for the new round is accepted (no deadlock)", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]); // round-1 seq 1 in flight
+
+    h.socket.server({ type: "start_at", serverTimeMs: 2_000_000, roundId: "round-3" });
+
+    // New round, enqueue → seq 1 goes out.
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 1 }]);
+    const batches = h.judgeBatches();
+    expect(batches).toHaveLength(2);
+    expect(batches[1]!.roundId).toBe("round-3");
+    expect(batches[1]!.seq).toBe(1);
+
+    // Ack for round-3 seq 1 is ACCEPTED (inFlightRoundId = round-3, matches).
+    h.socket.server({ type: "judge_ack", roundId: "round-3", seq: 1, accepted: 1, results: [], score: 0, combo: 0 });
+    // Next enqueue goes out as seq 2 — no deadlock.
+    h.conn.enqueueEvents([{ noteId: 3, kind: "tap" as const, dt: 2 }]);
+    const after = h.judgeBatches();
+    expect(after).toHaveLength(3);
+    expect(after[2]!.seq).toBe(2);
+  });
 });
 
 beforeEach(() => {

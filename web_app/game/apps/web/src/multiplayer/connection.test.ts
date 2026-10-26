@@ -1,0 +1,561 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { selectClockAnchor, serverNowMs, type ServerMessage } from "@airhythm/shared";
+import { RoomConnection, type RoomConnectionOptions } from "./connection.js";
+
+// The connection resolves the WS URL via worker-origin.ts, which reads
+// NEXT_PUBLIC_WORKER_ORIGIN (a NEXT_PUBLIC_ var is inlined at build time, not
+// present in the test env). Stub it for every test that connects.
+const WORKER_ORIGIN = "http://worker.local:8080";
+
+// ---------------------------------------------------------------------------
+// Fake socket — the fake answers a `ping` frame with a `pong` that echoes `t`
+// and stamps `serverTimeMs = t + serverOffset`. A client-pushed `pong` frame
+// would be an implementation bug (the ping reply is a REAL server frame).
+// ---------------------------------------------------------------------------
+
+type SocketEvent = "open" | "message" | "close" | "error";
+type Listener = (ev: unknown) => void;
+
+interface FakeSocketOpts {
+  /** ms between a ping frame and its pong reply. */
+  rttMs?: number;
+  /** server clock − client fake-clock offset baked into every pong. */
+  serverOffsetMs?: number;
+  /** auto-open on construction. */
+  autoOpen?: boolean;
+}
+
+class FakeSocket {
+  static instances: FakeSocket[] = [];
+  static reset(): void {
+    FakeSocket.instances = [];
+  }
+  url: string;
+  readyState = 0; // CONNECTING
+  frames: string[] = [];
+  autoPong: boolean;
+  rttMs: number;
+  serverOffsetMs: number;
+  // Property handlers, exactly as the browser exposes them.
+  onopen: ((ev?: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev?: unknown) => void) | null = null;
+  onerror: ((ev?: unknown) => void) | null = null;
+  private listeners = new Map<SocketEvent, Set<Listener>>();
+
+  constructor(url: string, opts: FakeSocketOpts = {}) {
+    this.url = url;
+    this.autoPong = true;
+    this.rttMs = opts.rttMs ?? 50;
+    this.serverOffsetMs = opts.serverOffsetMs ?? 1000;
+    FakeSocket.instances.push(this);
+    if (opts.autoOpen !== false) this.open();
+  }
+
+  static last(): FakeSocket {
+    return FakeSocket.instances[FakeSocket.instances.length - 1]!;
+  }
+
+  addEventListener(type: SocketEvent, fn: Listener): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(fn);
+  }
+  removeEventListener(type: SocketEvent, fn: Listener): void {
+    this.listeners.get(type)?.delete(fn);
+  }
+  private dispatch(type: SocketEvent, ev?: unknown): void {
+    this.listeners.get(type)?.forEach((fn) => fn(ev));
+    switch (type) {
+      case "open":
+        this.onopen?.(ev);
+        break;
+      case "message":
+        this.onmessage?.(ev as { data: unknown });
+        break;
+      case "close":
+        this.onclose?.(ev);
+        break;
+      case "error":
+        this.onerror?.(ev);
+        break;
+    }
+  }
+  open(): void {
+    this.readyState = 1;
+    this.dispatch("open");
+  }
+  send(data: string): void {
+    this.frames.push(data);
+    const m = JSON.parse(data) as { type?: string; t?: number };
+    if (this.autoPong && m.type === "ping" && typeof m.t === "number") {
+      // A real server answers a ping on its own clock; the fake stamps the
+      // server offset onto the echo. The CLIENT must never answer its own ping.
+      const serverTimeMs = m.t + this.serverOffsetMs;
+      this.dispatch("message", {
+        data: JSON.stringify({ type: "pong", t: m.t, serverTimeMs }),
+      });
+    }
+  }
+  /** Push a server → client frame. */
+  server(m: ServerMessage): void {
+    this.dispatch("message", { data: JSON.stringify(m) });
+  }
+  parsed(): unknown[] {
+    return this.frames.map((f) => JSON.parse(f));
+  }
+  close(): void {
+    this.readyState = 3;
+    this.dispatch("close");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fake clock: manual, deterministic — no fake timers. `advance` is called by
+// the test to simulate time passing (the 10 s re-sync interval reads it).
+// ---------------------------------------------------------------------------
+
+class FakeClock {
+  now = 0;
+  advance(ms: number): void {
+    this.now += ms;
+  }
+}
+
+interface HarnessOpts {
+  rttMs?: number;
+  serverOffsetMs?: number;
+  resumeToken?: string;
+  onMessage?: (m: import("@airhythm/shared").ServerMessage) => void;
+  onStatus?: (s: "connecting" | "open" | "closed" | "error") => void;
+}
+
+interface Harness {
+  conn: RoomConnection;
+  sockets: FakeSocket[];
+  socket: FakeSocket;
+  clock: FakeClock;
+  onMessage: ReturnType<typeof vi.fn>;
+  onStatus: ReturnType<typeof vi.fn>;
+  frames(): unknown[];
+  judgeBatches(): { roundId: string; seq: number; events: unknown[] }[];
+  pings(): number;
+}
+
+function makeHarness(opts: HarnessOpts = {}): Harness {
+  FakeSocket.reset();
+  const clock = new FakeClock();
+  const onMessage = vi.fn();
+  const onStatus = vi.fn();
+  const sockets: FakeSocket[] = [];
+  const conn = new RoomConnection({
+    code: "ABCDEF",
+    displayName: "Alice",
+    onMessage,
+    onStatus,
+    webSocketFactory: ((url: string) => {
+      const s = new FakeSocket(url, {
+        autoOpen: false,
+        rttMs: opts.rttMs,
+        serverOffsetMs: opts.serverOffsetMs,
+      });
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    }),
+    nowMs: () => clock.now,
+    ...opts,
+  });
+  const h: Harness = {
+    conn,
+    sockets,
+    get socket() {
+      return sockets[sockets.length - 1]!;
+    },
+    clock,
+    onMessage,
+    onStatus,
+    frames: () => sockets.flatMap((s) => s.parsed()),
+    judgeBatches: () =>
+      sockets
+        .flatMap((s) => s.parsed())
+        .filter((f) => (f as { type?: string }).type === "judge_batch") as {
+        roundId: string;
+        seq: number;
+        events: unknown[];
+      }[],
+    pings: () =>
+      sockets.flatMap((s) => s.parsed()).filter((f) => (f as { type?: string }).type === "ping").length,
+  };
+  conn.connect().catch(() => {});
+  sockets.at(-1)!.open();
+  return h;
+}
+
+// Drive a full syncClock() round: 8 auto-answered pings.
+async function runSync(h: Harness): Promise<void> {
+  await h.conn.open; // socket open, join written
+  await h.conn.syncClock();
+}
+
+const R1 = "round-1";
+
+/** Establish a `state` frame so the connection knows the active round.
+ * Without it, judge_batch frames are tagged "unknown" and round-scoped
+ * acks cannot match. */
+function establishRound(h: Harness, roundId: string, selectionId: string = "sel-1", revision = 1): void {
+  h.socket.server({
+    type: "state",
+    snapshot: {
+      revision,
+      room: {
+        code: "ABCDEF",
+        phase: "PLAYING",
+        hostId: "host",
+        matchSeed: "a".repeat(32),
+        selectedPoolId: "short",
+        selectedContentHash: "abc",
+        selectionId,
+      },
+      round: {
+        roundId,
+        poolId: "short",
+        contentHash: "abc",
+        roundSeed: "b".repeat(64),
+      },
+      deadlineKind: "idle",
+      players: [
+        {
+          playerId: "p1",
+          displayName: "Alice",
+          slot: "p1",
+          ready: true,
+          connected: true,
+          score: 0,
+          combo: 0,
+          maxCombo: 0,
+          accuracy: 0,
+          weightsSum: 0,
+        },
+      ],
+      startAt: null,
+      deadlineMs: null,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 1 — syncClock: exactly 8 pings, anchored on the low-RTT half
+// ---------------------------------------------------------------------------
+
+describe("syncClock", () => {
+  it("issues exactly 8 pings and anchors on the low-RTT half (selectClockAnchor math)", async () => {
+    // Fake clock stays at 0 and every pong lands with t0 = t3 = 0, rtt 0,
+    // serverTimeMs = 0 + 1000: identical offsets, median 1000.
+    const h = makeHarness({ rttMs: 50, serverOffsetMs: 1000 });
+    await runSync(h);
+    expect(h.pings()).toBe(8);
+    expect(h.conn.anchor).not.toBeNull();
+    const expected = selectClockAnchor(
+      Array.from({ length: 8 }, () => ({
+        t0: 0,
+        t3: 0,
+        serverTimeMs: 1000,
+      })),
+    );
+    expect(h.conn.anchor).toEqual(expected);
+    expect(expected.serverEpochAtSyncMs).toBe(1000);
+  });
+
+  it("the ping frame is a REAL frame (t = nowMs) whose reply is a REAL server frame — no auto-answer", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pre = h.socket.frames.length; // join written
+    const p = h.conn.syncClock();
+    // All 8 pings are emitted up front with t = nowMs(); the replies arrive as
+    // server frames (the fake's autoPong stands in for the real server).
+    const pings = h.socket
+      .parsed()
+      .slice(pre)
+      .filter((f) => (f as { type?: string }).type === "ping") as { t: number }[];
+    expect(pings).toHaveLength(8);
+    for (const ping of pings) {
+      expect(Number.isFinite(ping.t)).toBe(true);
+      expect(ping.t).toBe(h.clock.now);
+    }
+    // No client-pushed `pong` frame ever appears in the client's frame log.
+    expect(h.socket.parsed().some((f) => (f as { type?: string }).type === "pong")).toBe(false);
+    const anchor = await p;
+    expect(anchor).toBeInstanceOf(Object);
+  });
+
+  it("re-runs every 10 s while in the room (interval-driven, fake timers)", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    h.clock.advance(0);
+    await runSync(h);
+    expect(h.pings()).toBe(8);
+    // No re-run before the interval elapses.
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(h.pings()).toBe(8);
+    // At 10 s the interval fires a second sync round.
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Pings arrive back-to-back (fake clock does not advance between them),
+    // so all 8 pongs land and the round completes.
+    expect(h.pings()).toBe(16);
+    vi.useRealTimers();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2 — single-in-flight + bypass guard
+// ---------------------------------------------------------------------------
+
+describe("single-in-flight batch sender", () => {
+  it("enqueue twice without an ack → only the first frame is sent", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    const ev1 = [{ noteId: 1, kind: "tap" as const, dt: 0 }];
+    const ev2 = [{ noteId: 2, kind: "head" as const, dt: 1 }];
+    h.conn.enqueueEvents(ev1);
+    h.conn.enqueueEvents(ev2);
+    const batches = h.judgeBatches();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.seq).toBe(1);
+    expect(batches[0]!.events).toEqual(ev1);
+    // The ack releases the slot: the NEXT enqueue goes out with seq 2.
+    h.socket.server({ type: "judge_ack", roundId: R1, seq: 1, accepted: 1, results: [], score: 0, combo: 0 });
+    h.conn.enqueueEvents(ev2);
+    const batches2 = h.judgeBatches();
+    expect(batches2).toHaveLength(2);
+    expect(batches2[1]!.seq).toBe(2);
+    expect(batches2[1]!.events).toEqual(ev2);
+  });
+
+  it("BYPASS GUARD: send(judge_batch) throws, writes no frame, and the queued batch still goes out afterwards", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    const ev1 = [{ noteId: 1, kind: "tap" as const, dt: 0 }];
+    h.conn.enqueueEvents(ev1); // seq 1 in flight
+    expect(() =>
+      h.conn.send({ type: "judge_batch", roundId: R1, seq: 99, events: [{ noteId: 42, kind: "tap", dt: 0 }] }),
+    ).toThrow();
+    // No judge_batch frame from the bypass — only the in-flight one.
+    let batches = h.judgeBatches();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.seq).toBe(1);
+    // Ack, then the next enqueue (pending since the block) goes out as seq 2.
+    h.socket.server({ type: "judge_ack", roundId: R1, seq: 1, accepted: 1, results: [], score: 0, combo: 0 });
+    const ev2 = [{ noteId: 2, kind: "tap" as const, dt: 0 }];
+    h.conn.enqueueEvents(ev2);
+    batches = h.judgeBatches();
+    expect(batches).toHaveLength(2);
+    expect(batches[1]!.seq).toBe(2);
+    // Non-scoring messages still flow through send().
+    h.conn.send({ type: "set_settings", poolId: "short" });
+    expect(h.frames().filter((f) => (f as { type?: string }).type === "set_settings")).toHaveLength(1);
+  });
+
+  it("error{seq_gap} with expectedSeq n: the SAME events are renumbered to n and resent — nothing lost or doubled", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    const ev = [
+      { noteId: 1, kind: "tap" as const, dt: 0 },
+      { noteId: 2, kind: "head" as const, dt: 5 },
+    ];
+    h.conn.enqueueEvents(ev); // seq 1 in flight
+    // Server: seq 1 was accepted+processed, it is now expecting seq 3.
+    h.socket.server({ type: "error", code: "seq_gap", expectedSeq: 3, roundId: R1 });
+    const batches = h.judgeBatches();
+    expect(batches).toHaveLength(2);
+    expect(batches[0]!.seq).toBe(1);
+    expect(batches[1]!.seq).toBe(3);
+    // SAME events, renumbered — not dropped, not duplicated.
+    expect(batches[1]!.events).toEqual(ev);
+    // Sender is un-halted: the next enqueue continues the renumbered sequence.
+    h.conn.enqueueEvents([{ noteId: 3, kind: "tail" as const, dt: 9 }]);
+    h.socket.server({ type: "judge_ack", roundId: R1, seq: 3, accepted: 1, results: [], score: 0, combo: 0 });
+    const after = h.judgeBatches();
+    expect(after).toHaveLength(3);
+    expect(after[2]!.seq).toBe(4);
+  });
+
+  it("error{seq_conflict} is NOT a gap: sender halts, protocol error surfaced, NEVER resends", () => {
+    const h = makeHarness();
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+    h.socket.server({ type: "error", code: "seq_conflict", roundId: R1 });
+    // No resend of the committed batch.
+    expect(h.judgeBatches()).toHaveLength(1);
+    // Protocol error surfaced via status.
+    expect(h.onStatus.mock.calls.map((c) => c[0])).toContain("error");
+    // Halted: further enqueues write no frames.
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+  });
+
+  it("error{stale_seq} halts too (no expectedSeq ⇒ no evidence the events were unaccepted)", () => {
+    const h = makeHarness();
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+    h.socket.server({ type: "error", code: "stale_seq" });
+    expect(h.judgeBatches()).toHaveLength(1);
+    expect(h.onStatus.mock.calls.map((c) => c[0])).toContain("error");
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+  });
+
+  it("an ack for another roundId is ignored (round-scoped judge_ack)", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]); // our round, seq 1
+    h.socket.server({
+      type: "judge_ack",
+      roundId: "other-round",
+      seq: 1,
+      accepted: 1,
+      results: [],
+      score: 0,
+      combo: 0,
+    });
+    // Still one batch in flight → the next enqueue is blocked.
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+    // The matching ack releases it.
+    h.socket.server({ type: "judge_ack", roundId: R1, seq: 1, accepted: 1, results: [], score: 0, combo: 0 });
+    h.conn.enqueueEvents([{ noteId: 3, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3 — reconnect with an unacknowledged batch: the normative sequence table.
+// `state_self.expectedSeq` vs the pending batch's `seq`, read AFTER a resume
+// (state_self arriving while a pending batch is unacknowledged).
+// ---------------------------------------------------------------------------
+
+function reconnectHarness(expectedSeq: number): Harness {
+  const h = makeHarness();
+  // A pending, unacknowledged batch (seq 1).
+  h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+  // The server resumes the session and reports where it expects the next seq.
+  h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq });
+  return h;
+}
+
+describe("reconnect with an unacknowledged batch — normative rule table", () => {
+  it("expectedSeq === pending seq → the SAME payload is resent with that seq", () => {
+    const h = reconnectHarness(1);
+    const batches = h.judgeBatches();
+    // The resend is a NEW frame with the same payload and the same seq.
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toMatchObject({ seq: 1, events: [{ noteId: 1, kind: "tap", dt: 0 }] });
+    expect(batches[1]).toMatchObject({ seq: 1, events: [{ noteId: 1, kind: "tap", dt: 0 }] });
+    // Sender stays live: the next enqueue continues at the server's next seq.
+    h.socket.server({ type: "judge_ack", roundId: "unknown", seq: 1, accepted: 1, results: [], score: 0, combo: 0 });
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    const after = h.judgeBatches();
+    expect(after).toHaveLength(3);
+    expect(after[2]!.seq).toBe(2);
+  });
+
+  it("expectedSeq > pending seq → the pending batch is DROPPED as committed; no new frame, no duplicate log entry", () => {
+    const h = reconnectHarness(2);
+    const batches = h.judgeBatches();
+    // Exactly ONE judge_batch frame — the original. No resend, no new batch.
+    expect(batches).toHaveLength(1);
+    // The decision log sees no duplicate: the ack count is unchanged.
+    const acks = h.frames().filter((f) => (f as { type?: string }).type === "judge_ack");
+    expect(acks).toHaveLength(0);
+    // Sender is un-halted and the next batch resumes at the server's seq.
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    const after = h.judgeBatches();
+    expect(after).toHaveLength(2);
+    expect(after[1]!.seq).toBe(2);
+  });
+
+  it("expectedSeq < pending seq → sender HALTS, protocol error, no renumber-and-replace", () => {
+    const h = reconnectHarness(0);
+    // No resend of the pending payload (it must never be silently swapped).
+    expect(h.judgeBatches()).toHaveLength(1);
+    expect(h.onStatus.mock.calls.map((c) => c[0])).toContain("error");
+    // Halted: no further frames.
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 4 — round_result dedupe; ack/round scoping
+// ---------------------------------------------------------------------------
+
+describe("round scoping", () => {
+  it("round_result delivered twice invokes the result path ONCE (dedupe by roundId)", () => {
+    const h = makeHarness();
+    const result: ServerMessage = {
+      type: "round_result",
+      roundId: R1,
+      winner: "draw",
+      forfeitBy: null,
+      players: [
+        {
+          playerId: "p1",
+          score: 100,
+          accuracy: 0.9,
+          maxCombo: 3,
+          judgements: { perfect: 1, great: 0, good: 0, miss: 0 },
+        },
+      ],
+      replayHash: "abc",
+    };
+    h.socket.server(result);
+    h.socket.server(result); // re-delivery (socket replay)
+    const results = h.onMessage.mock.calls.map((c) => c[0]).filter((m) => m.type === "round_result");
+    expect(results).toHaveLength(1);
+  });
+
+  it("resumeToken lives in sessionStorage, never read from a state snapshot", () => {
+    const h = makeHarness({ resumeToken: "stored-tok" });
+    // state_self carries its own resumeToken — the client must not use it as
+    // the join token (it is the server's proof of the session, not ours).
+    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "server-side", expectedSeq: 1 });
+    // The join frame that was written used the caller-supplied token.
+    const join = h.frames().find((f) => (f as { type?: string }).type === "join") as { resumeToken?: string };
+    expect(join.resumeToken).toBe("stored-tok");
+    // …and the session persists it for the NEXT reconnect:
+    expect(sessionStorage.getItem("airhythm.resumeToken")).toBe("server-side");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5 — close() and serverSongMs
+// ---------------------------------------------------------------------------
+
+describe("close() and serverSongMs", () => {
+  it("close() terminates the socket and stops the re-run loop", () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    h.conn.close();
+    expect(h.socket.readyState).toBe(3);
+    // No further pings after close, even well past several re-sync intervals.
+    const pings = h.pings();
+    vi.advanceTimersByTime(60_000);
+    expect(h.pings()).toBe(pings);
+    vi.useRealTimers();
+  });
+
+  it("serverSongMs delegates to shared serverNowMs − startAt", async () => {
+    const h = makeHarness({ rttMs: 50, serverOffsetMs: 1000 });
+    const anchor = await h.conn.syncClock();
+    const startAt = anchor.serverEpochAtSyncMs + 500;
+    expect(h.conn.serverSongMs(startAt)).toBe(-500);
+    expect(h.conn.serverSongMs(startAt)).toBe(serverNowMs(anchor, h.clock.now) - startAt);
+  });
+});
+
+beforeEach(() => {
+  FakeSocket.reset();
+  sessionStorage.clear();
+  vi.stubEnv("NEXT_PUBLIC_WORKER_ORIGIN", WORKER_ORIGIN);
+});

@@ -240,11 +240,14 @@ import { clearAudioHandoff, takeAudioHandoff } from "../../multiplayer/audio-han
 
 function mountRoom(over: Partial<Snapshot> = {}) {
   const { store, setSnap, calls } = buildFakeStore(makeSnapshot(over));
-  // The page's OmitWithTag constraint forbids named exports, so the test
-  // seam is a prop (not a registry): the page reads `__testHooks` when
-  // present, else falls back to the real RoomConnection.
+  // W4 T14 fix: Next 16's generated page types reject any prop outside `PageProps`, so the
+  // page takes NO props. The seam is the window registry the page reads on mount.
   const typedStore = store as unknown as UseRoomStore;
-  render(<RoomPage __testHooks={{ storeFactory: () => typedStore, displayName: "Tester" }} />);
+  (window as unknown as { __roomTestHooks?: unknown }).__roomTestHooks = {
+    storeFactory: () => typedStore,
+    displayName: "Tester",
+  };
+  render(<RoomPage />);
   return { store, setSnap, calls };
 }
 
@@ -257,6 +260,8 @@ afterEach(() => {
   FakeAudioContext.reset();
   clearAudioHandoff();
   releaseHeldDecode = null;
+  // the page reads this registry on mount — a stale factory would leak into the next test
+  delete (window as unknown as { __roomTestHooks?: unknown }).__roomTestHooks;
   (globalThis.sessionStorage as unknown as { clear(): void }).clear();
   vi.unstubAllGlobals();
 });

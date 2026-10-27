@@ -42,11 +42,22 @@ import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 // Module-scope test seam (the OmitWithTag constraint forbids named exports
 // from a client page — the test imports this registry, not the page).
 // ---------------------------------------------------------------------------
+// W4 T14 fix: Next 16's generated `.next/types` rejects a page prop that shares nothing with
+// `PageProps` (the `__testHooks` prop broke `next build` by itself). The test seam moves to a
+// module-scope registry — the same discipline the file's header already documents — so the page
+// takes NO props and the build type-checks.
 type RoomTestHooks = {
   storeFactory?: () => UseRoomStore;
   displayName?: string;
 };
+/** Test-only registry. A page may not export arbitrary names, so the test reaches it through
+ *  the global below — the only seam a Next client page can offer. Production never sets it. */
 const roomTestHooks: RoomTestHooks = {};
+declare global {
+  interface Window {
+    __roomTestHooks?: RoomTestHooks;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Room identity persistence (session-scoped; the T12 connection reads the
@@ -97,15 +108,12 @@ function defaultStoreFactory(): UseRoomStore {
 const NOTICE_TEXT =
   "Timing is reported by each player's browser; scores here are not anti-cheat verified.";
 
-type RoomPageProps = {
-  /** Test seam: a fake store factory. The test populates `roomTestHooks`
-   * BEFORE render; the page reads it once on mount. Absent in production
-   * (the registry is only filled by the test module). */
-  __testHooks?: RoomTestHooks;
-};
-
-export default function RoomPage({ __testHooks }: RoomPageProps) {
-  const hooks = __testHooks ?? roomTestHooks;
+// W4 T14 fix: the page took `__testHooks` as a prop, which broke `next build` on its own
+// (`.next/types/app/room/page.ts` rejects a prop sharing nothing with `PageProps`). The page is
+// prop-free now; the test seam is the window registry above, set by the test module before
+// render. Production never sets it, so the real store/display name are used.
+export default function RoomPage() {
+  const hooks: RoomTestHooks = (typeof window === "undefined" ? undefined : window.__roomTestHooks) ?? roomTestHooks;
   const displayName = hooks.displayName ?? defaultDisplayName();
   const room = useRoom(hooks.storeFactory ?? defaultStoreFactory);
 

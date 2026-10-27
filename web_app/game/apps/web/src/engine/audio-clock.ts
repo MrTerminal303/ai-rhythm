@@ -46,6 +46,28 @@ export class AudioClock implements GameClock {
     this.pendingBuffer = buffer;
   }
 
+  /**
+   * W4 T14: start the source at an EXPLICIT ctx-time instant — the room's `startAt`, projected
+   * ONCE through the shared clock math (`startCtxTimeSeconds`) by the page. The Web Audio clock
+   * stays the sole time source; there is no second timing path and no local countdown.
+   * A `when` in the future is scheduled by the browser, so `chartTimeMs()` reads negative until
+   * the song begins (notes approach the line) — exactly what a room start needs.
+   * Same buffer-offset conversion as `start()` (chart → buffer subtracts `audioOffsetMs` ONCE).
+   */
+  startAtCtxTime(whenCtxTimeSeconds: number, atChartMs: number = 0): void {
+    if (this.pendingBuffer === null) throw new Error("load() before start()");
+    if (this.state !== "idle") throw new Error("startAtCtxTime from " + this.state);
+    const raw: BufferMs = asBufferMs(Math.max(0, atChartMs - this.audioOffsetMs));
+    this.audioSourceOffsetMs = raw;
+    this.sourceStartCtxTime = whenCtxTimeSeconds;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pendingBuffer;
+    if (this.output) src.connect?.(this.output);
+    src.start(this.sourceStartCtxTime, raw / 1000);
+    this.source = src;
+    this.state = "running";
+  }
+
   start(atChartMs: number = 0): void {
     if (this.pendingBuffer === null) throw new Error("load() before start()");
     this.source?.stop();

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import w1Chart from "../../../fixtures/w1-chart.json";
 import benchChart from "../../../fixtures/w1-benchmark-chart.json";
-import { canonicalJson, hashBeatmap, parseBeatmap, rankFor, type Beatmap } from "@airhythm/shared";
-import { PerfMonitor, RENDER_BUDGET_MS } from "../../engine/perf.js";
+import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, type Beatmap, type ClockAnchor, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
+import { PerfMonitor, RENDER_BUDGET_MS, buildPerfReport } from "../../engine/perf.js";
 import { GameEngine } from "../../engine/engine.js";
 import { AudioClock } from "../../engine/audio-clock.js";
 import { ClockPairKeeper, samplePair } from "../../engine/clock-pair.js";
@@ -17,7 +18,8 @@ import { ResyncController } from "../../engine/resync.js";
 import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine/play-phase.js";
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
-import { WebGLRenderer } from "../../engine/renderer-webgl.js";
+import { WebGLRenderer, paneLayout } from "../../engine/renderer-webgl.js";
+import { OppFlash } from "../../engine/opp-flash.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
 import { resolveChartSource, resolveAudioSource, isSafeFixtureName, type AudioSource } from "../../chart-source.js";
 import { loadVerifiedAudio, loadVerifiedChart } from "../../library/db.js";
@@ -25,7 +27,12 @@ import { SnapshotStore, useGameSnapshot } from "../../ui/snapshot-store.js";
 import { buildRunResult, lastRunStore } from "../../ui/last-run.js";
 import { getAuthSnapshot, getServerAuthSnapshot, isAuthenticated, subscribeAuth } from "../../auth/auth.js";
 import { Hud, JUDGE_LABEL } from "../../ui/hud.js";
+import { RoomConnection } from "../../multiplayer/connection.js";
+import { useRoom, type UseRoom } from "../../multiplayer/use-room.js";
+import { takeAudioHandoff, storeAudioHandoff, type AudioHandoff } from "../../multiplayer/audio-handoff.js";
+import type { NoteState, Renderer } from "../../engine/types.js";
 import { computeProbeEntry, type InputProbeEntry } from "./input-probe.js";
+import { makeE2ERoomStore, E2E_START_DELAY_MS } from "./e2e-room-fixture.js";
 
 const FLASH_MS = 120; // key-label highlight duration; per-lane so chords light independently
 
@@ -115,6 +122,23 @@ declare global {
 }
 
 export default function PlayPage() {
+  // W4 T14: the room branch is a SEPARATE component behind `?room=<code>`; the solo page below is
+  // untouched (byte-for-byte outside this wrapper). `useSearchParams` needs a Suspense boundary
+  // in this Next version (docs/…/use-search-params: prerendering requirement).
+  return (
+    <Suspense fallback={null}>
+      <PlayRoute />
+    </Suspense>
+  );
+}
+
+function PlayRoute() {
+  const roomCode = useSearchParams().get("room");
+  if (roomCode !== null && roomCode.trim() !== "") return <RoomPlayPage code={roomCode.trim()} />;
+  return <SoloPlayPage />;
+}
+
+function SoloPlayPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const storeRef = useRef<SnapshotStore | null>(null);
   if (storeRef.current === null) storeRef.current = new SnapshotStore();
@@ -818,33 +842,7 @@ export default function PlayPage() {
         const emitPerfReport = (completion: "natural" | "forced"): void => {
           if (reportLogged) return;
           reportLogged = true;
-          const tail = perf.frameIntervalsOver(16.7); // T12 helper — already carries the report's key names
-          const report = {
-            p95RenderDurationMs: perf.p95RenderDurationMs(),
-            p95UpdateDurationMs: perf.p95UpdateDurationMs(),
-            p95FrameIntervalMs: perf.p95FrameIntervalMs(),
-            p99FrameIntervalMs: perf.p99FrameIntervalMs(),
-            p95InputLatencyMs: perf.p95InputLatencyMs(),
-            inputLatencySamples: perf.inputLatencyCount(),
-            heapUsedMB: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
-              ? Math.round(((performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize) / 1048576)
-              : null,
-            samples: perf.sampleCounts(),
-            // A6 gate field (T16): pass = FRAME-INTERVAL p95 ≤ 16.7 ms; render duration is data (renderPass)
-            pass: perf.p95FrameIntervalMs() <= RENDER_BUDGET_MS,
-            renderPass: perf.p95RenderDurationMs() <= RENDER_BUDGET_MS,
-            // Report-shape tail (T16). The T12 helper already returns the report's threshold-specific
-            // key names (a recorded T12 minor: they hardcode 16.7 while the method takes budgetMs —
-            // left alone here on purpose, not reshaped by T16); only p99 is added on this side.
-            tail: {
-              over16_7Count: tail.over16_7Count,
-              over16_7Share: tail.over16_7Share,
-              p99FrameIntervalMs: perf.p99FrameIntervalMs(),
-              maxFrameIntervalMs: tail.maxFrameIntervalMs,
-            },
-            completion,
-            chart: benchmarkRef.current ? "benchmark" : "w1",
-          };
+          const report = buildPerfReport(perf, { completion, chart: benchmarkRef.current ? "benchmark" : "w1" });
           console.log("[perf] " + JSON.stringify(report)); // one serialized line — natural and forced alike
         };
         perfReportRef.current = emitPerfReport;
@@ -1075,6 +1073,352 @@ export default function PlayPage() {
             </button>
           )}
         </div>
+      )}
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// W4 T14 — the `?room=<code>` branch: TWO highways, one WebGL context.
+// ---------------------------------------------------------------------------
+
+const ROOM_NOTICE = "Timing is reported by each player's browser; scores here are not anti-cheat verified.";
+const BATCH_INTERVAL_MS = 200; // §5.6b — batches leave every 200 ms, one in flight
+
+function roomDisplayName(): string {
+  try {
+    return sessionStorage.getItem("airhythm.displayName") ?? "Player";
+  } catch {
+    return "Player";
+  }
+}
+
+/**
+ * Normative rules this component exists to honour (spec §5.7, plan T14):
+ *  - No click-to-start countdown. The AudioContext was unlocked on the Ready click in /room and
+ *    handed over in memory (AudioHandoff); this page NEVER constructs one on load and NEVER
+ *    resumes outside a user gesture. It adopts the handoff only when
+ *    `handoff.selectionId === room.selectionId` — a mismatch (or none) shows the enable gate, so
+ *    the wrong track can never play.
+ *  - The song starts at the shared `startAt`, projected ONCE through `serverNowMs` +
+ *    `startCtxTimeSeconds` — the same projection everything else uses. No local countdown, no
+ *    second timing path.
+ *  - Judged hits leave every 200 ms through the connection's single-in-flight `enqueueEvents`.
+ *    The DO's `judge_ack`/`state` are the only score source: the HUD reads `room.players`.
+ *  - The opponent pane renders the SAME beatmap at the SAME chartTime, driven additionally by
+ *    `opp_judge`/`opp_miss` flashes (chart-time domain, cosmetic only).
+ */
+function RoomPlayPage({ code }: { code: string }) {
+  // E2E depth seam: `?e2eRoomSelection=<id>&e2eRoomPool=<poolId>` stands in for the DO's
+  // `state`/`start_at` delivery, which no page fixture can produce (there is no local DO server).
+  // Honoured ONLY when the debug/e2e build flag is on — a production build ignores it entirely
+  // and always waits for the real socket.
+  const search = useSearchParams();
+  const e2eRoom = process.env.NEXT_PUBLIC_E2E === "1" && search.get("e2eRoomSelection") !== null;
+  const e2eSelection = e2eRoom ? search.get("e2eRoomSelection") : null;
+  const e2ePool = e2eRoom ? search.get("e2eRoomPool") : null;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const flashRef = useRef<OppFlash | null>(null);
+  // The hook exposes the protocol fields; the clock anchor and the batch sender are
+  // RoomConnection's own (the hook's snapshot has no anchor, and scoring may only travel
+  // through enqueueEvents — never the general transport).
+  const connRef = useRef<RoomConnection | null>(null);
+  const [gateError, setGateError] = useState<string | null>(null);
+  // The T13 Ready click stored the pair in memory; a deep link finds nothing → the gate renders.
+  const [handoff, setHandoff] = useState<AudioHandoff | null>(() => takeAudioHandoff());
+
+  const room = useRoom(() => {
+    // E2E build only: the fixture store supplies the observable `state` a real socket would
+    // (see e2e-room-fixture.ts). Production always builds a RoomConnection.
+    if (e2eRoom && e2eSelection !== null && e2ePool !== null) {
+      const fixture = makeE2ERoomStore(e2eSelection, e2ePool);
+      connRef.current = fixture as unknown as RoomConnection;
+      return fixture;
+    }
+    const conn = new RoomConnection({
+      code,
+      displayName: roomDisplayName(),
+      onMessage: (m: ServerMessage) => {
+        // opp_judge / opp_miss drive the opponent pane's flashes (§5.7) — cosmetic only,
+        // nothing here can reach the score path.
+        if (m.type === "opp_judge") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: m.grade });
+        else if (m.type === "opp_miss") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: "miss" });
+      },
+      onStatus: () => {},
+    });
+    connRef.current = conn;
+    return conn;
+  });
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
+  // The chart the round plays — the activated round's pool entry, i.e. the same shared chart
+  // both panes render. Falls back to the host's current pick while the round is being set up.
+  const slot = poolSlot(room.round?.poolId ?? room.selectedPoolId ?? "");
+  const selectionId = room.selectionId ?? e2eSelection;
+
+  // Adopt rule (T3: `selectionId` lives on `room`, not on `round`). A handoff bound to another
+  // selection is REJECTED → the enable gate; a closed context is the same gate.
+  const adopted =
+    handoff !== null &&
+    selectionId !== null &&
+    handoff.selectionId === selectionId &&
+    slot !== undefined &&
+    handoff.poolId === slot.id &&
+    handoff.ctx.state !== "closed";
+
+  // /play closes the handed-off context on exit (T13's /room deliberately kept it alive).
+  useEffect(() => {
+    return () => {
+      if (handoff !== null && handoff.ctx.state !== "closed") void handoff.ctx.close();
+    };
+  }, [handoff]);
+
+  // The run: clock + engine + input + batch sender, all scheduled through the ONE projection.
+  useEffect(() => {
+    if (!adopted || slot === undefined || handoff === null) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const { ctx, buffer } = handoff;
+    let cancelled = false;
+    let raf = 0;
+    let batchTimer: number | undefined;
+    let waitTimer: number | undefined;
+    let removeKey: (() => void) | null = null;
+
+    const renderer = new WebGLRenderer(canvas, slot.chart, {
+      scrollSpeed: getSetting("scrollSpeed"),
+      downscroll: getSetting("downscroll"),
+    });
+    canvas.dataset.webglReady = "true";
+    renderer.initAtlas().catch(() => {});
+    const flashes = new OppFlash(slot.chart);
+    flashRef.current = flashes;
+    // The opponent pane renders the SAME chart at the SAME time. The server sends aggregates +
+    // flashes only, so every opponent note body is pending and its RESOLVED targets come from
+    // the flash set — never from a second judgement of our own.
+    const oppStates: NoteState[] = slot.chart.notes.map(() => "pending");
+    const dual: Renderer = {
+      render: (chartTimeMs, own) => renderer.renderDual(chartTimeMs, own, oppStates, flashes.active(chartTimeMs)),
+      dispose: () => renderer.dispose(),
+    };
+
+    const pairKeeper = new ClockPairKeeper(ctx, {
+      readOutputTimestamp: () => {
+        const t = ctx.getOutputTimestamp();
+        return t.performanceTime !== undefined && t.contextTime !== undefined
+          ? { performanceTime: t.performanceTime, contextTime: t.contextTime }
+          : null;
+      },
+      readLatency: () => ({ baseLatencySeconds: ctx.baseLatency, outputLatencySeconds: ctx.outputLatency }),
+    });
+    const musicGain = ctx.createGain();
+    musicGain.gain.value = getSetting("musicVolume");
+    musicGain.connect(ctx.destination);
+    const clock = new AudioClock(ctx, pairKeeper);
+    clock.setOutput(musicGain);
+    clock.load(buffer, asAudioOffsetMs(slot.chart.song.audioOffsetMs));
+    // The SAME perf surface the solo page reports through (one `[perf] <json>` line), so the W4
+    // two-pane gate measures the existing surface rather than a second one.
+    const perf = new PerfMonitor();
+    let lastFrameMs: number | null = null;
+    let loopStart = 0; // the protocol discards the first PERF_WARMUP_MS of intervals (as solo does)
+    let reportLogged = false;
+    const emitPerfReport = (completion: "natural" | "forced"): void => {
+      if (reportLogged) return;
+      reportLogged = true;
+      console.log("[perf] " + JSON.stringify(buildPerfReport(perf, { completion, chart: "benchmark" })));
+    };
+    if (DEBUG_SURFACE_ENABLED) {
+      window.__w2 = {
+        chartTimeMs: () => clock.chartTimeMs(),
+        playbackPositionMs: () => clock.playbackPositionMs(),
+        // Both panes are drawn from ONE renderer call; this reads the renderer's OWN per-frame
+        // pane count, so the gate asserts the renderDual path actually ran rather than trusting
+        // this page to say so.
+        renderDualActive: () => renderer.panesDrawnLastFrame === 2,
+        paneLayouts: () => [paneLayout(canvas.clientWidth, "opp"), paneLayout(canvas.clientWidth, "own")],
+        forcePerfReport: () => emitPerfReport("forced"),
+      } as never;
+    }
+
+    // Judged hits queue here; the 200 ms timer hands ONE batch to the connection, which owns
+    // the in-flight slot, the seq, and the resend rules (§5.6b).
+    const pending: { noteId: number; kind: TargetKind; dt: number }[] = [];
+    const engine = new GameEngine({
+      chart: slot.chart,
+      clock,
+      renderer: dual,
+      perf, // same perf surface as solo: render-duration samples, not just frame intervals
+      deviceCalibrationOffsetMs: 0,
+      onHit: (e) => pending.push({ noteId: e.noteId, kind: e.kind, dt: e.dt }),
+    });
+
+    const begin = (): void => {
+      if (cancelled) return;
+      const conn = connRef.current;
+      // E2E: no DO is reachable from a page fixture, so the start instant + clock anchor come
+      // from the fixture. They feed the SAME projection (serverNowMs → startCtxTimeSeconds);
+      // nothing about the timing path changes.
+      const startAt = roomRef.current.startAt ?? (e2eRoom ? Date.now() + E2E_START_DELAY_MS : null);
+      const anchor = conn?.anchor ?? (e2eRoom ? { clientPerfAtSyncMs: performance.now(), serverEpochAtSyncMs: Date.now() } : null);
+      if (conn === null || startAt === null || anchor === null) {
+        waitTimer = window.setTimeout(begin, 100); // start_at / clock anchor not here yet
+        return;
+      }
+      // THE shared projection — `startAt` is server-domain; the anchor maps it into this
+      // client's perf domain; startCtxTimeSeconds lands it on the AudioContext timeline.
+      clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
+      pairKeeper.invalidate();
+      batchTimer = window.setInterval(() => {
+        if (pending.length === 0) return;
+        conn.enqueueEvents(pending.splice(0, pending.length));
+      }, BATCH_INTERVAL_MS);
+      const onKey = createKeyHandler({
+        inputChartTime: (ts) => clock.chartTimeAt(asPerfMs(ts)),
+        lanes: lanesToKeyMap(getSetting("keybinds").lanes),
+        engine: { isFrozen: () => engine.isFrozen(), judge: (lane, time) => engine.judge(lane, time) },
+        onAccepted: () => {},
+      });
+      // Hold TAILS resolve on keyup (the engine's release path); without it a hold's tail can
+      // never be judged and the DO would sweep it as a Miss.
+      const onRelease = createReleaseHandler({
+        inputChartTime: (ts) => clock.chartTimeAt(asPerfMs(ts)),
+        lanes: lanesToKeyMap(getSetting("keybinds").lanes),
+        engine: { isFrozen: () => engine.isFrozen(), release: (lane, time) => engine.release(lane, time) },
+      });
+      window.addEventListener("keydown", onKey);
+      window.addEventListener("keyup", onRelease);
+      removeKey = () => {
+        window.removeEventListener("keydown", onKey);
+        window.removeEventListener("keyup", onRelease);
+      };
+      const frame = (rafMs: number): void => {
+        if (cancelled) return;
+        // Sample the rAF TIMESTAMP, not performance.now() at callback entry: the solo path
+        // records the vsync-aligned frame time, and the two gates must measure the same thing
+        // (callback-entry jitter is scheduler latency, not frame cost).
+        if (loopStart === 0) loopStart = rafMs;
+        // The SAME warm-up exclusion the solo path applies (protocol: discard the first 5 s),
+        // so the two-pane number is measured over the same kind of window.
+        if (lastFrameMs !== null && rafMs - loopStart >= PERF_WARMUP_MS) perf.recordFrameInterval(rafMs - lastFrameMs);
+        lastFrameMs = rafMs;
+        try {
+          engine.update();
+        } catch {
+          emitPerfReport("natural"); // frozen/completed — the natural end of the measured window
+          return;
+        }
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+    };
+    begin();
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      if (batchTimer !== undefined) window.clearInterval(batchTimer);
+      if (waitTimer !== undefined) window.clearTimeout(waitTimer);
+      removeKey?.();
+      try {
+        clock.stop();
+      } catch {
+        /* the clock never started (start_at never arrived) */
+      }
+      renderer.dispose();
+      flashRef.current = null;
+    };
+  }, [adopted, slot, handoff]);
+
+  // The enable gate's click — /play's ONLY sanctioned unlock gesture (deep link / closed ctx).
+  // It is the T13 Ready-click fallback, not an unattended resume: no code path outside this
+  // handler constructs an AudioContext or calls resume().
+  const onEnableAudio = async (): Promise<void> => {
+    if (slot === undefined || selectionId === null) return;
+    setGateError(null);
+    try {
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const res = await fetch(`/songs/${slot.audioName}.webm`);
+      if (!res.ok) throw new Error(`could not load the audio track (HTTP ${res.status})`);
+      const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+      const next: AudioHandoff = { ctx, buffer, audioName: slot.audioName, poolId: slot.id, selectionId };
+      storeAudioHandoff(next);
+      setHandoff(next);
+    } catch (e) {
+      setGateError(e instanceof Error ? e.message : "audio could not be enabled");
+    }
+  };
+
+  const own = room.players.find((p) => p.slot === room.mySlot) ?? null;
+  const opp = room.players.find((p) => p.slot !== room.mySlot) ?? null;
+
+  return (
+    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+      <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
+
+      {/* §6.2 two-pane HUD: opponent left (magenta `--opp`), you right (`--you`). Every number
+          is the DO's ACKED value from `state` — never the local engine's. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-4">
+        <div data-testid="opp-hud" className="flex flex-col" style={{ color: "var(--opp)", fontFamily: "var(--font-mono)" }}>
+          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+            {opp?.displayName ?? "opponent"}
+          </span>
+          <span data-testid="opp-score" className="text-2xl">
+            {opp?.score ?? 0}
+          </span>
+          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+            {((opp?.accuracy ?? 0) * 100).toFixed(2)}% · combo {opp?.combo ?? 0}
+          </span>
+        </div>
+        <div data-testid="own-hud" className="flex flex-col items-end" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
+          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+            {own?.displayName ?? "you"}
+          </span>
+          <span data-testid="own-score" className="text-2xl">
+            {own?.score ?? 0}
+          </span>
+          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+            {((own?.accuracy ?? 0) * 100).toFixed(2)}% · combo {own?.combo ?? 0}
+          </span>
+        </div>
+      </div>
+
+      {!adopted && (
+        <div data-testid="room-audio-gate" className="absolute inset-0 flex flex-col items-center justify-center gap-4" style={{ background: "var(--bg)" }}>
+          {slot === undefined || selectionId === null ? (
+            <p data-testid="room-waiting" className="text-sm" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+              Waiting for the round to start…
+            </p>
+          ) : (
+            <button
+              type="button"
+              data-testid="room-enable-audio"
+              onClick={() => void onEnableAudio()}
+              className="cursor-pointer rounded-[10px] border px-6 py-3 text-base"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
+            >
+              Enable audio to play
+            </button>
+          )}
+          {gateError !== null && (
+            <p role="alert" data-testid="room-gate-error" className="text-sm" style={{ color: "var(--judge-miss)", fontFamily: "var(--font-mono)" }}>
+              {gateError}
+            </p>
+          )}
+          <p className="max-w-md px-4 text-center text-xs" style={{ color: "var(--text-dim)" }}>
+            {ROOM_NOTICE}
+          </p>
+          <Link href="/room" className="text-xs" style={{ color: "var(--text-dim)" }}>
+            Back to the room
+          </Link>
+        </div>
+      )}
+      {adopted && room.startAt === null && (
+        <p data-testid="room-waiting-start" className="absolute inset-x-0 bottom-8 text-center text-sm" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+          Waiting for the shared start…
+        </p>
       )}
     </main>
   );

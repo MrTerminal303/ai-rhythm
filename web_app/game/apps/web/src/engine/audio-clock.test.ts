@@ -113,4 +113,25 @@ describe("AudioClock", () => {
     expect(c.chartTimeMs()).toBe(5020);
     expect(c.chartTimeMs() - c.playbackPositionMs()).toBe(20); // exactly one offset after resume
   });
+
+  // W4 T14: a room start is a SHARED instant, not "now" — the source is scheduled at the
+  // projected ctx time (the page's ONE projection through startCtxTimeSeconds).
+  it("startAtCtxTime schedules the source at the given ctx time; chartTime is negative before it", () => {
+    const { ctx, calls, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(50));
+    c.startAtCtxTime(102.5);                    // 2.5 s in the future of currentTime (100)
+    expect(calls).toEqual([{ when: 102.5, offset: 0 }]);
+    expect(c.chartTimeMs()).toBe(-2450);        // (100 − 102.5) × 1000 + 50 — notes approach
+    ctx.currentTime = 103;                      // 0.5 s past the start instant
+    expect(c.chartTimeMs()).toBe(550);          // 500 ms of song + the 50 ms audio offset, ONCE
+  });
+
+  it("startAtCtxTime from a non-idle clock throws (idle-only, like a first start)", () => {
+    const { ctx, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(0));
+    c.start(0);
+    expect(() => c.startAtCtxTime(200)).toThrow(/startAtCtxTime from running/);
+  });
 });

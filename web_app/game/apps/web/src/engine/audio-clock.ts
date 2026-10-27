@@ -53,13 +53,16 @@ export class AudioClock implements GameClock {
    * A `when` in the future is scheduled by the browser, so `chartTimeMs()` reads negative until
    * the song begins (notes approach the line) — exactly what a room start needs.
    * Same buffer-offset conversion as `start()` (chart → buffer subtracts `audioOffsetMs` ONCE).
+   * A `when` already in the past (the player enabled the gate after the projected start) is
+   * clamped to the current ctx time — Web Audio throws RangeError for a past `when` — so the
+   * late start becomes "start now" (the source is simply partway into the song) instead of a crash.
    */
   startAtCtxTime(whenCtxTimeSeconds: number, atChartMs: number = 0): void {
     if (this.pendingBuffer === null) throw new Error("load() before start()");
     if (this.state !== "idle") throw new Error("startAtCtxTime from " + this.state);
     const raw: BufferMs = asBufferMs(Math.max(0, atChartMs - this.audioOffsetMs));
     this.audioSourceOffsetMs = raw;
-    this.sourceStartCtxTime = whenCtxTimeSeconds;
+    this.sourceStartCtxTime = Math.max(this.ctx.currentTime, whenCtxTimeSeconds);
     const src = this.ctx.createBufferSource();
     src.buffer = this.pendingBuffer;
     if (this.output) src.connect?.(this.output);

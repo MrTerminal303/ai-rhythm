@@ -134,4 +134,16 @@ describe("AudioClock", () => {
     c.start(0);
     expect(() => c.startAtCtxTime(200)).toThrow(/startAtCtxTime from running/);
   });
+
+  // W4 T14 fix r2: a late gate click means the projected start is already in the past; Web Audio
+  // throws RangeError for a `when` before currentTime. Clamp to now — the late start becomes
+  // "start now" (audio simply begins partway into the song), not a crash.
+  it("startAtCtxTime clamps a past projected start to currentTime (no throw)", () => {
+    const { ctx, calls, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(0));
+    expect(() => c.startAtCtxTime(-0.6)).not.toThrow();
+    expect(calls).toEqual([{ when: 100, offset: 0 }]); // currentTime (100), not −0.6
+    expect(c.chartTimeMs()).toBe(0);
+  });
 });

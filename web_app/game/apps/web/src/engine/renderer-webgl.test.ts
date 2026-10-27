@@ -9,6 +9,7 @@ import {
   NOTE_H,
   RECEPTOR_H,
   WebGLRenderer,
+  noteY,
   paneLayout,
 } from "./renderer-webgl.js";
 import type { OppFlashEntry } from "./opp-flash.js";
@@ -184,6 +185,27 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
     });
   });
 
+  it("a miss flash is still drawn 300 ms in (its 400 ms window) while a hit flash is gone (200 ms)", () => {
+    withRenderer((r) => {
+      // slow the scroll so the elapsed-300 ms flash (150 px past the line at 0.5 px/ms,
+      // past the height+40 cull) stays in view — the test pins the FADE window, not travel
+      r.setPresentation({ scrollSpeed: 0.1 });
+      const states: NoteState[] = ["pending", "pending"];
+      const opp = paneLayout(VIEWPORT_W, "opp");
+      // the flash travels with its target; its center is noteY's mirrored y
+      const flashAt300 = () => {
+        const fy = noteY(1000, 1300, r.hitLineYPx, 0.1, false, 0);
+        return r.solidQuads.find((q) => inPane(q.x, opp) && near(q.h, NOTE_H) && near(q.y + q.h / 2, fy));
+      };
+      const missFlash: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: true }];
+      r.renderDual(1300, states, states, missFlash); // 300 ms into a 400 ms miss window
+      expect(flashAt300()).toBeDefined(); // alpha ~0.25 — still visible
+      const hitFlash: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: false }];
+      r.renderDual(1300, states, states, hitFlash); // 300 ms into a 200 ms hit window
+      expect(flashAt300()).toBeUndefined(); // alpha 0 — not drawn
+    });
+  });
+
   it("draws the opponent's flash at its chart target time, in the opp pane", () => {
     withRenderer((r) => {
       const states: NoteState[] = ["pending", "pending"];
@@ -191,7 +213,7 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
       const oppBodies = () => r.solidQuads.filter((q) => near(q.h, NOTE_H) && inPane(q.x, opp));
       r.renderDual(1000, states, states, []);
       const baseline = oppBodies().length; // the two pending note bodies
-      const flashes: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000 }];
+      const flashes: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: false }];
       r.renderDual(1000, states, states, flashes); // the flash is due NOW → centred on the hit line
       const drawn = oppBodies();
       expect(drawn).toHaveLength(baseline + 1);

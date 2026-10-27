@@ -369,7 +369,7 @@ export class WebGLRenderer implements Renderer {
   }
 
   render(chartTimeMs: number, noteStates: readonly NoteState[]): void {
-    this.renderPlayfield(this.width, chartTimeMs, noteStates, null); // solo path — byte-for-byte the old layout
+    this.renderPlayfield(this.width, chartTimeMs, noteStates, null); // solo path — behavior-unchanged geometry
   }
 
   /** W4 T14: FNF two-highway frame — one WebGL context, two instances worth of
@@ -417,7 +417,7 @@ export class WebGLRenderer implements Renderer {
       // removes 3 full-height blended fills per pane. The OPPONENT pane skips the lane backdrop
       // entirely — its identity reads from the hit line, receptors and notes, and D35's gate is
       // exact, so the opponent effects are the first thing cut (never the budget). The solo path
-      // keeps its per-lane quads byte-for-byte.
+      // keeps its per-lane quads behavior-unchanged.
       if (!dual) {
         for (let lane = 0; lane < KEY_COUNT; lane++) {
           this.quad(laneXs[lane]!, 0, geo.laneW, this.height, 1, 1, 1, 0.03);
@@ -543,9 +543,9 @@ export class WebGLRenderer implements Renderer {
   /** W4 T14: draw the opponent's flash set (§5.7). Chart-time domain: each entry's
    * `atMs` is the TARGET time (t for tap/head, t+d for tail — the one target-time rule),
    * so the flash position is `noteY(atMs, …)` at the SAME chartTime the pane renders.
-   * Fade: hit flashes 200 ms, missed flashes 400 ms (the solo durations, reused — the
-   * entry carries no grade, so the renderer cannot distinguish; the page drives culling
-   * through OppFlash.active()). Cosmetic only: never judges, never scores. */
+   * Fade: hit flashes 200 ms, missed flashes 400 ms (the solo durations — the entry's
+   * `miss` flag picks which; the page drives culling through OppFlash.active()).
+   * Cosmetic only: never judges, never scores. */
   private drawOppFlashes(x0: number, laneW: number, chartTimeMs: number, voff: number,
     flashes: readonly OppFlashEntry[]): void {
     const laneXs = [x0, x0 + laneW, x0 + laneW * 2, x0 + laneW * 3];
@@ -555,7 +555,7 @@ export class WebGLRenderer implements Renderer {
       const atMs = f.atMs;
       const elapsed = chartTimeMs - atMs;
       if (elapsed < 0) continue; // not yet due — the target time is in the future
-      const a = flashAlpha("hit", elapsed); // 200 ms fade (the hit-flash duration; see note above)
+      const a = flashAlpha(f.miss ? "missed" : "hit", elapsed); // 200 ms hit fade / 400 ms miss fade
       if (a <= 0) continue; // culled — OppFlash.active() has already dropped it, belt-and-braces
       const fy = noteY(atMs, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
       if (fy < -40 || fy > this.height + 40) continue;

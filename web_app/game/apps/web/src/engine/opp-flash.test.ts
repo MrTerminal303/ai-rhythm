@@ -29,19 +29,19 @@ describe("OppFlash.atMs — the chart-lookup target time (one rule, not a new on
   it("tap target resolves at the note's t", () => {
     const f = fresh();
     f.push({ noteId: 10, kind: "tap", grade: "perfect" });
-    expect(f.active(1000)).toEqual([{ noteId: 10, kind: "tap", atMs: 1000 }]);
+    expect(f.active(1000)).toEqual([{ noteId: 10, kind: "tap", atMs: 1000, miss: false }]);
   });
 
   it("hold head target resolves at the note's t", () => {
     const f = fresh();
     f.push({ noteId: 12, kind: "head", grade: "great" });
-    expect(f.active(3000)).toEqual([{ noteId: 12, kind: "head", atMs: 3000 }]);
+    expect(f.active(3000)).toEqual([{ noteId: 12, kind: "head", atMs: 3000, miss: false }]);
   });
 
   it("hold tail target resolves at t + d", () => {
     const f = fresh();
     f.push({ noteId: 12, kind: "tail", grade: "good" });
-    expect(f.active(4000)).toEqual([{ noteId: 12, kind: "tail", atMs: 4000 }]);
+    expect(f.active(4000)).toEqual([{ noteId: 12, kind: "tail", atMs: 4000, miss: false }]);
   });
 });
 
@@ -58,6 +58,7 @@ describe("OppFlash cull windows (drawn for 200/400 ms from atMs, then culled)", 
   it("a miss flash is alive inside its 400 ms window and gone at/after it", () => {
     const f = fresh();
     f.push({ noteId: 10, kind: "tap", grade: "miss" }); // atMs 1000
+    expect(f.active(1300)[0]!.miss).toBe(true); // the renderer's 400 ms fade source
     expect(f.active(1399).map((e) => e.noteId)).toEqual([10]); // still alive at 399 ms
     expect(f.active(1400)).toEqual([]);                      // culled at 400 ms
   });
@@ -100,7 +101,7 @@ describe("OppFlash — unknown targets are dropped silently (cosmetic only)", ()
     f.push({ noteId: 10, kind: "tap", grade: "perfect" });
     f.push({ noteId: 999, kind: "tap", grade: "perfect" }); // unknown — dropped
     f.push({ noteId: 10, kind: "tail", grade: "miss" });    // tail on a tap — dropped
-    expect(f.active(1000)).toEqual([{ noteId: 10, kind: "tap", atMs: 1000 }]);
+    expect(f.active(1000)).toEqual([{ noteId: 10, kind: "tap", atMs: 1000, miss: false }]);
   });
 
   it("reads nothing from the ack path: pushing the same event twice is just two flashes", () => {

@@ -22,6 +22,9 @@ export interface OppFlashEntry {
   noteId: number;
   kind: TargetKind;
   atMs: number;
+  /** true = the opponent MISSED this target: the flash draws its 400 ms window
+   * (a hit's is 200 ms). The renderer reads this to pick the fade duration. */
+  miss: boolean;
 }
 
 // W4 T14: the flash windows — the same 200 ms (hit) / 400 ms (miss) the solo renderer's
@@ -57,7 +60,7 @@ export class OppFlash {
     const atMs = targetTimeAt(this.chart, e.noteId, e.kind);
     if (atMs === null) return; // unknown noteId/kind — dropped, not thrown
     const windowMs = e.grade === "miss" ? FLASH_MISS_MS : FLASH_HIT_MS;
-    this.entries.push({ noteId: e.noteId, kind: e.kind, atMs, cullAtMs: atMs + windowMs });
+    this.entries.push({ noteId: e.noteId, kind: e.kind, atMs, miss: e.grade === "miss", cullAtMs: atMs + windowMs });
   }
 
   /**
@@ -73,7 +76,7 @@ export class OppFlash {
     for (const e of this.entries) {
       if (chartTimeMs >= e.cullAtMs) continue; // expired — culled
       this.entries[n++] = e; // keep alive (whether already started or still pending)
-      if (chartTimeMs >= e.atMs) out.push({ noteId: e.noteId, kind: e.kind, atMs: e.atMs });
+      if (chartTimeMs >= e.atMs) out.push({ noteId: e.noteId, kind: e.kind, atMs: e.atMs, miss: e.miss });
     }
     this.entries.length = n;
     return out;

@@ -17,6 +17,9 @@ import type { UseRoomStore } from "../../multiplayer/use-room.js";
 /** How far ahead of "now" the fixture schedules the shared start (ms, server domain). */
 export const E2E_START_DELAY_MS = 1500;
 
+/** The fixture's own store shape. `remainingMs` returns null — the page never shows a countdown
+ * through this store (its clock projection comes from `anchor`/`serverNowMs`), and the page
+ * casts the fixture to `RoomConnection` at the connect seam anyway. */
 export interface E2ERoomStore extends UseRoomStore {
   /** The clock anchor the fixture publishes — a self-consistent mapping of Date.now() onto the
    *  perf clock, so `serverNowMs` behaves exactly as it does with a real anchor. */
@@ -56,12 +59,13 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     pick: () => undefined,
     setReady: () => undefined,
     join: () => undefined,
+    // the hook's type requires it; the fixture has no countdown to project (honest null)
+    remainingMs: () => null,
     subscribe: (fn) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
     getSnapshot: () => snapshot,
-    remainingMs: () => Math.max(0, startAt - (snapshot.startAt ?? startAt)),
     enqueueEvents: (events) => store.batches.push(events),
   };
   return store;

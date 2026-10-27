@@ -122,8 +122,8 @@ declare global {
 }
 
 export default function PlayPage() {
-  // W4 T14: the room branch is a SEPARATE component behind `?room=<code>`; the solo page below is
-  // untouched (byte-for-byte outside this wrapper). `useSearchParams` needs a Suspense boundary
+  // W4 T14: the room branch is a SEPARATE component behind `?room=<code>`; the solo page below
+  // is behavior-unchanged outside this wrapper. `useSearchParams` needs a Suspense boundary
   // in this Next version (docs/…/use-search-params: prerendering requirement).
   return (
     <Suspense fallback={null}>

@@ -28,16 +28,17 @@ export default defineConfig({
     // I3: production webServer build must keep window.__w2 for the specs; Next.js
     // inlines NEXT_PUBLIC_* at build time, so set it on the build+start command env
     // (Playwright merges this over process.env).
-    // W4 T15: the app's CSP `connect-src` (apps/web/next.config.ts) names the
-    // Worker's http AND ws origins from `NEXT_PUBLIC_WORKER_ORIGIN` — build-time
-    // env, so the w4-transport / w4-room specs need the gate's `wrangler dev`
-    // origin inlined into the built app. The gate port is 8788 (8787 is
-    // occupied on this box by a local proxy — recorded in the W4 T15 commit
-    // message). Spelled `127.0.0.1` to match the spec's `WORKER`/`WS_WORKER`
-    // constants: `next.config.ts` inlines the value VERBATIM into
-    // `connect-src`, and Chromium rejects a `ws://localhost` + `http://127.0.0.1`
-    // pair even though both resolve to the same address.
-    env: { NEXT_PUBLIC_E2E: "1", NEXT_PUBLIC_WORKER_ORIGIN: "http://127.0.0.1:8788" },
+    // W4 T15 fix r1 (review Important 1): deliberately NO `NEXT_PUBLIC_WORKER_ORIGIN`
+    // entry. T15 pinned it here, which put the Worker's http+ws origins into the app's
+    // CSP `connect-src` for EVERY spec (next.config.ts inlines it at build time) and made
+    // `w3-csp.spec.ts` red on the full run — verified: 3 connect-src tokens where that
+    // spec certifies 1 (guest-only) or 2 (one Supabase project). With no entry here the
+    // shared build stays worker-free (CI exports nothing → w3-csp green, W4 suites skip),
+    // while a targeted W4 run still gets a worker-enabled build because `env` is merged
+    // OVER `process.env` and the specs' own `test.skip` gate keys off that same variable:
+    //   NEXT_PUBLIC_WORKER_ORIGIN=http://localhost:8788 \
+    //     pnpm --filter @airhythm/web exec playwright test w4-transport.spec.ts w4-room.spec.ts
+    env: { NEXT_PUBLIC_E2E: "1" },
   },
   // W3 T15 (A5): the default chromium project runs EVERYTHING (unchanged behavior — verified by
   // `playwright test --list`, whose count for the non-grep specs is unaffected).

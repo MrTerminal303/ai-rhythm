@@ -57,6 +57,34 @@ describe("mintRoomCode — rejection sampling", () => {
     const code = mintRoomCode(new Uint8Array([7, 9]));
     expect(code.length).toBe(ROOM_CODE_LENGTH);
   });
+
+  it("every accepted byte maps into the alphabet — a bare-byte index would emit `undefined`", () => {
+    // T15 fix r1 (review Important 6): the bug this suite must CATCH is
+    // `ALPHABET[b]` (indexing with the raw byte). On the 0–255 sweep above that
+    // defect is INVISIBLE — the first six accepted bytes are 0..5, so both the
+    // old and the fixed mint produce "234567". Exercise the whole accepted
+    // range instead: 0–247 must each yield a REAL alphabet character.
+    //
+    // Feed one byte at a time as a 256-byte block so every accepted byte lands
+    // in some minted code; assert every character of every result is in the
+    // alphabet (never the string "undefined", never an empty slot).
+    const accepted = 256 - (256 % ROOM_CODE_ALPHABET.length); // 248
+    for (let b = 0; b < accepted; b += 1) {
+      const bytes = new Uint8Array(256).fill(b); // a rejected value (≥ limit) never occurs here
+      const code = mintRoomCode(bytes);
+      expect(code.length, `byte ${b}`).toBe(ROOM_CODE_LENGTH);
+      for (const c of code) {
+        expect(ROOM_CODE_ALPHABET, `byte ${b} produced ${JSON.stringify(code)}`).toContain(c);
+      }
+    }
+    // And the high accepted index the old code got wrong: 247 → index 247 is
+    // past the 31-char alphabet, so `ALPHABET[247]` is `undefined` and the old
+    // mint emitted a 6-char code containing "undefined" fragments. Pin the
+    // FIXED mapping exactly: 247 % 31 = 30 → the alphabet's last character.
+    const high = mintRoomCode(new Uint8Array(256).fill(247));
+    expect(high).toBe(ROOM_CODE_ALPHABET[247 % ROOM_CODE_ALPHABET.length]!.repeat(ROOM_CODE_LENGTH));
+    expect(high).toBe("Z".repeat(ROOM_CODE_LENGTH));
+  });
 });
 
 describe("isValidRoomCode — the inbound shape guard", () => {

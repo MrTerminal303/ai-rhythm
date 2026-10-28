@@ -81,9 +81,14 @@ describe("worker negative origin path (node-only)", () => {
       }),
       { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: ALLOWED },
     );
-    // The 403 error response carries NO ACAO (a browser blocks reading it).
+    // The 403 error response carries NO ACAO (a browser blocks reading it) but
+    // DOES carry `Vary: Origin` — the cacheability signal must survive on the
+    // actual response, not just the preflight (brief step 2 item 1; review
+    // Important 8). `corsHeaders()` sets it unconditionally, so this pins that
+    // the actual-response path goes through it.
     expect(res.status).toBe(403);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(res.headers.get("Vary")).toBe("Origin");
     expect(ns.getCalled).toBe(false); // origin gate BEFORE stub resolution
   });
 

@@ -5,21 +5,48 @@
 // open and no `round_result` is ever emitted (the refused player was never in
 // a round).
 //
-// Observation is by DOM + socket-URL, not by reaching into the connection
-// object: the two admitted sockets are PROVEN open by a cross-context
-// broadcast (`state` reaches every eligible recipient on a revision bump),
-// and the refused socket's close is proven by the room page staying on the
-// create/join form (no `state_self` → no slot → `inLobby` false, T13/T14
-// fix r2's honest-notice path).
+// Observation is by DOM + the sockets' own FRAMES, not by reaching into the
+// connection object: the two admitted sockets are PROVEN open by a `state`
+// frame that only an open socket receives, and the refusal is proven by the
+// `error{room_full}` frame itself (a bare close cannot distinguish
+// room_full from 4000/4001/4002/4004 or a network drop).
+//
+// ENV-GATED, like w3-journey-auth.spec.ts: this suite needs a running
+// `wrangler dev` Worker, which CI does not start. Without
+// `NEXT_PUBLIC_WORKER_ORIGIN` (the same build-time variable the app's CSP
+// `connect-src` is inlined from) it SKIPS and PRINTS the cases that did not
+// run. A skip is not a pass.
 import { Page, expect, test } from "@playwright/test";
 
-// The Worker's ws origin (the `wrangler dev` gate port; 8787 is occupied on
-// this box by a local proxy — recorded in the W4 T15 commit message; the app's
-// CSP `connect-src` inlines `http://127.0.0.1:8788` + `ws://127.0.0.1:8788`
-// verbatim via the `NEXT_PUBLIC_WORKER_ORIGIN` webServer env, so the specs
-// spell the Worker origin as 127.0.0.1 — Chromium rejects a mixed
-// `ws://localhost` / `http://127.0.0.1` pair).
-const WS_ORIGIN = "ws://127.0.0.1:8788";
+// The Worker's ws origin — the SAME build-time variable the app's CSP inlines
+// (see w4-transport.spec.ts). Deriving it here instead of pinning a port is
+// what keeps the shared build worker-free (review Important 1).
+const WORKER = (process.env.NEXT_PUBLIC_WORKER_ORIGIN ?? "").trim();
+const WS_ORIGIN = WORKER.replace(/^http/, "ws");
+const ENABLED = WORKER !== "";
+
+/** The cases this file would execute — printed verbatim on a skip so silence is never a pass. */
+const CASES = [
+  "two contexts join one room; both slots show the §6.2 identity tokens",
+  "a THIRD context receives error{room_full} and only its socket closes",
+  "no round_result was emitted; the first two sockets stay open (proven by a state frame)",
+];
+
+if (!ENABLED) {
+  process.stderr.write(
+    [
+      "",
+      "── w4-room.spec.ts SKIPPED ─────────────────────────────────────────────",
+      "  Reason: NEXT_PUBLIC_WORKER_ORIGIN is not set. This suite needs a running",
+      "  `wrangler dev` Worker and that origin inlined into the app build. Start it",
+      "  and export the origin (see the W4 T15 report for the exact commands).",
+      "  Cases NOT executed:",
+      ...CASES.map((c) => `    ✗ ${c}`),
+      "  This skip is NOT a pass.",
+      "",
+    ].join("\n"),
+  );
+}
 
 // §6.2 identity tokens (computed from `apps/web/src/app/globals.css`):
 // slot 1 = `--you` (#5ce1e6), slot 2 = `--opp` (#ff5c93).
@@ -54,7 +81,7 @@ async function clickUntilSettled(
  * contexts via the join form. The page stays on the create/join form until
  * `state_self` arrives. */
 async function createRoomViaUi(page: Page): Promise<string> {
-  await page.goto("http://127.0.0.1:3000/room");
+  await page.goto("/room"); // app origin = Playwright baseURL (http://localhost:3000 — the brief's ALLOWED_ORIGINS value, review Important 7)
   const codeEl = page.getByTestId("room-code");
   const errEl = page.getByTestId("room-create-error");
   await clickUntilSettled(
@@ -81,7 +108,7 @@ async function joinViaUi(
   code: string,
   settled?: () => Promise<boolean>,
 ): Promise<void> {
-  await page.goto("http://127.0.0.1:3000/room");
+  await page.goto("/room"); // app origin = Playwright baseURL (http://localhost:3000 — the brief's ALLOWED_ORIGINS value, review Important 7)
   const input = page.getByTestId("room-join-input");
   const joinErr = page.getByTestId("room-join-error");
   await clickUntilSettled(
@@ -101,22 +128,40 @@ function inLobby(page: Page): Promise<boolean> {
   return page.getByTestId("room-slot").count().then((n) => n > 0);
 }
 
-/** Track this context's ws-open/close events on every page, by socket URL. */
+/** Track this context's ws-open/close events AND the frames each socket
+ *  RECEIVED, by socket URL. Frame-level observation is what makes the
+ *  refusal ("this exact error, not just any close") and the absence asserts
+ *  ("no round_result") real: Playwright's WebSocket page event exposes
+ *  `framereceived`, which reads the wire the browser actually got. */
 function trackSocketUrls(context: import("@playwright/test").BrowserContext) {
   const open: string[] = [];
   const closed: string[] = [];
+  const frames: { url: string; frame: Record<string, unknown> }[] = [];
   context.on("page", (p) => {
     p.on("websocket", (ws) => {
-      open.push(ws.url());
+      const url = ws.url();
+      open.push(url);
       ws.on("close", () => {
-        closed.push(ws.url());
+        closed.push(url);
+      });
+      ws.on("framereceived", (ev) => {
+        // JSON.parse inside try: the frame set is our own JSON protocol, but a
+        // non-JSON frame must not throw inside the listener.
+        if (typeof ev.payload !== "string") return;
+        try {
+          frames.push({ url, frame: JSON.parse(ev.payload) as Record<string, unknown> });
+        } catch {
+          /* not a JSON frame — nothing to assert against */
+        }
       });
     });
   });
-  return { open, closed };
+  return { open, closed, frames };
 }
 
 test.describe("W4 room — a refused third player is NOT a forfeit", () => {
+  test.skip(!ENABLED, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build (see stderr)");
+
   test("two join, colors are the §6.2 tokens, the third gets room_full and stays out", async ({
     browser,
   }) => {
@@ -184,11 +229,30 @@ test.describe("W4 room — a refused third player is NOT a forfeit", () => {
     expect(trackB.closed.filter((u) => u === urlA)).toEqual([]);
 
     // --- the refused third player --------------------------------------
-    // The refusal's UI is deliberately quiet: the page stays on the
-    // create/join form (no slot) and the page's store ignores protocol
-    // errors, so the settle signal here is the CLOSED socket — the DO's
-    // `error{room_full}` + close 4004.
+    // The refusal is asserted on the WIRE, not inferred from a close: the DO
+    // answers `error{room_full}` and then closes 4004. A bare close is
+    // indistinguishable from 4000/4001/4002/4004 or a network drop, so the
+    // close alone would prove nothing about the refusal's reason.
     await joinViaUi(pageC, code, async () => trackC.closed.some((u) => u === urlA));
+    // (a) the exact frame: type `error`, code `room_full` (the protocol names
+    //     `code`; there is no `message` field in `errorSchema` — asserting a
+    //     message would invent one).
+    const cFrames = trackC.frames.filter((f) => f.url === urlA);
+    const roomFull = cFrames.filter(
+      (f) => f.frame.type === "error" && f.frame.code === "room_full",
+    );
+    expect(
+      roomFull.length,
+      `the refused socket's frames: ${JSON.stringify(cFrames)}`,
+    ).toBe(1);
+    // (b) the refusal reached ONLY the third socket — no admitted socket ever
+    //     received a room_full error.
+    for (const track of [trackA, trackB]) {
+      const admittedFull = track.frames.filter(
+        (f) => f.url === urlA && f.frame.type === "error" && f.frame.code === "room_full",
+      );
+      expect(admittedFull).toEqual([]);
+    }
     // C's socket opens (the upgrade passes the origin gate), the `join` frame
     // answers `error{room_full}` + close 4004. The page STAYS on the
     // create/join form: no `state_self`, no slot, `inLobby` is false — and
@@ -203,24 +267,47 @@ test.describe("W4 room — a refused third player is NOT a forfeit", () => {
     expect(trackB.closed.filter((u) => u === urlA)).toEqual([]);
 
     // --- the non-forfeit assertions -------------------------------------
-    // (1) NO `round_result` was emitted: on every page the `room-ready`
-    // button is still disabled (no selection, no round activated — nothing
-    // could have produced a result).
-    await expect(pageA.getByTestId("room-ready")).toBeDisabled();
-    await expect(pageB.getByTestId("room-ready")).toBeDisabled();
-    // (2) The first two sockets are STILL open — prove it by traffic: a
-    // host `pick` bumps `revision`, and T7's `state` broadcast reaches every
-    // eligible recipient. B's slot-1 panel must show the host's display
-    // name (the exact name B sent) — a `state` frame only an OPEN socket
-    // delivers.
-    const hostName = (await pageB.getByTestId("room-slot-1-name").innerText()).trim();
-    await pageA.getByTestId("room-pool-taps").click(); // the host-only picker
+    // (2) The first two sockets are STILL open — prove it by traffic: a host
+    // `pick` mints a NEW selectionId and the DO's `state` broadcast reaches
+    // every eligible recipient. Both admitted sockets must RECEIVE a `state`
+    // frame whose `snapshot.room.selectedPoolId` is "taps" (the picked pool) —
+    // a value that did not exist before the click (the lobby starts with an
+    // EMPTY selectedPoolId), so a stale frame cannot satisfy it. This cannot
+    // pass on a closed socket: a closed socket receives no frames.
+    // `clickUntilSettled`: the pick must LAND (Ready enables) before the frames are
+    // judged — a click swallowed by the post-navigation hydration window would
+    // otherwise look like a dead socket, which is exactly the false negative this
+    // assertion must not produce. The retry is on the CLICK, never on the frame
+    // assertion: the frames still have to arrive by themselves.
+    await clickUntilSettled(
+      pageA,
+      () => pageA.getByTestId("room-pool-taps").click(), // the host-only picker
+      () => pageA.getByTestId("room-ready").isEnabled(),
+    );
+    const sawPickedState = (t: { frames: { url: string; frame: Record<string, unknown> }[] }): boolean =>
+      t.frames.some((f) => {
+        const snap = f.frame.snapshot as { room?: { selectedPoolId?: string } } | undefined;
+        return f.url === urlA && f.frame.type === "state" && snap?.room?.selectedPoolId === "taps";
+      });
     await expect
-      .poll(async () => (await pageB.getByTestId("room-slot-1-name").innerText()).trim(), {
+      .poll(() => [sawPickedState(trackA), sawPickedState(trackB)], {
         timeout: 15_000,
+        message: `state frames received — A: ${JSON.stringify(trackA.frames.map((f) => [f.frame.type, (f.frame.snapshot as { room?: { selectedPoolId?: string } } | undefined)?.room?.selectedPoolId]))} B: ${JSON.stringify(trackB.frames.map((f) => [f.frame.type, (f.frame.snapshot as { room?: { selectedPoolId?: string } } | undefined)?.room?.selectedPoolId]))}`,
       })
-      .toBe(hostName);
-    // A's OWN socket still delivers (A's view still shows both joined slots):
+      .toEqual([true, true]);
+    // (1, checked last so the window covers the pick too) NO `round_result` was
+    // emitted to ANY socket — frame-level absence, which is what the brief asks
+    // for and what the disabled-Ready proxy could not prove (a DO that emitted
+    // a result while the picker stayed empty would still have passed it).
+    for (const [who, track] of [["A", trackA], ["B", trackB], ["C", trackC]] as const) {
+      const results = track.frames.filter(
+        (f) => f.url === urlA && f.frame.type === "round_result",
+      );
+      expect(results, `socket ${who} received a round_result: ${JSON.stringify(results)}`).toEqual([]);
+    }
+    // The DOM side of the same broadcast: both admitted views still show both
+    // joined slots (a dropped socket's `connected` would not matter here, but
+    // the names prove `state` still renders on both pages).
     await expect(pageA.getByTestId("room-slot-1-name")).not.toHaveText("—");
     await expect(pageA.getByTestId("room-slot-2-name")).not.toHaveText("—");
     // And neither admitted socket has ever closed:

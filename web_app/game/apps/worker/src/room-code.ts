@@ -8,12 +8,16 @@ export const ROOM_CODE_LENGTH = 6;
 
 /**
  * Mint `ROOM_CODE_LENGTH` characters from `bytes` via REJECTION SAMPLING.
- * Each byte `b` is used only when `b < 256 - (256 % alphabetLen)`; larger
- * values are discarded — never `b % alphabetLen`, which biases the low
- * letters. The caller must feed at least `ROOM_CODE_LENGTH` bytes (the
- * production caller passes `crypto.getRandomValues(new Uint8Array(64))`);
- * fewer bytes still yield a full code by wrapping the input, which is the
- * documented caller-side floor, not a quality guarantee.
+ * The accepted range is `b < 256 - (256 % alphabetLen)` (248 for this
+ * 31-letter alphabet), so the surviving byte space is an exact multiple of
+ * the alphabet length and `b % alphabetLen` maps it UNIFORMLY — the mod is
+ * safe only BECAUSE of the rejection, never on the raw byte. (Indexing with
+ * the bare byte, as this once did, reads past the 31-char alphabet for most
+ * inputs and yields `undefined`, which `isValidRoomCode` then rejects.)
+ * The caller must feed at least `ROOM_CODE_LENGTH` bytes (production passes
+ * `crypto.getRandomValues(new Uint8Array(64))`); fewer bytes still yield a
+ * full code by wrapping the input, which is the documented caller-side
+ * floor, not a quality guarantee.
  */
 export function mintRoomCode(bytes: Uint8Array): string {
   const limit = 256 - (256 % ROOM_CODE_ALPHABET.length);
@@ -22,7 +26,7 @@ export function mintRoomCode(bytes: Uint8Array): string {
   while (out.length < ROOM_CODE_LENGTH) {
     const b = bytes[i % bytes.length]!; // noUncheckedIndexedAccess; the wrap + the documented caller floor (≥ 6 bytes, production 64) keep this defined
     i += 1;
-    if (b < limit) out += ROOM_CODE_ALPHABET[b]!;
+    if (b < limit) out += ROOM_CODE_ALPHABET[b % ROOM_CODE_ALPHABET.length]!;
   }
   return out;
 }

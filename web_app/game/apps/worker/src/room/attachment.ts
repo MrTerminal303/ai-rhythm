@@ -37,6 +37,26 @@ export interface FakeSocketLike {
 }
 
 /**
+ * Read a socket's attachment from EITHER platform shape. The real workerd
+ * `WebSocket` exposes `deserializeAttachment()` (and `serializeAttachment`);
+ * the node:sqlite harness's fake exposes `getAttachment()`. The DO's socket
+ * surface is the union, so every attachment read goes through this helper —
+ * calling `getAttachment()` straight on a platform socket throws
+ * `TypeError: socket.getAttachment is not a function` and kills
+ * `webSocketMessage` (T15: that error is what kept `state_self` from ever
+ * reaching the lobby).
+ */
+export function attachmentOf(ws: unknown): unknown {
+  const s = ws as {
+    deserializeAttachment?: () => unknown;
+    getAttachment?: () => unknown;
+  };
+  if (typeof s.deserializeAttachment === "function") return s.deserializeAttachment();
+  if (typeof s.getAttachment === "function") return s.getAttachment();
+  return null;
+}
+
+/**
  * `null` on ANY malformed shape — missing `roomGen`, `joined`, or
  * (when `joined`) `playerId`/`slot`/`socketGen`. Handlers reject rather than
  * guess (spec §5.4, the one attachment schema).
@@ -77,7 +97,7 @@ export function isEligible(
   room: { generation: string },
   slotSocketGen: (slot: 1 | 2) => number | null,
 ): boolean {
-  const a = parseAttachment(ws.getAttachment());
+  const a = parseAttachment(attachmentOf(ws));
   if (a === null || a.joined === false) return false;
   if (a.roomGen !== room.generation) return false;
   if (a.slot !== slot) return false;

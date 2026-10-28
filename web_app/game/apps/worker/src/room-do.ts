@@ -21,6 +21,7 @@ import { ensureSchema, matchSeedHex, mintMatchSeed, type RoomRow } from "./room/
 import type { RoomState } from "./room/state.js";
 import {
   type FakeSocketLike,
+  attachmentOf,
   parseAttachment,
   admits,
 } from "./room/attachment.js";
@@ -190,7 +191,13 @@ export class RoomDO extends DurableObject<unknown> {
   }
 
   private registerSocket(socket: Socket, row: RoomRow): void {
-    this.state.storage.acceptWebSocket(socket as never);
+    // Platform: register the socket with the DO's WebSocket lifecycle so the
+    // close handlers (`webSocketClose`) reach it. The hibernation registry
+    // lives on the STATE (`acceptWebSocket` / `getWebSockets`), never on
+    // `state.storage` — a workerd DurableObjectState has no such storage
+    // methods (T15: the earlier `storage.acceptWebSocket` call threw on the
+    // real runtime; vitest's fake state matched the wrong shape).
+    this.state.acceptWebSocket(socket as never);
     socket.serializeAttachment(JSON.stringify({ roomGen: row.generation, joined: false }));
   }
 
@@ -265,7 +272,7 @@ export class RoomDO extends DurableObject<unknown> {
     }
     const rowAfter = rowNow; // the handler's work runs against the RE-READ row
     const slotGen = this.slotSocketGen();
-    const att = parseAttachment(socket.getAttachment());
+    const att = parseAttachment(attachmentOf(socket));
     const decision = admits(att, rowAfter.generation, slotGen);
     if (decision === "none") {
       // stale roomGen, replaced socket, or an unparseable attachment:
@@ -493,7 +500,7 @@ export class RoomDO extends DurableObject<unknown> {
     row: RoomRow,
   ): Promise<void> {
     void row;
-    const att = parseAttachment(socket.getAttachment());
+    const att = parseAttachment(attachmentOf(socket));
     const room = this.roomRow();
     if (att === null || att.joined === false || room === null || att.playerId !== room.host_id) {
       socket.send(JSON.stringify({ type: "error", code: "not_host" }));
@@ -540,7 +547,7 @@ export class RoomDO extends DurableObject<unknown> {
     msg: Record<string, unknown>,
     row: RoomRow,
   ): Promise<void> {
-    const att = parseAttachment(socket.getAttachment());
+    const att = parseAttachment(attachmentOf(socket));
     if (att === null || att.joined === false) return; // provisional: no readiness
     const room = this.roomRow();
     if (room === null) return;
@@ -685,7 +692,7 @@ export class RoomDO extends DurableObject<unknown> {
     // The mismatcher's error frame: the §5.3 closed set marks `hash_mismatch`
     // FATAL — the socket is closed AFTER the error frame is delivered.
     const mismatchers = this.recipients(room.generation).filter((s) => {
-      const a = parseAttachment(s.getAttachment());
+      const a = parseAttachment(attachmentOf(s));
       return a !== null && a.joined === true && a.playerId === att.playerId;
     });
     const errorFrame = JSON.stringify({ type: "error", code: "hash_mismatch" });
@@ -704,7 +711,7 @@ export class RoomDO extends DurableObject<unknown> {
     const res = await reconcilePhase({
       db: this.sql(),
       storage: this.state.storage,
-      sockets: () => this.state.storage.getWebSockets() as unknown as import("./room/expiry.js").SocketLike[],
+      sockets: () => this.state.getWebSockets() as unknown as import("./room/expiry.js").SocketLike[],
       now: this.nowMs(),
       code: this.code(),
       generation: row.generation,
@@ -735,7 +742,7 @@ export class RoomDO extends DurableObject<unknown> {
         // animation): resolve the slot at delivery time; a disconnected
         // opponent simply receives nothing.
         const live = outs.find((o) => {
-          const a = parseAttachment(o.getAttachment());
+          const a = parseAttachment(attachmentOf(o));
           return a !== null && a.joined === true && a.slot === eff.slot;
         });
         if (live !== undefined) {
@@ -773,7 +780,7 @@ export class RoomDO extends DurableObject<unknown> {
     row: RoomRow,
     slotGen: (slot: 1 | 2) => number | null,
   ): Promise<void> {
-    const att = parseAttachment(socket.getAttachment());
+    const att = parseAttachment(attachmentOf(socket));
     if (att === null || att.joined === false) return; // provisional: refuse, no mutation
     const room = this.roomRow();
     if (room === null) {
@@ -892,7 +899,7 @@ export class RoomDO extends DurableObject<unknown> {
       slotSockets.set(
         s,
         outs.find((o) => {
-          const a = parseAttachment(o.getAttachment());
+          const a = parseAttachment(attachmentOf(o));
           return a !== null && a.joined === true && a.slot === s;
         }),
       );
@@ -917,7 +924,7 @@ export class RoomDO extends DurableObject<unknown> {
 
   private handleClose(socket: Socket): void {
     const row = this.roomRow();
-    const att = parseAttachment(socket.getAttachment());
+    const att = parseAttachment(attachmentOf(socket));
     if (att === null || att.joined === false) return; // provisional: no-op
     if (row === null || row.phase === "EXPIRED") return;
     if (att.roomGen !== row.generation) return; // stale: no-op
@@ -970,7 +977,7 @@ export class RoomDO extends DurableObject<unknown> {
 
   private recipients(roomGen: string, slotGenFn?: (slot: 1 | 2) => number | null): Socket[] {
     return recipients(
-      this.state.storage.getWebSockets() as unknown as Socket[],
+      this.state.getWebSockets() as unknown as Socket[],
       roomGen,
       slotGenFn ?? this.slotSocketGen(),
     );

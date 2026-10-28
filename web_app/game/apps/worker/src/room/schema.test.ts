@@ -182,6 +182,19 @@ describe("room/schema.ts", () => {
     expect(matchSeedHex(other)).toBe("000102030405060708090a0b0c0d0e0f");
   });
 
+  // T15 — the read-back shape is runtime-dependent: node:sqlite hands blobs
+  // back as Uint8Array, workerd as ArrayBuffer. `Array.from(ArrayBuffer)` is
+  // `[]`, which put an EMPTY matchSeed on the wire and made the client's
+  // strict schema drop every `state` frame (the lobby never rendered).
+  it("matchSeedHex accepts the workerd ArrayBuffer read-back (16 raw bytes → 32 hex)", () => {
+    const bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i += 1) bytes[i] = i;
+    const fromArrayBuffer = matchSeedHex(bytes.buffer);
+    expect(fromArrayBuffer).toBe("000102030405060708090a0b0c0d0e0f");
+    expect(fromArrayBuffer).toBe(matchSeedHex(bytes)); // both shapes agree
+    expect(fromArrayBuffer).toHaveLength(32);
+  });
+
   it("mintMatchSeed yields 16 bytes, with or without an injected RNG", () => {
     const a = mintMatchSeed();
     expect(a).toBeInstanceOf(Uint8Array);

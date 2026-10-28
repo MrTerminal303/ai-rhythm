@@ -51,9 +51,10 @@ export type DurableObjectStateLike = {
     getAlarm(): number | null;
     setAlarm(t: number): void;
     deleteAlarm(): void;
-    acceptWebSocket(socket: FakeSocket): void;
-    getWebSockets(): FakeSocket[];
   };
+  // Hibernation registry — state-level, matching the real DurableObjectState.
+  acceptWebSocket(socket: FakeSocket): void;
+  getWebSockets(): FakeSocket[];
 };
 
 // W4 T7 — the storage surface the RoomDO's own-field state handle reads lives

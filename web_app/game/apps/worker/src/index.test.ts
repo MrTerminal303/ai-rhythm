@@ -61,12 +61,18 @@ describe("worker unknown route", () => {
 // W4 T5 — cross-origin room transport: the DO is the collision authority; the
 // Worker validates the code shape BEFORE `idFromName`, and the forward rewrites
 // the path so the DO never sees the public URL.
+// T15 — `POST /room` on a 201 answers `{code}` (the minted code the Worker
+// forwarded to the DO — the DO's `{taken}` body is an internal signal). The
+// stub namespace captures the minted code via `idFromName`, so the test can
+// assert on it without re-deriving it from the response.
 
 interface StubDO {
   fetch(request: Request): Promise<Response>;
 }
 interface StubNamespace {
   getCalled: boolean;
+  /** T15: the minted codes the Worker passed to `idFromName`, in call order. */
+  idFromNameArgs: string[];
   idFromName(name: string): string;
   get(name: string): StubDO;
 }
@@ -76,9 +82,17 @@ function makeStubNamespace(fetchImpl: (r: Request) => Response): {
   calls: { url: string; method: string; headers: Headers }[];
 } {
   const calls: { url: string; method: string; headers: Headers }[] = [];
+  // T15: capture every code the Worker minted — the 201 body assertion needs
+  // the WRAPPER's code without re-deriving it (the DO never knows it; it is
+  // the DO's NAME).
+  const idFromNameArgs: string[] = [];
   const ns: StubNamespace = {
     getCalled: false,
-    idFromName: (name: string) => name,
+    idFromNameArgs,
+    idFromName: (name: string) => {
+      idFromNameArgs.push(name);
+      return name;
+    },
     get: (_name: string): StubDO => ({
       fetch: (r: Request): Promise<Response> => {
         ns.getCalled = true;
@@ -92,8 +106,13 @@ function makeStubNamespace(fetchImpl: (r: Request) => Response): {
 
 describe("worker POST /room", () => {
   it("returns 201 when the DO reserves the code", async () => {
+    // T7's Room DO answers the reservation with `{taken:false}` (no code in
+    // the body — the code is the DO's NAME, which only the Worker knows).
+    // T15: the Worker wraps the 201 into the PUBLIC `201 {code}` contract the
+    // app + e2e expect; the minted code is captured through the stub's
+    // `idFromName` log, and the 201 body carries exactly that.
     const { ns, calls } = makeStubNamespace(() =>
-      Response.json({ code: "234567" }, { status: 201 }),
+      Response.json({ taken: false }, { status: 201 }),
     );
     const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
     const res = await handler.fetch(
@@ -101,7 +120,11 @@ describe("worker POST /room", () => {
       env,
     );
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ code: "234567" });
+    // The body is the minted code — captured from the `idFromName` log, not
+    // re-derived: `idFromName` is called exactly once with the minted string
+    // (the stub returns it verbatim, so the log entry IS the code).
+    const code = ns.idFromNameArgs[0]!;
+    expect(await res.json()).toEqual({ code });
     // The DO receives the rewritten path, not the public URL
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://do/create");

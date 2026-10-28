@@ -122,7 +122,7 @@ export interface RoomRow {
   code: string;
   generation: string;
   host_id: string | null;
-  match_seed: Uint8Array; // the BLOB, raw — the db-facing type, never a string
+  match_seed: Uint8Array | ArrayBuffer; // the BLOB, raw — db-facing; workerd reads blobs back as ArrayBuffer, node:sqlite as Uint8Array
   created_ms: number;
   phase: Phase;
   revision: number;
@@ -150,8 +150,16 @@ export function resultAdvanceDeadline(resultCreatedMs: number): number {
 // helper, called at the protocol edge only. Plain Uint8Array encoder — no
 // Buffer (the worker has no nodejs_compat), identical under workerd and
 // node:sqlite.
-export function matchSeedHex(seed: Uint8Array): string {
-  return Array.from(seed, (b) => b.toString(16).padStart(2, "0")).join("");
+//
+// The READ-BACK shape differs by runtime: `node:sqlite` returns a
+// `Uint8Array`, workerd's SQLite returns an `ArrayBuffer`. `Array.from()`
+// over an ArrayBuffer yields `[]` (it is not iterable), which silently
+// produced an EMPTY `matchSeed` on the wire and made the client's zod schema
+// reject every `state` frame (T15: the lobby never rendered under
+// `wrangler dev`). Accept both shapes.
+export function matchSeedHex(seed: Uint8Array | ArrayBuffer): string {
+  const bytes = seed instanceof Uint8Array ? seed : new Uint8Array(seed);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 // 16 raw bytes. `random` fills a fresh array (injected for tests; default

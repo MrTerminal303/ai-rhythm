@@ -185,7 +185,7 @@ describe("expiry — §5.9a's decide → close → delete, ONE pass", () => {
     teardown(
       h.sql,
       h.state.storage as unknown as import("./expiry.js").TeardownStorage,
-      () => (h.state.storage.getWebSockets() as unknown[]) as import("./expiry.js").SocketLike[],
+      () => (h.state.getWebSockets() as unknown[]) as import("./expiry.js").SocketLike[],
       now,
       "234567",
     );

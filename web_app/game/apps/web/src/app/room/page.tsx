@@ -147,6 +147,12 @@ export default function RoomPage() {
       }
       persistRoomCode(body.code, displayName);
       setRoomCode(body.code);
+      // W4 T15: reconnect the socket against the code we just minted. The
+      // store was built on mount with whatever sessionStorage held then
+      // (usually empty), so without this the socket would stay on the stale
+      // URL and `state_self` would never arrive — the host could never enter
+      // its own lobby. The join path does the same; create must too.
+      roomRef.current.join(body.code);
     } catch (e) {
       setCreateError(e instanceof Error ? e.message : "room creation failed");
     } finally {

@@ -48,10 +48,11 @@ export interface SocketLike {
 }
 
 /** The storage slice `teardown` needs: the alarm pair + the `transactionSync`
- *  boundary + the live socket registry. */
+ *  boundary. The live-socket registry is NOT here — it rides the DO STATE
+ *  (`ctx.getWebSockets()`), so the caller injects the `sockets()` reader
+ *  rather than reading it off storage. */
 export interface TeardownStorage extends StorageLike {
   transactionSync<T>(fn: () => T): T;
-  getWebSockets(): unknown[];
 }
 
 /**

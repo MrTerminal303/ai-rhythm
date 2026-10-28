@@ -28,7 +28,16 @@ export default defineConfig({
     // I3: production webServer build must keep window.__w2 for the specs; Next.js
     // inlines NEXT_PUBLIC_* at build time, so set it on the build+start command env
     // (Playwright merges this over process.env).
-    env: { NEXT_PUBLIC_E2E: "1" },
+    // W4 T15: the app's CSP `connect-src` (apps/web/next.config.ts) names the
+    // Worker's http AND ws origins from `NEXT_PUBLIC_WORKER_ORIGIN` — build-time
+    // env, so the w4-transport / w4-room specs need the gate's `wrangler dev`
+    // origin inlined into the built app. The gate port is 8788 (8787 is
+    // occupied on this box by a local proxy — recorded in the W4 T15 commit
+    // message). Spelled `127.0.0.1` to match the spec's `WORKER`/`WS_WORKER`
+    // constants: `next.config.ts` inlines the value VERBATIM into
+    // `connect-src`, and Chromium rejects a `ws://localhost` + `http://127.0.0.1`
+    // pair even though both resolve to the same address.
+    env: { NEXT_PUBLIC_E2E: "1", NEXT_PUBLIC_WORKER_ORIGIN: "http://127.0.0.1:8788" },
   },
   // W3 T15 (A5): the default chromium project runs EVERYTHING (unchanged behavior — verified by
   // `playwright test --list`, whose count for the non-grep specs is unaffected).

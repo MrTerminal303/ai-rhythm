@@ -66,9 +66,11 @@ export interface DurableObjectStateLike {
     getAlarm(): number | null;
     setAlarm(t: number): void;
     deleteAlarm(): void;
-    acceptWebSocket(socket: FakeSocket): void;
-    getWebSockets(): FakeSocket[];
   };
+  // The hibernation WebSocket registry — on the STATE, matching the real
+  // DurableObjectState API (not `storage`).
+  acceptWebSocket(socket: FakeSocket): void;
+  getWebSockets(): FakeSocket[];
 }
 
 export interface HarnessSql extends SqlLike {
@@ -179,11 +181,13 @@ export function makeState(opts?: { code?: string }): {
         deleteAlarm: () => {
           alarm = null;
         },
-        acceptWebSocket: (s: FakeSocket) => {
-          sockets.push(s);
-        },
-        getWebSockets: () => sockets.slice(),
       },
+      // The hibernation socket registry lives on the STATE, mirroring the real
+      // DurableObjectState (`acceptWebSocket`/`getWebSockets`), NOT on storage.
+      acceptWebSocket: (s: FakeSocket) => {
+        sockets.push(s);
+      },
+      getWebSockets: () => sockets.slice(),
     },
     sql,
     sockets: () => sockets.slice(),
@@ -191,7 +195,7 @@ export function makeState(opts?: { code?: string }): {
   };
 }
 
-/** Register an accepted socket with the fake storage. */
+/** Register an accepted socket with the fake state. */
 export function accept(state: DurableObjectStateLike, server: FakeSocket): void {
-  state.storage.acceptWebSocket(server);
+  state.acceptWebSocket(server);
 }

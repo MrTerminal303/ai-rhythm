@@ -47,7 +47,7 @@ import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
 import { replayHash, replayDecisions } from "./log.js";
 import { teardown, type SocketLike } from "./expiry.js";
-import { parseAttachment } from "./attachment.js";
+import { attachmentOf, parseAttachment } from "./attachment.js";
 
 /** The `state` broadcast snapshot shape (open record — the caller's
  *  builders own the fields; this module captures it inside the committing
@@ -126,7 +126,7 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   const liveSockets: LiveSocket[] = sockets() as unknown as LiveSocket[];
   const eligible = (slot: 1 | 2): boolean =>
     liveSockets.some((ws) => {
-      const att = parseAttachment(ws.getAttachment());
+      const att = parseAttachment(attachmentOf(ws));
       if (att === null || att.joined === false) return false;
       if (att.roomGen !== generation || att.slot !== slot) return false;
       if (att.socketGen !== slotSocketGen(slot)) return false;
@@ -176,7 +176,7 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       // A REPLACED socket (`socketGen` older than the slot's current
       // value) is SKIPPED: it belongs to the join path's own cleanup.
       for (const ws of liveSockets) {
-        const att = parseAttachment(ws.getAttachment());
+        const att = parseAttachment(attachmentOf(ws));
         if (
           att !== null &&
           att.joined === true &&

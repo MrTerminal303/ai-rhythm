@@ -346,3 +346,23 @@ describe("the expiry contract", () => {
 // The harness's registry never captures the DO's `ws.close()` calls (the
 // fake client's `close` is the test's own capture). The DO's close path is
 // therefore asserted via `client.closed` above, not via the registry.
+
+describe("ping/pong — the clock service (W4 T17)", () => {
+  it("a joined socket's ping is answered with a REAL pong: `t` echoed, `serverTimeMs` stamped", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "A" });
+    const before = Date.now();
+    await send(doer, ws, { type: "ping", t: 42 });
+    const pongs = frames(ws).filter((m) => m.type === "pong");
+    expect(pongs).toHaveLength(1);
+    // The client's `t` echoes back verbatim; `serverTimeMs` is a real wall
+    // clock stamp from the DO (not `t`, not `t + offset` — a `Date.now()`
+    // read at the DO, so it bounds the real server instant).
+    expect(pongs[0]).toEqual({ type: "pong", t: 42, serverTimeMs: expect.any(Number) });
+    expect((pongs[0] as { serverTimeMs: number }).serverTimeMs).toBeGreaterThanOrEqual(before - 1);
+    expect((pongs[0] as { serverTimeMs: number }).serverTimeMs).toBeLessThanOrEqual(Date.now());
+    h.sql.close();
+  });
+});
+

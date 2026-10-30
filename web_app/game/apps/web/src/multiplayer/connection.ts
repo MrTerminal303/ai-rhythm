@@ -34,6 +34,7 @@
 // measuring its own loopback, not the wire RTT.
 
 import {
+  poolSlot,
   selectClockAnchor,
   serverNowMs,
   serverMessageSchema,
@@ -618,15 +619,23 @@ export class RoomConnection {
 
   // -- hook-delegated lobby actions ----------------------------------------
 
-  /** `client_ready` for the current selection + song. */
+  /** `client_ready` for the current selection + song. W4 T17: keys off the
+   * lobby's selection (present from the first `set_settings`, while `phase`
+   * is still LOBBY) — NOT `round`, which exists only AFTER activation and
+   * requires both `client_ready`s: gating on it was a circular wait, so the
+   * frame could never be sent. `songKey` / `contentHash` come from the pool
+   * slot, not `round.poolId` (the DO rejects the pool id itself as a
+   * `songKey` — `hash_mismatch`, fatal 4000). */
   ready(): void {
-    const round = this.snapshot.round;
-    if (!round || !this.snapshot.selectionId) return;
+    const snap = this.snapshot;
+    if (snap.selectionId === null) return; // no pool picked yet — nothing to ready for
+    const slot = poolSlot(snap.selectedPoolId ?? "");
+    if (slot === undefined) return;
     this.send({
       type: "client_ready",
-      selectionId: this.snapshot.selectionId,
-      songKey: round.poolId,
-      beatmapContentHash: round.contentHash,
+      selectionId: snap.selectionId,
+      songKey: slot.songKey,
+      beatmapContentHash: slot.contentHash,
     });
   }
 

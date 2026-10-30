@@ -17,12 +17,20 @@
 //     handoff stored, no `client_ready` for the stale selection.
 
 import { describe, expect, it, vi, beforeAll, afterEach } from "vitest";
+import { act } from "react";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import type { PoolId } from "@airhythm/shared";
 
 // worker-origin.ts reads NEXT_PUBLIC_WORKER_ORIGIN at module scope — set it
 // BEFORE the page import resolves.
 process.env.NEXT_PUBLIC_WORKER_ORIGIN = "http://worker.local:8080";
+
+// next/navigation's useRouter() throws in a bare (non-App-Router) render; the
+// room page now calls it at top level. Stub it: replace() becomes a no-op so
+// the leave-lobby effect routes through the test's `navigate` seam.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: (_href: string) => {} }),
+}));
 
 // ---------------------------------------------------------------------------
 // Fake AudioContext — installed before the page module is imported so the
@@ -238,7 +246,7 @@ function buildFakeStore(initial: Snapshot) {
 import RoomPage from "./page.js";
 import { clearAudioHandoff, takeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 
-function mountRoom(over: Partial<Snapshot> = {}) {
+function mountRoom(over: Partial<Snapshot> = {}, opts: { navigate?: (href: string) => void } = {}) {
   const { store, setSnap, calls } = buildFakeStore(makeSnapshot(over));
   // W4 T14 fix: Next 16's generated page types reject any prop outside `PageProps`, so the
   // page takes NO props. The seam is the window registry the page reads on mount.
@@ -246,6 +254,7 @@ function mountRoom(over: Partial<Snapshot> = {}) {
   (window as unknown as { __roomTestHooks?: unknown }).__roomTestHooks = {
     storeFactory: () => typedStore,
     displayName: "Tester",
+    ...(opts.navigate ? { navigate: opts.navigate } : {}),
   };
   render(<RoomPage />);
   return { store, setSnap, calls };
@@ -545,5 +554,56 @@ describe("/room countdown", () => {
     installFetch();
     mountRoom({ mySlot: 1, players: [player(1), player(2)] });
     expect(screen.queryByTestId("room-countdown")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// W4 T17 — leave-lobby navigation: /room routes itself to /play?room=<code>
+// once the round activates (room.round !== null).
+// ---------------------------------------------------------------------------
+describe("/room leave-lobby nav (W4 T17)", () => {
+  it("navigates to /play?room=<code> when the round activates; stays when LOBBY", async () => {
+    immediateFetch();
+    installFetch();
+    const navCalls: string[] = [];
+    sessionStorage.setItem("airhythm.roomCode", "2M4JK9");
+    // Start in LOBBY with no round — no navigation yet.
+    const { setSnap } = mountRoom(
+      { mySlot: 1, players: [player(1), player(2)] },
+      { navigate: (href) => navCalls.push(href) },
+    );
+    expect(navCalls).toHaveLength(0);
+    // Round activates: the store publishes a snapshot with `round` set.
+    await act(async () => {
+      setSnap({
+        mySlot: 1,
+        phase: "SYNC_START",
+        startAt: 1_700_000_000_000 + 3000,
+        players: [player(1, { ready: true }), player(2, { ready: true })],
+        round: { roundId: "sel-1", poolId: "short", contentHash: "abc", roundSeed: "f".repeat(64) },
+      });
+    });
+    expect(navCalls).toEqual(["/play?room=2M4JK9"]);
+  });
+
+  it("does NOT navigate when no room code is stored in sessionStorage", async () => {
+    immediateFetch();
+    installFetch();
+    const navCalls: string[] = [];
+    // sessionStorage cleared in afterEach, but explicitly set nothing.
+    const { setSnap } = mountRoom(
+      { mySlot: 1, players: [player(1), player(2)] },
+      { navigate: (href) => navCalls.push(href) },
+    );
+    await act(async () => {
+      setSnap({
+        mySlot: 1,
+        phase: "SYNC_START",
+        startAt: 1_700_000_000_000 + 3000,
+        players: [player(1, { ready: true }), player(2, { ready: true })],
+        round: { roundId: "sel-1", poolId: "short", contentHash: "abc", roundSeed: "f".repeat(64) },
+      });
+    });
+    expect(navCalls).toHaveLength(0);
   });
 });

@@ -32,6 +32,7 @@
 // __calibrateTest, but module-scope so the OmitWithTag check stays clean).
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { POOL, poolSlot, type PoolId } from "@airhythm/shared";
 import { useRoom, type UseRoomStore } from "../../multiplayer/use-room.js";
 import { RoomConnection } from "../../multiplayer/connection.js";
@@ -49,6 +50,9 @@ import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 type RoomTestHooks = {
   storeFactory?: () => UseRoomStore;
   displayName?: string;
+  /** W4 T17 leave-lobby seam: when set, routes to /play through it instead of
+   *  next/navigation's useRouter() — which throws in a bare test render. */
+  navigate?: (href: string) => void;
 };
 /** Test-only registry. A page may not export arbitrary names, so the test reaches it through
  *  the global below — the only seam a Next client page can offer. Production never sets it. */
@@ -113,6 +117,7 @@ const NOTICE_TEXT =
 // prop-free now; the test seam is the window registry above, set by the test module before
 // render. Production never sets it, so the real store/display name are used.
 export default function RoomPage() {
+  const router = useRouter();
   const hooks: RoomTestHooks = (typeof window === "undefined" ? undefined : window.__roomTestHooks) ?? roomTestHooks;
   const displayName = hooks.displayName ?? defaultDisplayName();
   const room = useRoom(hooks.storeFactory ?? defaultStoreFactory);
@@ -197,6 +202,30 @@ export default function RoomPage() {
     const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
   }, [startAt]);
+
+  // -- W4 T17 — leave the lobby once a round activates ----------------------
+  // `phase` flips out of LOBBY when BOTH clients have readied (the round
+  // activates, `start_at` lands). Both players now need the two-pane /play
+  // screen; without this the only way in was typing the URL. Each ready
+  // client routes itself to `/play?room=<code>` — `/play` keeps its own
+  // "Back to the room" link (it deliberately re-closes the handed-off
+  // context on exit, so the /room → /play → /room round trip is safe).
+  // Gated on `room.round !== null` (the round has activated), not on a
+  // specific slot: both slot 1 and slot 2 navigate.
+  useEffect(() => {
+    if (room.round === null) return; // round not activated — stay in the lobby
+    if (typeof window === "undefined") return; // SSR
+    const code = sessionStorage.getItem("airhythm.roomCode") ?? "";
+    if (code.length === 0) return;
+    // next/navigation's useRouter() throws in an unmounted app router (the
+    // room-screen test harness renders the page bare), so the leave-lobby
+    // seam prefers the test's `navigate` hook and falls back to the router.
+    if (hooks.navigate) {
+      hooks.navigate(`/play?room=${encodeURIComponent(code)}`);
+      return;
+    }
+    router.replace(`/play?room=${encodeURIComponent(code)}`);
+  }, [room.round, router, hooks]);
 
   // -- the Ready handler: the primary audio-unlock gesture -----------------
   const onReady = async (): Promise<void> => {

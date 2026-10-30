@@ -718,3 +718,68 @@ describe("remainingMs() — countdown through the shared projection (T13 fix r1 
     expect(h.conn.remainingMs()).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// W4 T17 — ready(): sources `client_ready` from the lobby selection, not the
+// (round-independent-activated) round. The DO rejects a pool id itself as a
+// `songKey` (`hash_mismatch`, fatal 4000); the pool slot's real `songKey` is
+// "file:w4-short" for "short".
+// ---------------------------------------------------------------------------
+import { poolSlot } from "@airhythm/shared";
+
+describe("ready() — client_ready sourced from the selection (W4 T17)", () => {
+  function lobbySelection(h: Harness, selectionId: string, poolId: "short" | "taps" = "short"): void {
+    h.socket.server({
+      type: "state",
+      snapshot: {
+        revision: 1,
+        room: {
+          code: "ABCDEF",
+          phase: "LOBBY",
+          hostId: "host",
+          matchSeed: "a".repeat(32),
+          selectedPoolId: poolId,
+          selectedContentHash: "abc",
+          selectionId,
+        },
+        round: null,
+        deadlineKind: "idle",
+        deadlineMs: null,
+        startAt: null,
+        players: [
+          { playerId: "p1", displayName: "Alice", slot: "p1", ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0.5 },
+        ],
+      },
+    });
+    // The socket only holds the snapshot after a resume: `mySlot` is set by
+    // `state_self`, so `ready()`'s room-sourcing is reachable in both phases.
+    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq: 1 });
+  }
+
+  it("emits a valid client_ready while the round does NOT exist yet (LOBBY, round null)", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    lobbySelection(h, "sel-1", "short");
+    h.conn.ready();
+    const ready = h.frames().find((f) => (f as { type?: string }).type === "client_ready") as {
+      selectionId: string;
+      songKey: string;
+      beatmapContentHash: string;
+    };
+    expect(ready).toBeDefined();
+    // The songKey is the pool slot's `songKey`, not the pool id ("short").
+    expect(ready.songKey).toBe("file:w4-short");
+    expect(ready.songKey).not.toBe("short");
+    // Sourced from the pool slot's contentHash, not the round's.
+    expect(ready.beatmapContentHash).toBe(poolSlot("short")!.contentHash);
+    expect(ready.selectionId).toBe("sel-1");
+  });
+
+  it("returns early (no client_ready) when no selection exists yet", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    // Fresh snapshot — selectionId is null.
+    h.conn.ready();
+    expect(h.frames().filter((f) => (f as { type?: string }).type === "client_ready")).toHaveLength(0);
+  });
+});

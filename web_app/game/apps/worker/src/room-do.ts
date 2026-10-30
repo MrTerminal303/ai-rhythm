@@ -317,8 +317,14 @@ export class RoomDO extends DurableObject<unknown> {
           await this.handleJudgeBatch(socket, msg, rowAfter, slotGen);
           return;
         case "ping":
-          // T9 does not own the pong (T11 clock service); admitted and parsed,
-          // then ignored — no mutation, no reply.
+          // W4 T17 — the clock service's pong is a REAL frame: the DO answers
+          // on its OWN clock (spec §5 goal 3 — `setWebSocketAutoResponse`
+          // cannot: it carries no `serverTimeMs`). The client's `t` echoes
+          // back verbatim; `serverTimeMs` stamps the DO's own `Date.now()`.
+          // 8 of these pongs is what the client's ClockAnchor resolves from.
+          socket.send(
+            JSON.stringify({ type: "pong", t: msg.t, serverTimeMs: this.nowMs() }),
+          );
           return;
       }
       return;

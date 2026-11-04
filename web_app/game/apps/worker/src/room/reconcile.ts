@@ -504,6 +504,7 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
       // round can never activate on that client.
       matchSeed: matchSeedHex(row.match_seed),
       selectedPoolId: row.selected_pool_id ?? "",
+      selectedContentHash: row.selected_content_hash ?? "",
       selectionId: row.round_attempt_id,
     },
     round,

@@ -1,6 +1,11 @@
 import { KEY_COUNT, type Beatmap } from "@airhythm/shared";
 import { nineSliceRect, type Slice } from "./slice9.js";
 import type { NoteState, Renderer } from "./types.js";
+// The flash entry type the renderer's renderDual() consumes — owned by opp-flash.ts (a leaf
+// module). The renderer takes the array structurally and never imports OppFlash's class, so the
+// dependency stays one-way: opp-flash defines the entry shape, renderer-webgl imports it. No
+// cycle.
+import type { OppFlashEntry } from "./opp-flash.js";
 
 /** Default scroll speed (px/ms) — presentation-only; the settings default reads THIS value.
  *  A per-instance `scrollSpeed` option overrides it (T22), so this stays the unchanged base. */
@@ -91,6 +96,8 @@ interface RendererOptions {
   visualOffsetMs?: number;
 }
 
+// `renderDual`'s flash argument is `OppFlash.active()`'s own entry type from the leaf module.
+
 export class WebGLRenderer implements Renderer {
   private readonly gl: WebGL2RenderingContext;
   // A7: NOT readonly — initGL() reassigns these on context restore; definite-assignment
@@ -103,6 +110,15 @@ export class WebGLRenderer implements Renderer {
   private height = 0;
   private hitLineY = 0;
   private readonly noteColor: readonly [number, number, number];
+  /** W4 T14: the opponent highway's identity tint — the --opp token (§6.2), read once
+   * at construction exactly like --you (absent token → the committed fallback). */
+  private readonly oppColor: readonly [number, number, number];
+  /** W4 T14: opponent hit-flash peak — oppColor lightened 35% toward white (the own pane's
+   * hitFlashColor, applied to the identity color). */
+  private readonly oppFlashColor: readonly [number, number, number];
+  /** W4 T14: per-note target lookup for the opponent flash draw (one allocation at
+   * construction; the rAF path never allocates). noteId → chart note. */
+  private readonly noteByIdx: Map<number, { lane: number; type: "tap" | "hold"; d?: number }>;
   private laneX: [number, number, number, number] = [0, 0, 0, 0];
   private laneW = 0;
   // W2 T22 atlas path — everything here builds SYNCHRONOUSLY at construction so the
@@ -128,6 +144,10 @@ export class WebGLRenderer implements Renderer {
   private disposed = false;
   /** test seam (W2 T22): cumulative gl.drawArrays calls per pipeline since construction */
   readonly drawCounts = { solid: 0, textured: 0 };
+  /** W4 T14 test seam: how many panes the LAST frame drew (1 = solo render(), 2 = renderDual()).
+   *  Read from the renderer itself, so a gate can prove the dual path ran rather than trusting
+   *  the page to say so. */
+  panesDrawnLastFrame = 0;
   /** W3 T22: the presentation opts this instance actually resolved (e2e reads them back) */
   get appliedPresentation(): { scrollSpeed: number; downscroll: boolean; visualOffsetMs: number } {
     return { scrollSpeed: this.scrollPxPerMs, downscroll: this.downscroll, visualOffsetMs: this.visualOffsetMs };
@@ -159,10 +179,12 @@ export class WebGLRenderer implements Renderer {
   /** W4: the judgement line's y in CSS px. Mirrors with scroll direction (upscroll 82% of the
    *  playfield, downscroll 18%) — the same mirror the notes use. */
   get hitLineYPx(): number { return this.hitLineY; }
-  /** W4 test seam: the solid batch's quads in draw order, as {x,y,w,h} in CSS px. A test can
-   *  therefore assert the RENDERED note body (not the noteY helper) against the line. */
-  get solidQuads(): { x: number; y: number; w: number; h: number }[] {
-    const out: { x: number; y: number; w: number; h: number }[] = [];
+  /** W4 test seam: the solid batch's quads in draw order, as {x,y,w,h} + the quad's fill
+   * rgba in CSS px. A test can therefore assert the RENDERED note body (not the noteY
+   * helper) against the line; W4 T14 adds the color so the opp pane's --opp tint is
+   * asserted against the RESOLVED token value, not a hardcoded literal. */
+  get solidQuads(): { x: number; y: number; w: number; h: number; r: number; g: number; b: number; a: number }[] {
+    const out: { x: number; y: number; w: number; h: number; r: number; g: number; b: number; a: number }[] = [];
     for (let v = 0; v + 5 < this.vertCount; v += 6) {
       const b = v * FLOATS_PER_VERTEX;
       // quad layout: (x,y) (x+w,y) (x+w,y+h) | (x,y) (x+w,y+h) (x,y+h)
@@ -170,10 +192,17 @@ export class WebGLRenderer implements Renderer {
       const y = this.verts[b + 1]!;
       const x2 = this.verts[b + 6]!;   // vertex 1 = (x+w, y)
       const y2 = this.verts[b + 13]!;  // vertex 2 = (x+w, y+h)
-      out.push({ x, y, w: x2 - x, h: y2 - y });
+      const r = this.verts[b + 2]!;
+      const g = this.verts[b + 3]!;
+      const bl = this.verts[b + 4]!;
+      const a = this.verts[b + 5]!;
+      out.push({ x, y, w: x2 - x, h: y2 - y, r, g, b: bl, a });
     }
     return out;
   }
+  /** W4 T14 test seam: the opponent identity tint resolved at construction (the --opp token
+   * value; the committed fallback when the token is absent). */
+  get opponentColor(): readonly [number, number, number] { return this.oppColor; }
   /** A7: whether the WebGL context is currently lost (prevents GL calls while context is down) */
   private lost = false;
   /** peak color of the hit flash — noteColor lightened toward white for punch */
@@ -201,6 +230,9 @@ export class WebGLRenderer implements Renderer {
     // §6.1 tokens are the color source of truth: read --you once at construction
     // (canvas inherits it); fallback keeps rendering identical if the var is absent
     this.noteColor = hexToRgb(getComputedStyle(canvas).getPropertyValue("--you")) ?? NOTE_COLOR;
+    // §6.2 tokens: the opponent highway's identity tint (--opp magenta) — same read-once
+    // contract as --you, so the "assert the resolved color, not a literal" test holds.
+    this.oppColor = hexToRgb(getComputedStyle(canvas).getPropertyValue("--opp")) ?? OPP_COLOR;
     // hit flash peak: same accent lightened 35% toward white (bright pop at the hit line)
     const nc = this.noteColor;
     this.hitFlashColor = [
@@ -208,6 +240,14 @@ export class WebGLRenderer implements Renderer {
       nc[1] + (1 - nc[1]) * 0.35,
       nc[2] + (1 - nc[2]) * 0.35,
     ];
+    const oc = this.oppColor;
+    this.oppFlashColor = [
+      oc[0] + (1 - oc[0]) * 0.35,
+      oc[1] + (1 - oc[1]) * 0.35,
+      oc[2] + (1 - oc[2]) * 0.35,
+    ];
+    // W4 T14: opponent flash target lookup (one allocation; the rAF path never allocates)
+    this.noteByIdx = new Map(this.chart.notes.map((n) => [n.id, n]));
     // flash state sized to the chart — one allocation at construction, O(1) per note after
     this.flashKind = new Uint8Array(this.chart.notes.length);
     this.flashStartedAt = new Float64Array(this.chart.notes.length);
@@ -329,6 +369,22 @@ export class WebGLRenderer implements Renderer {
   }
 
   render(chartTimeMs: number, noteStates: readonly NoteState[]): void {
+    this.renderPlayfield(this.width, chartTimeMs, noteStates, null); // solo path — behavior-unchanged geometry
+  }
+
+  /** W4 T14: FNF two-highway frame — one WebGL context, two instances worth of
+   * geometry (a horizontal offset + width scale per pane, not a second canvas).
+   * The opponent pane renders the SAME beatmap at the SAME chartTime, additionally
+   * driven by the opponent's opp_judge/opp_miss flashes (§5.7); only the local
+   * player's audio plays.
+   */
+  renderDual(chartTimeMs: number, own: readonly NoteState[], opp: readonly NoteState[],
+    oppFlash: readonly OppFlashEntry[]): void {
+    this.renderPlayfield(this.width, chartTimeMs, own, opp, oppFlash);
+  }
+
+  private renderPlayfield(viewportWidth: number, chartTimeMs: number, noteStates: readonly NoteState[],
+    oppStates: readonly NoteState[] | null, oppFlash: readonly OppFlashEntry[] = []): void {
     if (this.lost) return; // context down — the page has paused the game; no GL calls
     const gl = this.gl;
     this.vertCount = 0;
@@ -340,85 +396,64 @@ export class WebGLRenderer implements Renderer {
     // `voff` is the visual-only playfield shift, recomputed per frame from the CURRENT scroll
     // speed so a scroll-speed change never silently changes the perceived offset.
     const voff = this.visualOffsetPx;
-    for (let lane = 0; lane < KEY_COUNT; lane++) {
-      const x = this.laneX[lane]!;
-      this.quad(x, 0, this.laneW, this.height, 1, 1, 1, 0.03);
+    const dual = oppStates !== null;
+    this.panesDrawnLastFrame = dual ? 2 : 1;
+
+    // geometry: solo = the centered highway (resize()-computed laneX/laneW); dual = the
+    // paneLayout pair (§6.2: each pane 30% of the viewport width, centred as a pair with
+    // a gap, opponent LEFT / own RIGHT). Both share the SAME hitLineY + noteY rule, so a
+    // note's y at a given chartTime is identical in both panes (the FNF contract).
+    const paneGeoms: { x0: number; laneW: number; color: readonly [number, number, number] }[] =
+      dual
+        ? [
+            { x0: paneLayout(viewportWidth, "opp").x, laneW: paneLayout(viewportWidth, "opp").width / KEY_COUNT, color: this.oppColor },
+            { x0: paneLayout(viewportWidth, "own").x, laneW: paneLayout(viewportWidth, "own").width / KEY_COUNT, color: this.noteColor },
+          ]
+        : [{ x0: this.laneX[0]!, laneW: this.laneW, color: this.noteColor }];
+
+    for (const geo of paneGeoms) {
+      const laneXs = [geo.x0, geo.x0 + geo.laneW, geo.x0 + geo.laneW * 2, geo.x0 + geo.laneW * 3];
+      // lanes: all four are the SAME color/alpha, so one quad is pixel-identical to four and
+      // removes 3 full-height blended fills per pane. The OPPONENT pane skips the lane backdrop
+      // entirely — its identity reads from the hit line, receptors and notes, and D35's gate is
+      // exact, so the opponent effects are the first thing cut (never the budget). The solo path
+      // keeps its per-lane quads behavior-unchanged.
+      if (!dual) {
+        for (let lane = 0; lane < KEY_COUNT; lane++) {
+          this.quad(laneXs[lane]!, 0, geo.laneW, this.height, 1, 1, 1, 0.03);
+        }
+      } else if (geo.color === this.noteColor) {
+        this.quad(geo.x0, 0, geo.laneW * KEY_COUNT, this.height, 1, 1, 1, 0.03);
+      }
+      // hit line (whole, beyond the note's leading edge — the W4 fix r2 rule)
+      const lineTop = this.downscroll ? this.hitLineY - HIT_LINE_H : this.hitLineY;
+      // receptors
+      for (let lane = 0; lane < KEY_COUNT; lane++) {
+        this.quad(laneXs[lane]!, this.hitLineY - RECEPTOR_H / 2, geo.laneW, RECEPTOR_H, 1, 1, 1, 0.8); // receptor
+      }
+      this.quad(geo.x0, lineTop, geo.laneW * KEY_COUNT, HIT_LINE_H, 1, 1, 1, 0.8); // hit line (§6.2)
     }
-    // W4 fix r2: the note's leading edge lands flush ON the white line, and the line is drawn
-    // fully — the note must never eat its top half.
-    //
-    // Before: the 2px line was centred on `hitLineY` (spanning ±1). The note's leading edge
-    // stopped AT `hitLineY`, so the note covered the line's top half and the player saw the
-    // note's bottom edge clipping a half-eaten white bar.
-    //
-    // Now: `hitLineY` IS the note's leading edge at the judgement moment, so the line is drawn
-    // just BEYOND it — upscroll the line's TOP is at hitLineY (the note's bottom edge sits
-    // flush on the line's top edge, and the whole 2px rule is visible below it); downscroll the
-    // line's BOTTOM is at hitLineY (the note's top edge sits flush on it, rule visible above).
-    const lineTop = this.downscroll ? this.hitLineY - HIT_LINE_H : this.hitLineY;
-    for (let lane = 0; lane < KEY_COUNT; lane++) {
-      const x = this.laneX[lane]!;
-      // the receptor stays CENTRED on the line, as in every VSRG: the note covers its top half
-      // in upscroll, which is the intended "landing pad" read.
-      this.quad(x, this.hitLineY - RECEPTOR_H / 2, this.laneW, RECEPTOR_H, 1, 1, 1, 0.8); // receptor
-    }
-    this.quad(this.laneX[0]!, lineTop, this.laneW * KEY_COUNT, HIT_LINE_H, 1, 1, 1, 0.8); // hit line (§6.2)
 
     // notes: dt = note.t - chartTime; y = hitLineY - dt * scrollPxPerMs (§2.8, via noteY)
     // atlas snapshot per frame: once loaded, notes switch from the NEXT render on
     // (never switches back — atlasFrames is only ever set, never cleared mid-play)
     const atlas = this.atlasFrames;
-    for (const [i, note] of this.chart.notes.entries()) {
-      const state = noteStates[i];
-      if (state === "hit" || state === "missed") {
-        // W1→W2 deferral landed: resolved notes flash at the y they had when their state
-        // changed (frozen — chartTime no longer moves them), then are culled at fade end
-        const kind = state === "hit" ? 1 : 2;
-        const now = performance.now();
-        if (this.flashKind[i] !== kind) {
-          this.flashKind[i] = kind;
-          this.flashStartedAt[i] = now;
-          // the flash freezes at the SAME y the note path would draw — one speed + one flip,
-          // so a hit note's flash can never appear at a stale position (T22 presentation)
-          this.flashY[i] = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
-        }
-        const a = flashAlpha(state, now - this.flashStartedAt[i]!);
-        if (a <= 0) continue; // fade complete — zero draws for this note from here on
-        const fy = this.flashY[i]!;
-        if (fy < -40 || fy > this.height + 40) continue;
-        const fc = state === "hit" ? this.hitFlashColor : MISS_FLASH_COLOR;
-        // the flash is centred on the note's leading edge (quad takes a TOP y)
-        this.quad(this.laneX[note.lane]! + 4, fy - NOTE_H / 2, this.laneW - 8, NOTE_H, fc[0], fc[1], fc[2], a);
-        continue;
-      }
-      if (state !== "pending") continue; // short noteStates array: undefined skipped as before
-      // `y` is the note's LEADING edge (see noteY): upscroll draws the body above it, so the
-      // bottom edge touches the line; downscroll is mirrored, so it draws below.
-      const y = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
-      const yTop = this.downscroll ? y : y - NOTE_H;
-      if (yTop < -80 || yTop > this.height + 80) continue;
-      const x = this.laneX[note.lane]!;
-      const c = this.noteColor;
-      if (note.type === "hold" && note.d !== undefined) {
-        // hold body (W2 T17): rect from head y to tail y at 35% opacity (§6.2).
-        // Both y and yTail are LEADING edges, so the body spans from the head's far edge to
-        // the tail's far edge: upscroll it runs from (lo - NOTE_H) down to hi; downscroll is
-        // mirrored, from lo up to (hi + NOTE_H). Either way the body is (hi - lo) + NOTE_H tall.
-        const yTail = noteY(note.t + note.d, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
-        const lo = Math.min(y, yTail);
-        const hi = Math.max(y, yTail);
-        const top = this.downscroll ? lo : lo - NOTE_H;
-        const h = hi - lo + NOTE_H;
-        if (top < this.height + 40 && top + h > -40) {
-          const bodyH = Math.max(h, 2);
-          if (!atlas || !this.texturedSlice(x + 4, top, this.laneW - 8, bodyH, atlas.hold, c[0], c[1], c[2], 0.35)) {
-            this.quad(x + 4, top, this.laneW - 8, bodyH, c[0], c[1], c[2], 0.35);
-          }
-        }
-      }
-      if (!atlas || !this.texturedSlice(x + 4, yTop, this.laneW - 8, NOTE_H, atlas.tap, c[0], c[1], c[2], 1)) {
-        this.quad(x + 4, yTop, this.laneW - 8, NOTE_H, c[0], c[1], c[2], 1);
-      }
+    // own pane's states (+ its per-note flash tracking); the opp pane (dual only) gets its
+    // own states and is driven additionally by the opponent's opp_judge/opp_miss flashes.
+    const statesList: { states: readonly NoteState[]; geo: { x0: number; laneW: number; color: readonly [number, number, number] }; trackFlash: boolean }[] =
+      dual
+        ? [
+            { states: noteStates, geo: paneGeoms[1]!, trackFlash: true }, // own pane (drawn under the opp flashes)
+            { states: oppStates!, geo: paneGeoms[0]!, trackFlash: false }, // opponent pane: flashes come from oppFlash
+          ]
+        : [{ states: noteStates, geo: paneGeoms[0]!, trackFlash: true }];
+    for (const s of statesList) {
+      this.drawNotes(s.geo.x0, s.geo.laneW, s.geo.color, chartTimeMs, s.states, voff, atlas, s.trackFlash);
+    }
+    if (dual) {
+      // opponent flashes (opp_judge/opp_miss) — cosmetic only, chart-time domain (§5.7).
+      const oppGeo = paneGeoms[0]!;
+      this.drawOppFlashes(oppGeo.x0, oppGeo.laneW, chartTimeMs, voff, oppFlash);
     }
 
     // solid batch (lanes, receptors, hit line, code-drawn notes) — attrib pointers are
@@ -440,6 +475,92 @@ export class WebGLRenderer implements Renderer {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.texVerts.subarray(0, this.texVertCount * FLOATS_PER_VERTEX_TEX));
       gl.drawArrays(gl.TRIANGLES, 0, this.texVertCount);
       this.drawCounts.textured++;
+    }
+  }
+
+  /** W4 T14: draw one pane's notes + its own-pane hit/missed flashes (the existing
+   * per-note flash tracking applies to the OWN pane only). Extracted so the solo and
+   * dual paths share ONE draw body — the solo call order is unchanged. */
+  private drawNotes(x0: number, laneW: number, color: readonly [number, number, number],
+    chartTimeMs: number, noteStates: readonly NoteState[], voff: number,
+    atlas: AtlasFrames | null, trackFlash: boolean): void {
+    const laneXs = [x0, x0 + laneW, x0 + laneW * 2, x0 + laneW * 3];
+    for (const [i, note] of this.chart.notes.entries()) {
+      const state = noteStates[i];
+      if (state === "hit" || state === "missed") {
+        if (!trackFlash) continue; // opponent pane: resolved targets flash via the oppFlash set (§5.7)
+        // W1→W2 deferral landed: resolved notes flash at the y they had when their state
+        // changed (frozen — chartTime no longer moves them), then are culled at fade end
+        const kind = state === "hit" ? 1 : 2;
+        const now = performance.now();
+        if (this.flashKind[i] !== kind) {
+          this.flashKind[i] = kind;
+          this.flashStartedAt[i] = now;
+          // the flash freezes at the SAME y the note path would draw — one speed + one flip,
+          // so a hit note's flash can never appear at a stale position (T22 presentation)
+          this.flashY[i] = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        }
+        const a = flashAlpha(state, now - this.flashStartedAt[i]!);
+        if (a <= 0) continue; // fade complete — zero draws for this note from here on
+        const fy = this.flashY[i]!;
+        if (fy < -40 || fy > this.height + 40) continue;
+        const fc = state === "hit" ? this.hitFlashColor : MISS_FLASH_COLOR;
+        // the flash is centred on the note's leading edge (quad takes a TOP y)
+        this.quad(laneXs[note.lane]! + 4, fy - NOTE_H / 2, laneW - 8, NOTE_H, fc[0], fc[1], fc[2], a);
+        continue;
+      }
+      if (state !== "pending") continue; // short noteStates array: undefined skipped as before
+      // `y` is the note's LEADING edge (see noteY): upscroll draws the body above it, so the
+      // bottom edge touches the line; downscroll is mirrored, so it draws below.
+      const y = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+      const yTop = this.downscroll ? y : y - NOTE_H;
+      if (yTop < -80 || yTop > this.height + 80) continue;
+      const x = laneXs[note.lane]!;
+      const c = color;
+      if (note.type === "hold" && note.d !== undefined) {
+        // hold body (W2 T17): rect from head y to tail y at 35% opacity (§6.2).
+        // Both y and yTail are LEADING edges, so the body spans from the head's far edge to
+        // the tail's far edge: upscroll it runs from (lo - NOTE_H) down to hi; downscroll is
+        // mirrored, from lo up to (hi + NOTE_H). Either way the body is (hi - lo) + NOTE_H tall.
+        const yTail = noteY(note.t + note.d, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const lo = Math.min(y, yTail);
+        const hi = Math.max(y, yTail);
+        const top = this.downscroll ? lo : lo - NOTE_H;
+        const h = hi - lo + NOTE_H;
+        if (top < this.height + 40 && top + h > -40) {
+          const bodyH = Math.max(h, 2);
+          if (!atlas || !this.texturedSlice(x + 4, top, laneW - 8, bodyH, atlas.hold, c[0], c[1], c[2], 0.35)) {
+            this.quad(x + 4, top, laneW - 8, bodyH, c[0], c[1], c[2], 0.35);
+          }
+        }
+      }
+      if (!atlas || !this.texturedSlice(x + 4, yTop, laneW - 8, NOTE_H, atlas.tap, c[0], c[1], c[2], 1)) {
+        this.quad(x + 4, yTop, laneW - 8, NOTE_H, c[0], c[1], c[2], 1);
+      }
+    }
+  }
+
+  /** W4 T14: draw the opponent's flash set (§5.7). Chart-time domain: each entry's
+   * `atMs` is the TARGET time (t for tap/head, t+d for tail — the one target-time rule),
+   * so the flash position is `noteY(atMs, …)` at the SAME chartTime the pane renders.
+   * Fade: hit flashes 200 ms, missed flashes 400 ms (the solo durations — the entry's
+   * `miss` flag picks which; the page drives culling through OppFlash.active()).
+   * Cosmetic only: never judges, never scores. */
+  private drawOppFlashes(x0: number, laneW: number, chartTimeMs: number, voff: number,
+    flashes: readonly OppFlashEntry[]): void {
+    const laneXs = [x0, x0 + laneW, x0 + laneW * 2, x0 + laneW * 3];
+    for (const f of flashes) {
+      const meta = this.noteByIdx.get(f.noteId);
+      if (!meta) continue; // unknown noteId — dropped silently (never throws)
+      const atMs = f.atMs;
+      const elapsed = chartTimeMs - atMs;
+      if (elapsed < 0) continue; // not yet due — the target time is in the future
+      const a = flashAlpha(f.miss ? "missed" : "hit", elapsed); // 200 ms hit fade / 400 ms miss fade
+      if (a <= 0) continue; // culled — OppFlash.active() has already dropped it, belt-and-braces
+      const fy = noteY(atMs, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+      if (fy < -40 || fy > this.height + 40) continue;
+      const x = laneXs[meta.lane]!;
+      this.quad(x + 4, fy - NOTE_H / 2, laneW - 8, NOTE_H, this.oppFlashColor[0], this.oppFlashColor[1], this.oppFlashColor[2], a);
     }
   }
 
@@ -602,13 +723,36 @@ export class WebGLRenderer implements Renderer {
   }
 }
 
-// Pending notes draw as before; hit/missed notes draw a fading flash (flashAlpha) at the
-// y frozen on their transition frame, culled once the fade completes.
-// Fallback for an absent/unparsable --you token — kept byte-equal to the §6.1 value
-// so the rendered color matches even when getComputedStyle cannot resolve the var
+// pending notes are drawn as before; hit/miss notes draw a fading flash (flashAlpha) at
+// the y frozen on their transition frame, culled at the end of the fade.
+// Fallback when the --you token is absent/unparseable — kept byte-identical to the §6.1 value
+// so the rendered color matches even if getComputedStyle can't resolve the var
 const NOTE_COLOR: readonly [number, number, number] = [92 / 255, 225 / 255, 230 / 255]; // --you cyan #5CE1E6
-// missed flash — matches the HUD MISS red rgb(255, 92, 92)
+// miss flash — matches the HUD MISS red rgb(255, 92, 92)
 const MISS_FLASH_COLOR: readonly [number, number, number] = [1, 92 / 255, 92 / 255];
+
+// W4 T14: §6.2 identity token — the opponent highway is rendered in --opp (magenta #ff5c93).
+// One fallback so a missing/unparsable token renders identically to the committed CSS value.
+const OPP_COLOR: readonly [number, number, number] = [1, 92 / 255, 147 / 255]; // --opp magenta #ff5c93
+
+/** W4 T14 (spec §6.2 "two equal highways, each ~30% of the viewport width"): the pane pair.
+ * One highway per pane; each pane is 30% of the viewport width, the pair is centered as a
+ * whole, and the gap between the two panes is 8% of the viewport width. `pane("own").x !==
+ * pane("opp").x`, both widths equal, no overlap. The player's (own) highway sits on the RIGHT
+ * like FNF (§6.2), the opponent's on the LEFT. */
+export type Pane = "own" | "opp";
+export interface PaneLayout { x: number; width: number }
+export function paneLayout(viewportWidth: number, pane: Pane): PaneLayout {
+  const PANE_FRAC = 0.3; // §6.2 — each highway is ~30% of the viewport width
+  const GAP_FRAC = 0.08; // the center column between the two highways (score bar, combo, accuracy)
+  const paneW = viewportWidth * PANE_FRAC;
+  const gap = viewportWidth * GAP_FRAC;
+  const pairX0 = (viewportWidth - (2 * paneW + gap)) / 2;
+  // FNF layout (§6.2): opponent highway on the left, the player's on the right.
+  return pane === "own"
+    ? { x: pairX0 + paneW + gap, width: paneW }
+    : { x: pairX0, width: paneW };
+}
 
 function hexToRgb(raw: string): readonly [number, number, number] | null {
   const m = raw.trim().match(/^#([0-9a-fA-F]{6})$/);

@@ -1,4 +1,4 @@
-import type { Beatmap, Grade } from "@airhythm/shared";
+import type { Beatmap, Grade, TargetKind } from "@airhythm/shared";
 import { accuracyFraction, scoreFromWeights, grade, SCORE_WEIGHTS, JUDGE_WINDOWS } from "@airhythm/shared";
 import type { GameClock } from "./clock.js";
 import { judgeDt } from "./time-math.js";
@@ -15,9 +15,15 @@ export interface GameEngineOptions {
   renderer: Renderer;
   perf?: PerfMonitor;
   deviceCalibrationOffsetMs?: number; // input-path only (W2 T9); auto-miss stays on render chartTime
+  /** W4 T14: fired for every local HIT with the target's KIND resolved by the engine's own
+   * target model (`JudgementEvent` deliberately carries no kind, and the room wire's
+   * `judge_batch` event is `{noteId, kind, dt}`). The engine is the only place that knows
+   * tap/head/tail at the moment of judgement, so this seam replaces what would otherwise be a
+   * SECOND target-time lookup in the page. Misses are NOT reported: the DO's own sweep owns
+   * them (§5.6a), so reporting them would be a fabricated duplicate decision.
+   * Optional and additive — solo runs never pass it. */
+  onHit?: (e: { noteId: number; kind: TargetKind; dt: number; grade: Grade }) => void;
 }
-
-type TargetKind = "tap" | "head" | "tail";
 
 interface Target {
   noteIdx: number;
@@ -30,6 +36,7 @@ interface Target {
 
 export class GameEngine {
   readonly chart: Beatmap;
+  private readonly onHit?: GameEngineOptions["onHit"];
   private readonly clock: GameClock;
   private readonly renderer: Renderer;
   private readonly targets: Target[];
@@ -49,6 +56,7 @@ export class GameEngine {
   private prev: GameSnapshot;
 
   constructor(opts: GameEngineOptions) {
+    this.onHit = opts.onHit;
     this.chart = opts.chart;
     this.clock = opts.clock;
     this.renderer = opts.renderer;
@@ -112,6 +120,7 @@ export class GameEngine {
       this.sumWeights += SCORE_WEIGHTS[g];
       this.bumpCount(g);
       events.push({ type: "hit", grade: g, lane, dt: bestDt, noteId: target.noteId });
+      this.onHit?.({ noteId: target.noteId, kind: target.kind, dt: bestDt, grade: g });
     }
     // head miss-by-window: nothing marked — stays pending; update() expiry owns it (Review Focus 5)
 
@@ -151,6 +160,7 @@ export class GameEngine {
         this.sumWeights += SCORE_WEIGHTS[g];
         this.bumpCount(g);
         events.push({ type: "hit", grade: g, lane, dt, noteId: tail.noteId });
+        this.onHit?.({ noteId: tail.noteId, kind: "tail", dt, grade: g });
       }
       // dt > 150 → ignore; the deadline already passed — update() owns expiry
     }

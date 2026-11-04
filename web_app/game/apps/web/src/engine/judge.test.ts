@@ -440,4 +440,80 @@ describe("hold judging (W2 T17)", () => {
       { type: "hit", grade: "perfect", lane: 2, dt: -5, noteId: 1 },
     ]);
   });
+
+  // ---- W4 T16 Stage 4: HOLD boundary cases ----
+
+  it("duplicate keydown on a pending hold head does NOT double-judge (state already hit)", () => {
+    const { engine } = setup([hold(0, 1000, 500)]);
+    engine.judge(0, 1010); // head hit, combo=1
+    const afterFirst = engine.snapshot();
+    expect(afterFirst.events).toHaveLength(1);
+    // Duplicate keydown at same time: target already "hit" → not "pending" → skipped
+    engine.judge(0, 1010);
+    const snap = engine.snapshot();
+    expect(snap.events).toEqual([]); // no second hit event
+    expect(snap.combo).toBe(1); // combo unchanged
+    expect(engine.noteStates()[0]).toBe("pending"); // tail still pending
+  });
+
+  it("duplicate keydown while tail is pending but head already resolved: no-op, no double tail", () => {
+    const { engine } = setup([hold(0, 1000, 500)]);
+    engine.judge(0, 1010); // head
+    engine.release(0, 1495); // tail hit, combo=2
+    const afterTail = engine.snapshot();
+    expect(afterTail.combo).toBe(2);
+    // A stray second release: tail already "hit" → no pending tail → no-op
+    engine.release(0, 1495);
+    expect(engine.snapshot().events).toEqual([]);
+    expect(engine.snapshot().combo).toBe(2);
+  });
+
+  it("release boundary: dt = -150 exactly grades GOOD (strict < -150 for miss)", () => {
+    const { engine } = setup([hold(0, 1000, 500)]);
+    engine.judge(0, 1000); // head perfect
+    engine.release(0, 1350); // tail target=1500, dt = 1350-1500 = -150 → good (not miss)
+    const snap = engine.snapshot();
+    expect(snap.events).toEqual([{ type: "hit", grade: "good", lane: 0, dt: -150, noteId: 0 }]);
+    expect(snap.combo).toBe(2);
+  });
+
+  it("release boundary: dt = +150 exactly grades GOOD (<= 150 inclusive)", () => {
+    const { engine } = setup([hold(0, 1000, 500)]);
+    engine.judge(0, 1000);
+    engine.release(0, 1650); // tail target=1500, dt = +150 → good (not ignored)
+    const snap = engine.snapshot();
+    expect(snap.events).toEqual([{ type: "hit", grade: "good", lane: 0, dt: 150, noteId: 0 }]);
+    expect(snap.combo).toBe(2);
+  });
+
+  it("release at dt = +151 is ignored by tail grading (expiry sweep runs first)", () => {
+    const { engine } = setup([hold(0, 1000, 500)]);
+    engine.judge(0, 1000);
+    engine.release(0, 1651); // release() sweeps expiry at 1651: tail deadline = 1650 → missed by sweep
+    const snap = engine.snapshot();
+    // sweep emits the miss; tail-grading path sees dt=+151 → ignored (no hit event)
+    expect(snap.events).toEqual([{ type: "miss", lane: 0, chartTime: 1651 }]);
+    expect(engine.noteStates()[0]).toBe("missed");
+  });
+
+  it("keyup without head judged: tail still valid if within ±150 of t+d", () => {
+    // Head missed by expiry (update swept it at 1111); tail still pending at 1495
+    const { src, engine } = setup([hold(0, 1000, 500)]);
+    src.t = 1111;
+    engine.update(); // sweeps head as missed
+    expect(engine.noteStates()[0]).toBe("pending"); // tail
+    engine.release(0, 1495); // dt=-5 → perfect
+    const snap = engine.snapshot();
+    expect(snap.events).toEqual([{ type: "hit", grade: "perfect", lane: 0, dt: -5, noteId: 0 }]);
+    expect(snap.combo).toBe(1);
+  });
+
+  it("keyup without head judged AND past tail deadline: release is no-op (tail already swept, engine frozen)", () => {
+    const { src, engine } = setup([hold(0, 1000, 500)]);
+    src.t = 1651; // past both head (1110) and tail (1650) deadlines
+    const snap = engine.update(); // sweeps both as missed, endTimeMs reached → frozen
+    expect(snap.frozen).toBe(true);
+    expect(engine.noteStates()[0]).toBe("missed");
+    expect(() => engine.release(0, 1651)).toThrow("engine frozen"); // frozen engine rejects input
+  });
 });

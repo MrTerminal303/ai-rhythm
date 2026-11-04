@@ -1,0 +1,1199 @@
+// W4 T7 — the Room DO's identity: two-stage socket attachment, join, resume,
+// and the broadcast recipient filter. `RoomDO` keeps the state handle on its
+// OWN field — the vendored `DurableObject` stub declares `ctx!: never` and
+// never assigns it, so `this.ctx` is unusable under vitest; the constructor
+// assigns `this.state = ctx` and every method uses that.
+//
+// The DO learns its own room code from `this.state.id.name` — the platform
+// (DurableObjectId; available via `idFromName()`) — never from the request
+// URL: the Worker rewrites `/create` and `/ws` before forwarding, so the
+// public path is gone. Every mutation is a `transactionSync` callback or a
+// single synchronous statement; nothing awaits inside a transaction.
+//
+// `webSocketMessage` returns `Promise<void>`: Node's dispatch ignores the
+// return value (reconciliation is async in T11); the vendored stub widened
+// to the same signature. `webSocketError` takes `(ws, err)` — the platform
+// passes the error; the stub declares both params.
+import { DurableObject } from "cloudflare:workers";
+import { IDLE_EXPIRY_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind } from "@airhythm/shared";
+import { poolSlot } from "@airhythm/shared";
+import { ensureSchema, matchSeedHex, mintMatchSeed, type RoomRow } from "./room/schema.js";
+import type { RoomState } from "./room/state.js";
+import {
+  type FakeSocketLike,
+  attachmentOf,
+  parseAttachment,
+  admits,
+} from "./room/attachment.js";
+import { recipients } from "./room/broadcast.js";
+import { planActivation } from "./room/selection.js";
+import { activateRound } from "./room/store.js";
+import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
+import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
+import { reconcilePhase, type ReconcileEffect } from "./room/reconcile.js";
+
+/** sha256 over the stableJson encoding of an EMPTY decision log — the
+ *  pre-start forfeit's replayHash (spec §5.6: a fixed constant, "[]"). */
+const EMPTY_LOG_REPLAY_HASH = (() => {
+  // The worker has no Node built-ins; the workerd `crypto` global lacks
+  // `createHash`. Compute it from the raw digest — but under workerd the
+  // constant is FROZEN at build time; the value is the same on every
+  // platform: sha256("[]") in lowercase hex.
+  return "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+})();
+
+/** A socket-shaped value carrying the two-stage attachment. */
+type Socket = FakeSocketLike;
+
+/** Platform `WebSocket` downcast to the socket surface the DO uses. */
+const asSocket = (ws: WebSocket): Socket => ws as unknown as Socket;
+
+export class RoomDO extends DurableObject<unknown> {
+  /** The state handle on its OWN field (see the module doc). */
+  private state: RoomState;
+  /** Serialized operation chain (T11 depends on its ordering). */
+  private ops: Promise<void>;
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    this.state = ctx as unknown as RoomState;
+    this.ops = Promise.resolve();
+    // Idempotent schema: hibernation re-creates the object in memory after
+    // idle — keep constructor work to these two statements (CounterDO rule).
+    ensureSchema(this.sql());
+  }
+
+  // --- the reporting boundary (one path; T11's handlers queue on `enqueue`)
+
+  /** The ONE reporting path for a rejected queued operation. Logs `op` + the error. */
+  reportFailure(op: string, e: unknown): void {
+    console.error(`[room] ${op} failed`, e);
+  }
+
+  /** `reportFailure` wrapped in try/catch — the ONLY form the void callbacks
+   *  call, so the `.catch()` callback itself can never reject (T11). */
+  reportSafely(op: string, e: unknown): void {
+    try {
+      this.reportFailure(op, e);
+    } catch {
+      // the log itself failed — the chain still recovers; nothing propagates
+    }
+  }
+
+  /** Serialized operation chain: returns THIS op's promise (rejects on
+   *  failure) while the shared chain recovers. T7 declares it; T11 is the
+   *  first task whose handlers depend on its ordering. */
+  enqueue(op: () => Promise<void>): Promise<void> {
+    const mine = this.ops.then(() => op()); // this op's own outcome — REJECTS on failure
+    this.ops = mine.then(() => undefined, () => undefined); // the shared queue ALWAYS recovers
+    return mine; // the caller still sees the error
+  }
+
+  /** W4 T9 — per-socket rejection accounting (shared by admission stage 1 and
+   *  parse stage 3; the socket closes at MAX_REJECTIONS). Keyed by socket id —
+   *  a session-scoped bound; the entry drops on close. */
+  private readonly rejections = new Map<string, number>();
+
+  /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
+  private rejectFrame(socket: FakeSocketLike, code: "bad_batch" | "unknown_type"): void {
+    const n = (this.rejections.get(socket.id) ?? 0) + 1;
+    this.rejections.set(socket.id, n);
+    socket.send(JSON.stringify({ type: "error", code }));
+    if (rejectionExceeded(n)) {
+      this.rejections.delete(socket.id);
+      socket.close(4008, "too many malformed frames");
+    }
+  }
+
+  /** The DO's own clock — server time, never the client's. */
+  private nowMs(): number {
+    // The DO's own clock — server time, never the client's.
+    return Date.now();
+  }
+
+  // --- routes: POST /create | GET /ws (the Worker rewrites the public URL)
+
+  override async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path === "/create" && request.method === "POST") return this.createRoom();
+    if (path === "/ws" && request.method === "GET") return this.openSocket();
+    return new Response("not found", { status: 404 });
+  }
+
+  /** The atomic reservation: one INSERT ON CONFLICT DO NOTHING. 0 rows →
+   *  409 {taken:true} so the Worker mints another code; success → 201 and
+   *  idle expiry armed at now + IDLE_EXPIRY_MS (next_alarm_kind = 'idle').
+   *  `match_seed` binds as the raw 16-byte BLOB — never a hex string. */
+  private createRoom(): Response {
+    const now = Date.now();
+    const sql = this.sql();
+    // The atomic reservation: one INSERT ON CONFLICT DO NOTHING. The DO is
+    // named 1:1 with the room code, so at most one room row exists here —
+    // "a prior row was here" ⇔ the reservation collided. Discriminate with
+    // a pre-SELECT (portable across workerd + node:sqlite; neither exposes a
+    // portable `changes` on the insert cursor): 0 rows → the insert lands →
+    // 201; a row already present → ON CONFLICT DO NOTHING no-ops → 409 so
+    // the Worker mints another code.
+    const preExisting =
+      sql.exec<{ code: string }>("SELECT code FROM room WHERE code = ?", this.code()).toArray()
+        .length > 0;
+    sql.exec(
+      "INSERT INTO room (code, generation, match_seed, created_ms, phase, revision, next_alarm_ms, next_alarm_kind) " +
+        "VALUES (?, ?, ?, ?, 'LOBBY', 0, ?, 'idle') ON CONFLICT (code) DO NOTHING",
+      this.code(),
+      crypto.randomUUID(),
+      mintMatchSeed(),
+      now,
+      now + IDLE_EXPIRY_MS,
+    );
+    if (preExisting) {
+      return this.json({ taken: true }, 409);
+    }
+    // The physical alarm arms at the persisted instant (workerd SQLite: a
+    // write does NOT arm the alarm — `setAlarm` is the physical trigger).
+    this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+    return this.json({ taken: false }, 201);
+  }
+
+  /** GET /ws: the room exists and is not EXPIRED (404/410), accept the
+   *  socket, serialize the PROVISIONAL attachment { roomGen, joined:false }.
+   *  Nothing else is decided here — `join` (a message) completes the
+   *  two-stage attachment (spec §5.4). */
+  private openSocket(): Response {
+    const row = this.roomRow();
+    if (row === null) return new Response("room not found", { status: 404 });
+    if (row.phase === "EXPIRED") return new Response("room expired", { status: 410 });
+    // The platform upgrade: open a pair, accept the SERVER half, return the
+    // CLIENT half on the 101. Under vitest (undici) `WebSocketPair` is
+    // undefined and Response validates status into 200–599, so the 101 is
+    // forged on a 200 (the DO's response status is relayed unchanged by
+    // the Worker — T5's test uses the same technique).
+    if (typeof WebSocketPair === "undefined") {
+      const r = new Response(null, { status: 200 });
+      Object.defineProperty(r, "status", { value: 101 });
+      return r;
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+    this.registerSocket(asSocket(server), row);
+    return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket });
+  }
+
+  /**
+   * Test-only socket registration: installs a fake server half into the
+   * harness registry + serializes the PROVISIONAL attachment, without the
+   * platform `WebSocketPair` (the node:sqlite harness has no upgrade).
+   * Production upgrades go through `fetch` (GET /ws) → `openSocket`.
+   */
+  acceptSocket(ws: FakeSocketLike): void {
+    const row = this.roomRow()!;
+    this.registerSocket(ws, row);
+  }
+
+  private registerSocket(socket: Socket, row: RoomRow): void {
+    // Platform: register the socket with the DO's WebSocket lifecycle so the
+    // close handlers (`webSocketClose`) reach it. The hibernation registry
+    // lives on the STATE (`acceptWebSocket` / `getWebSockets`), never on
+    // `state.storage` — a workerd DurableObjectState has no such storage
+    // methods (T15: the earlier `storage.acceptWebSocket` call threw on the
+    // real runtime; vitest's fake state matched the wrong shape).
+    this.state.acceptWebSocket(socket as never);
+    socket.serializeAttachment(JSON.stringify({ roomGen: row.generation, joined: false }));
+  }
+
+  // --- the socket lifecycle
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const socket = asSocket(ws);
+    // W4 T9: NO pre-parse here. The raw frame (a string — or an ArrayBuffer,
+    // refused at stage 1, never string-converted) flows through the 5-stage
+    // pipeline inside the serialized queue.
+    return this.enqueue(() => this.handleMessage(socket, message)).catch((e) => {
+      this.reportSafely("webSocketMessage", e);
+    });
+  }
+
+  override webSocketClose(ws: WebSocket): void {
+    // W4 T9 — the rejection counter is session-scoped: drop the entry on
+    // close so the map cannot grow across sockets.
+    this.rejections.delete(asSocket(ws).id);
+    // W4 T11 — the close mutates durable state (the `connected` row, the
+    // revision, the re-arm), so it is QUEUED like every other operation:
+    // a close landing between finalization's A and B would otherwise
+    // re-arm the alarm against a phase that is about to change. The
+    // void callback's rejection must surface through `reportSafely` — the
+    // `.catch()` boundary that can never reject itself.
+    this.enqueue(async () => {
+      this.handleClose(asSocket(ws));
+    }).catch((e) => {
+      this.reportSafely("webSocketClose", e);
+    });
+  }
+
+  override webSocketError(ws: WebSocket, err: unknown): void {
+    // W4 T11 — the platform already closed the socket; the error is QUEUED
+    // (it mutates the same rows the close does) and its rejection is
+    // reported through the same `reportSafely` boundary.
+    this.enqueue(async () => {
+      this.reportSafely("webSocketError", err);
+      this.handleClose(asSocket(ws));
+    }).catch((e) => {
+      this.reportSafely("webSocketError", e);
+    });
+  }
+
+  /** The physical-alarm wake-up (workerd: a `setAlarm` write does not arm
+   *  the alarm — only this override makes the DO wake at the armed
+   *  instant). Without it the SYNC_START → PLAYING transition (reconcile
+   *  stage, deadline kind `sync_start` at the activation's persisted
+   *  `start_at_ms`) never ran during the 3.5 s sync window: both sockets
+   *  sat idle on /play after activation and reconcile fired only on
+   *  message/close/error events. The pass is queued so it serializes with
+   *  the in-flight socket ops (T11's ordering rule); the wake-time
+   *  reconcile owns the transition (sync-start alarm + `chart_end`
+   *  re-arm) and delivers its post-commit effects. */
+  override async alarm(): Promise<void> {
+    const row = this.roomRow();
+    if (row === null || row.phase === "EXPIRED") return;
+    await this.enqueue(async () => {
+      await this.reconcile(row, this.slotSocketGen());
+    }).catch((e) => {
+      this.reportSafely("alarm", e);
+    });
+  }
+
+  private async handleMessage(socket: Socket, frame: string | ArrayBuffer): Promise<void> {
+    // W4 T9 — the 5-stage pipeline, stages 1–3 (spec §5.6b): admission
+    // (the raw-frame DoS bound, BEFORE any JSON), reconciliation (T9's stub;
+    // T11 supplies the transitions), then the strict parse. The type routes
+    // to the stage-4 message rules (`judge_batch`) or the T7/T8 handlers;
+    // stages 5 (commit) and 10 (send) close out `handleJudgeBatch` +
+    // `commitJudge`.
+    const row = this.roomRow();
+    // W4 T11 — reconciliation FIRST: the EXPIRED-recovery / the
+    // LOBBY-idle-deadline expiry pass runs before ANY phase-dependent
+    // work (the queued op's first statement, per the ordering rule). A
+    // pass that deletes the room row leaves the handler with no room to
+    // act on (the socket is closed by the teardown's inline boundary).
+    if (row !== null && row.phase !== "EXPIRED") {
+      await this.reconcile(row, this.slotSocketGen());
+    }
+    // Re-read: the reconcile pass may have DELETED the room row (the
+    // LOBBY-expiry teardown's step 3) or marked it EXPIRED (step 1,
+    // delete pending on the next pass).
+    const rowNow = this.roomRow();
+    if (rowNow === null || rowNow.phase === "EXPIRED") {
+      // Room missing or EXPIRED: close the socket, mutate nothing (no
+      // implicit resurrection — spec §5.9a expiry contract). The expiry
+      // recovery step (just run) has already closed the registry's
+      // sockets; this close is the socket's own terminal.
+      socket.close(4001, "room unavailable");
+      return;
+    }
+    const rowAfter = rowNow; // the handler's work runs against the RE-READ row
+    const slotGen = this.slotSocketGen();
+    const att = parseAttachment(attachmentOf(socket));
+    const decision = admits(att, rowAfter.generation, slotGen);
+    if (decision === "none") {
+      // stale roomGen, replaced socket, or an unparseable attachment:
+      // refused and closed BEFORE any DB write (the brief's test row).
+      socket.close(4002, "stale attachment");
+      return;
+    }
+    // W4 T9 — stage 1 (admission) BEFORE any parse: the raw-frame DoS bound.
+    // A binary frame or a frame over MAX_BATCH_BYTES is refused here; the O(1)
+    // string-length pre-check bounds how much is ever encoded.
+    const admit = admitFrame(frame, (s) => new TextEncoder().encode(s).byteLength);
+    if (!admit.ok) {
+      this.rejectFrame(socket, "bad_batch");
+      return;
+    }
+    // Stage 2 — the reconciled row (the pass ran before stage 1; the handler reads the post-pass state).
+    void rowAfter;
+    // Stage 3 — parse: JSON, type classification, strict schema. The
+    // unknown_type vs bad_batch split is decided HERE, against the reconciled
+    // round.
+    const parsed = parseMessage(frame as string);
+    if (!parsed.ok) {
+      this.rejectFrame(socket, parsed.code as "bad_batch" | "unknown_type");
+      return;
+    }
+    const msg = parsed.msg;
+    if (msg.type !== "join") {
+      // A joined-socket message; a PROVISIONAL socket is join-only — anything
+      // else is refused before a single mutation (the two-stage guard, T7).
+      if (decision === "join-only") {
+        socket.close(4003, "join required");
+        return;
+      }
+      switch (msg.type) {
+        case "set_settings":
+          await this.handleSetSettings(socket, msg, rowAfter);
+          return;
+        case "client_ready":
+          await this.handleClientReady(socket, msg, rowAfter);
+          return;
+        case "judge_batch":
+          await this.handleJudgeBatch(socket, msg, rowAfter, slotGen);
+          return;
+        case "ping":
+          // W4 T17 — the clock service's pong is a REAL frame: the DO answers
+          // on its OWN clock (spec §5 goal 3 — `setWebSocketAutoResponse`
+          // cannot: it carries no `serverTimeMs`). The client's `t` echoes
+          // back verbatim; `serverTimeMs` stamps the DO's own `Date.now()`.
+          // 8 of these pongs is what the client's ClockAnchor resolves from.
+          socket.send(
+            JSON.stringify({ type: "pong", t: msg.t, serverTimeMs: this.nowMs() }),
+          );
+          return;
+      }
+      return;
+    }
+    await this.handleJoin(socket, msg, rowAfter, slotGen);
+  }
+
+  private async handleJoin(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+    slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    // A RESUME is by resumeToken only (spec §5.3): the token's sha256
+    // matches the slot's stored hash → replace that slot's socket; no
+    // match → treated as a NEW join (room_full if both slots are live).
+    // `token` is accepted but IGNORED — guests only in W4.
+    const displayName = typeof msg.displayName === "string" ? msg.displayName : "";
+    const resumeToken = typeof msg.resumeToken === "string" ? msg.resumeToken : null;
+    void msg.token;
+
+    // Resolve the target slot + mint the token OUTSIDE the transaction
+    // (sha256 is async; the join itself is a single transactionSync).
+    let token: string | undefined;
+    let resumeOf: { slot: 1 | 2; playerId: string } | null = null;
+    if (resumeToken !== null) {
+      const hash = await this.sha256Hex(resumeToken);
+      const match = this.sql()
+        .exec<{ player_id: string; slot: 1 | 2; resume_token_hash: string | null }>(
+          "SELECT player_id, slot, resume_token_hash FROM players WHERE resume_token_hash = ?",
+          hash,
+        )
+        .toArray();
+      if (match.length > 0 && match[0]!.resume_token_hash === hash) {
+        // The token is that player's credential: rejoin reuses the stored
+        // token verbatim (the client keeps it across reconnects).
+        resumeOf = { slot: match[0]!.slot, playerId: match[0]!.player_id };
+        token = resumeToken;
+      }
+    }
+    if (token === undefined) {
+      // First join (or an unmatched resumeToken treated as a new join):
+      // mint a fresh 32-byte hex credential, private to this socket.
+      const b = new Uint8Array(32);
+      crypto.getRandomValues(b);
+      token = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    }
+    // Defensive: the `undefined` check above always assigns `token`; the
+    // non-null assertion keeps the type flow honest without a second branch.
+    const tokenValue = token!;
+    const tokenHash = await this.sha256Hex(tokenValue);
+
+    // Allocate the slot OUTSIDE the tx to keep the callback synchronous:
+    // resume → that slot; otherwise the first free slot; full → refuse.
+    // (The room is at most two slots, so this is a complete allocation —
+    // no race: nothing else runs between this read and the commit below.)
+    let chosenSlot: 1 | 2 | null;
+    if (resumeOf !== null) {
+      chosenSlot = resumeOf.slot;
+    } else {
+      const s1 = slotGen(1);
+      const s2 = slotGen(2);
+      if (s1 === null) chosenSlot = 1;
+      else if (s2 === null) chosenSlot = 2;
+      else chosenSlot = null; // room full with no matching token
+    }
+    if (chosenSlot === null) {
+      // Room full: error{room_full} + close ONLY this socket.
+      socket.send(JSON.stringify({ type: "error", code: "room_full" }));
+      socket.close(4004, "room full");
+      return;
+    }
+    const slot = chosenSlot;
+
+    const now = Date.now();
+    // The join transaction: commit the durable state in ONE atomic
+    // `transactionSync` callback — no awaits, no I/O (spec §5.9b).
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      const curGen = slotGen(slot) ?? 0;
+      const newGen = curGen + 1;
+      let playerId: string;
+      if (resumeOf !== null) {
+        // Rejoin: replace the slot's identity row, bump the socket_gen,
+        // refresh the credential hash, set connected = 1.
+        playerId = resumeOf.playerId;
+        sql.exec(
+          "UPDATE players SET connected = 1, socket_gen = ?, resume_token_hash = ?, display_name = ? WHERE slot = ?",
+          newGen,
+          tokenHash,
+          this.sanitize(displayName, slot),
+          slot,
+        );
+      } else {
+        // First join: mint the player row.
+        playerId = crypto.randomUUID();
+        sql.exec(
+          "INSERT INTO players (player_id, slot, display_name, ready, connected, socket_gen, resume_token_hash) " +
+            "VALUES (?, ?, ?, 0, 1, ?, ?)",
+          playerId,
+          slot,
+          this.sanitize(displayName, slot),
+          newGen,
+          tokenHash,
+        );
+      }
+      // host_id = host_id ?? playerId (first joiner, fixed for the room's
+      // lifetime — a host departure does NOT promote the opponent in W4).
+      if (resumeOf === null) {
+        sql.exec("UPDATE room SET host_id = ? WHERE code = ? AND host_id IS NULL", playerId, this.code());
+      }
+      // Lobby activity re-arms idle expiry + bumps revision on every join
+      // (spec §5.4: any state-changing activity re-arms now + 30 min).
+      // W4 T16 fix — ONLY in LOBBY: a re-join landing during a round
+      // phase (the /play nav's fresh socket re-joining while the round is
+      // in SYNC_START) must never clobber the persisted `sync_start` /
+      // `chart_end` deadline + its KIND. Overwriting it with `idle` here
+      // made the SYNC_START → PLAYING transition (gated on the kind)
+      // unreachable — the round stalled in the 3.5 s sync window forever.
+      sql.exec("UPDATE room SET revision = revision + 1 WHERE code = ?", this.code());
+      const curPhase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
+      if (curPhase === "LOBBY") {
+        sql.exec(
+          "UPDATE room SET next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+          now + IDLE_EXPIRY_MS,
+          this.code(),
+        );
+        this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+      } else {
+        // Non-LOBBY: re-arm the PHYSICAL alarm to the persisted deadline
+        // only (the kind + instant are the activation's — never touch
+        // them; narrowing to the fallback sweep is the disconnect pass's
+        // job, not the join's).
+        const persisted = sql
+          .exec<{ next_alarm_ms: number | null }>("SELECT next_alarm_ms FROM room WHERE code = ?", this.code())
+          .one()
+          .next_alarm_ms;
+        if (persisted !== null) this.state.storage.setAlarm(persisted);
+      }
+
+      // COMMITTED: serialize the FULL attachment (two-stage, step 2).
+      socket.serializeAttachment(
+        JSON.stringify({
+          roomGen: row.generation,
+          joined: true,
+          playerId,
+          slot,
+          socketGen: newGen,
+        }),
+      );
+      // state_self{playerId, resumeToken, expectedSeq} → this socket ONLY
+      // (the credential is private; it never appears in the broadcast).
+      // W4 T9 — expectedSeq is the SENDER's persisted next seq, not a
+      // constant: an activated round continues its sequence space
+      // (`last_seq + 1`); a fresh / unactivated selection (including a
+      // post-forfeit next selection) starts at 1.
+      const attempt = sql.exec<{ round_attempt_id: string | null }>(
+        "SELECT round_attempt_id FROM room WHERE code = ?",
+        this.code(),
+      )
+        .one()
+        .round_attempt_id;
+      const roundActivated =
+        attempt !== null &&
+        sql.exec("SELECT 1 FROM rounds WHERE round_id = ?", attempt).toArray().length > 0;
+      const myLastSeq = sql.exec<{ last_seq: number | null }>(
+        "SELECT last_seq FROM players WHERE player_id = ?",
+        playerId,
+      )
+        .one()
+        .last_seq;
+      socket.send(
+        JSON.stringify({
+          type: "state_self",
+          playerId,
+          resumeToken: tokenValue,
+          expectedSeq: roundActivated ? (myLastSeq ?? 0) + 1 : 1,
+        }),
+      );
+    });
+    // state → every eligible recipient (the joiner, post-commit, included).
+    this.broadcastState();
+    // Re-offer last_result_json while it is non-null (spec §5.3 retention).
+    this.offerLastResult();
+    // W4 T16 Stage 2: a fresh /play socket resume-joins AFTER the round is
+    // already in SYNC_START. The DO's one-shot `start_at` broadcast happened
+    // on the old /room socket, which the resume replaced — the fresh socket
+    // never saw it. Re-offer the persisted `start_at` to the joiner only;
+    // other live sockets already received it (or will via their own
+    // reconnect), so the joiner is the sole missing recipient.
+    this.offerStartAtOnJoin(resumeOf !== null);
+  }
+
+  /** Re-offer the round's `start_at` to the joiner's slot when the round is
+   *  activated (a resume join during SYNC_START or later). No-op otherwise.
+   *  Uses the joiner's `slotSocketGen` bound to the just-committed socket
+   *  generation, so the re-offer targets only the socket that re-joined. */
+  private offerStartAtOnJoin(isResume: boolean): void {
+    if (!isResume) return;
+    const sql = this.sql();
+    const row = this.roomRow();
+    if (row === null || row.phase === "EXPIRED") return;
+    const rr = sql
+      .exec<{ start_at_ms: number | null }>(
+        "SELECT start_at_ms FROM rounds WHERE round_id = ?",
+        row.round_attempt_id,
+      )
+      .toArray();
+    if (rr.length === 0 || rr[0]!.start_at_ms === null) return;
+    const frame = JSON.stringify({
+      type: "start_at",
+      serverTimeMs: rr[0]!.start_at_ms,
+      roundId: row.round_attempt_id!,
+    });
+    const outs = this.recipients(row.generation);
+    for (const s of outs) s.send(frame);
+  }
+
+  /** The replaced-socket rule: a close whose attachment generation is
+   *  older than the slot's current socket_gen is a NO-OP — the delayed
+   *  close cannot mark the new connection disconnected. Provisional
+   *  sockets own no slot: no `connected = 0`, no alarm change. */
+  /** `set_settings` (spec §5.9a: host only). Store `poolId` + the pool's
+   *  contentHash, MINT a fresh `round_attempt_id` (even for the same pool
+   *  entry — the §5.4b staleness hole), clear the retained result, reset
+   *  both players' ready + round aggregates, re-arm the lobby idle deadline. */
+  private async handleSetSettings(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    void row;
+    const att = parseAttachment(attachmentOf(socket));
+    const room = this.roomRow();
+    if (att === null || att.joined === false || room === null || att.playerId !== room.host_id) {
+      socket.send(JSON.stringify({ type: "error", code: "not_host" }));
+      return; // no committed change, no revision, no broadcast
+    }
+    const poolId = typeof msg.poolId === "string" ? msg.poolId : "";
+    const slot = poolSlot(poolId);
+    if (slot === undefined) {
+      // poolId ∉ the shared pool: a closed-set violation has no `not_host`
+      // shape for it; the pool has two ids — anything else is refused
+      // without mutation (the error set is closed; no code is invented).
+      socket.send(JSON.stringify({ type: "error", code: "not_host" }));
+      return;
+    }
+    const attemptId = crypto.randomUUID(); // the fresh selection identity
+    const now = this.nowMs();
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      // The selection + the minted identity + the cleared result, one commit:
+      sql.exec(
+        "UPDATE room SET selected_pool_id = ?, selected_content_hash = ?, round_attempt_id = ?, " +
+          "last_result_json = NULL, result_created_ms = NULL, " +
+          "revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+        slot.id,
+        slot.contentHash,
+        attemptId,
+        now + IDLE_EXPIRY_MS,
+        this.code(),
+      );
+      // Reset BOTH players' ready flag + the round aggregates (score/combo/
+      // max_combo/weights_sum): a new selection is a fresh round.
+      sql.exec("UPDATE players SET ready = 0, score = 0, combo = 0, max_combo = 0, weights_sum = 0");
+      this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+    });
+    // Commit before delivery: `state` carries THIS commit's revision.
+    this.broadcastState();
+  }
+
+  /** `client_ready` (spec §5.9a): the §5.4b selectionId guard, the hash
+   *  verification, the three-case forfeit table, and activation (both
+   *  players ready → the one-transaction activation + `start_at`). */
+  private async handleClientReady(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return; // provisional: no readiness
+    const room = this.roomRow();
+    if (room === null) return;
+    const selectionId = typeof msg.selectionId === "string" ? msg.selectionId : null;
+    const songKey = typeof msg.songKey === "string" ? msg.songKey : "";
+    const hash = typeof msg.beatmapContentHash === "string" ? msg.beatmapContentHash : "";
+    const attemptId = room.round_attempt_id;
+    if (attemptId === null) {
+      socket.send(JSON.stringify({ type: "error", code: "no_selection" }));
+      return;
+    }
+    if (selectionId !== attemptId) {
+      // §5.4b: readiness is untransferable across selections — the guard
+      // rejects STALENESS, never readiness (a current id still passes below).
+      socket.send(JSON.stringify({ type: "error", code: "stale_selection" }));
+      return;
+    }
+    const pool = poolSlot(room.selected_pool_id ?? "");
+    if (pool === undefined || songKey !== pool.songKey || room.selected_content_hash === null || hash !== room.selected_content_hash) {
+      // Hash mismatch: the §5.9a three-case table.
+      await this.handleHashMismatch(att, room);
+      return;
+    }
+    // Idempotent repeat: the same player's ready for the same round re-broadcasts
+    // `state` without a second commit (the §5.9a "client_ready repeat" row).
+    const readyRow = this.sql().exec<{ ready: 0 | 1 }>("SELECT ready FROM players WHERE player_id = ?", att.playerId).toArray();
+    if (readyRow.length > 0 && readyRow[0]!.ready === 1) {
+      this.broadcastState();
+      return;
+    }
+    // Both ready? → activate (ONE transaction, spec §5.3). Otherwise commit
+    // the ready flag + re-arm the lobby deadline (activation is still pending).
+    const others = this.sql()
+      .exec<{ ready: 0 | 1 }>("SELECT ready FROM players WHERE player_id != ?", att.playerId)
+      .toArray();
+    if (!others.some((o) => o.ready === 1)) {
+      this.state.storage.transactionSync(() => {
+        this.sql().exec("UPDATE players SET ready = 1 WHERE player_id = ?", att.playerId);
+        const now = this.nowMs();
+        // W4 T16 fix — a single-player ready is still LOBBY: the round has
+        // not activated (both ready → the activation branch below), so the
+        // `sync_start` deadline does not yet exist to clobber. This branch
+        // is the only one that may arm `idle` here; the activation branch
+        // replaces it with the `sync_start` deadline in one transaction.
+        this.sql().exec(
+          "UPDATE room SET revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+          now + IDLE_EXPIRY_MS,
+          this.code(),
+        );
+        this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+      });
+      this.broadcastState();
+      return;
+    }
+    // BOTH players confirmed: activate the round (the §5.3 one-transaction
+    // commit), then `start_at` AFTER it — never before.
+    const plan = await planActivation({
+      roundAttemptId: attemptId,
+      poolId: pool.id,
+      nowMs: this.nowMs(),
+      matchSeedHex: this.seedHex(room), // the BLOB→hex boundary — the seed never crosses the wire as bytes
+    });
+    const commit = activateRound(
+      this.sql(),
+      this.state.storage.transactionSync.bind(this.state.storage),
+      plan,
+      this.code(),
+      this.state.storage.setAlarm.bind(this.state.storage),
+    );
+    // Commit before delivery (spec §5.9b): THIS transition's `state` (with
+    // ITS revision + the activated round) precedes the `start_at` frame.
+    this.broadcastState();
+    const startFrame = JSON.stringify({ type: "start_at", serverTimeMs: commit.startAtMs, roundId: commit.roundId });
+    for (const s of this.recipients(room.generation)) s.send(startFrame);
+  }
+
+  /** The §5.9a hash-mismatch table (three cases):
+   *  (1) the opponent ALREADY matched → forfeit: ONE persisted round_result
+   *  (winner = the opponent, forfeitBy = the mismatcher, replayHash = the
+   *  sha256 of the empty log), phase → ROUND_RESULT, arm `result_advance`;
+   *  (2) the opponent joined but did NOT confirm → cancel: invalidate the
+   *  selection (round_attempt_id + selected_* NULL), revision++, `state` to
+   *  BOTH, `error{hash_mismatch}` to the mismatcher, NO round_result;
+   *  (3) no opponent → cancel, same as (2). */
+  private async handleHashMismatch(
+    att: { joined: true; playerId: string; slot: 1 | 2; socketGen: number; roomGen: string },
+    room: RoomRow,
+  ): Promise<void> {
+    const sql = this.sql();
+    const others = sql
+      .exec<{ ready: 0 | 1 }>("SELECT ready FROM players WHERE player_id != ?", att.playerId)
+      .toArray();
+    const opponentMatched = others.some((o) => o.ready === 1);
+    if (opponentMatched) {
+      // CASE 1 — the forfeit. Persist the result BEFORE the send: the durable
+      // round_result (last_result_json + result_created_ms), the phase move,
+      // and the armed result_advance deadline are all ONE commit.
+      const now = this.nowMs();
+      const slotName: Record<1 | 2, "p1" | "p2"> = { 1: "p1", 2: "p2" };
+      const players = sql.exec<{ player_id: string; slot: 1 | 2 }>("SELECT player_id, slot FROM players ORDER BY slot").toArray();
+      const result = JSON.stringify({
+        type: "round_result",
+        roundId: room.round_attempt_id,
+        winner: slotName[att.slot === 1 ? 2 : 1],
+        forfeitBy: slotName[att.slot],
+        players: players.map((p) => ({
+          playerId: p.player_id,
+          score: 0,
+          accuracy: 0,
+          maxCombo: 0,
+          judgements: { perfect: 0, great: 0, good: 0, miss: 0 },
+        })),
+        replayHash: EMPTY_LOG_REPLAY_HASH, // sha256 over the empty decision log ("[]")
+      });
+      this.state.storage.transactionSync(() => {
+        sql.exec(
+          "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, " +
+            "next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ?",
+          result,
+          now,
+          now + RESULT_ADVANCE_MS,
+          this.code(),
+        );
+        sql.exec("UPDATE players SET ready = 0");
+        this.state.storage.setAlarm(now + RESULT_ADVANCE_MS);
+      });
+      // Commit before delivery: `state` (the committed revision + phase) THEN
+      // the persisted result (the §5.6 retention re-offer).
+      this.broadcastState();
+      this.offerLastResult();
+    } else {
+      // CASE 2/3 — cancel: invalidate the selection (no rounds row was ever
+      // written — activation requires BOTH matches), revision++, `state` to
+      // both players, NO round_result anywhere.
+      this.state.storage.transactionSync(() => {
+        sql.exec(
+          "UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, " +
+            "revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+          this.nowMs() + IDLE_EXPIRY_MS,
+          this.code(),
+        );
+        sql.exec("UPDATE players SET ready = 0");
+        this.state.storage.setAlarm(this.nowMs() + IDLE_EXPIRY_MS);
+      });
+      this.broadcastState();
+    }
+    // The mismatcher's error frame: the §5.3 closed set marks `hash_mismatch`
+    // FATAL — the socket is closed AFTER the error frame is delivered.
+    const mismatchers = this.recipients(room.generation).filter((s) => {
+      const a = parseAttachment(attachmentOf(s));
+      return a !== null && a.joined === true && a.playerId === att.playerId;
+    });
+    const errorFrame = JSON.stringify({ type: "error", code: "hash_mismatch" });
+    for (const s of mismatchers) {
+      s.send(errorFrame);
+      s.close(4000, "hash_mismatch");
+    }
+  }
+
+  /** W4 T11 — stage 2 (reconciliation) call + effect delivery. The
+   *  caller's `now` is captured ONCE and passed through (the absolute
+   *  deadline rule); the call site + the delivery loop are unchanged
+   *  since T9. */
+  private async reconcile(row: RoomRow, slotGen: (slot: 1 | 2) => number | null): Promise<void> {
+    void row;
+    const res = await reconcilePhase({
+      db: this.sql(),
+      storage: this.state.storage,
+      sockets: () => this.state.getWebSockets() as unknown as import("./room/expiry.js").SocketLike[],
+      now: this.nowMs(),
+      code: this.code(),
+      generation: row.generation,
+      slotSocketGen: slotGen,
+    });
+    for (const eff of res.effects) this.deliverReconcileEffect(eff, slotGen);
+  }
+
+  /** One reconciliation effect (post-commit delivery — the general rule;
+   *  expiry's inline close is T11's documented exception). */
+  private deliverReconcileEffect(eff: ReconcileEffect, slotGen: (slot: 1 | 2) => number | null): void {
+    const row = this.roomRow();
+    if (row === null) return;
+    const outs = this.recipients(row.generation, slotGen);
+    switch (eff.kind) {
+      case "broadcastState": {
+        const frame = JSON.stringify({ type: "state", snapshot: eff.snapshot });
+        for (const o of outs) o.send(frame);
+        break;
+      }
+      case "sendResult": {
+        const frame = JSON.stringify(eff.result);
+        for (const o of outs) o.send(frame);
+        break;
+      }
+      case "oppMiss": {
+        // The miss reaches ONLY the other player's live socket (best-effort
+        // animation): resolve the slot at delivery time; a disconnected
+        // opponent simply receives nothing.
+        const live = outs.find((o) => {
+          const a = parseAttachment(attachmentOf(o));
+          return a !== null && a.joined === true && a.slot === eff.slot;
+        });
+        if (live !== undefined) {
+          live.send(JSON.stringify({ type: "opp_miss", noteId: eff.noteId, kind: eff.target, atMs: eff.atMs }));
+        }
+        break;
+      }
+    }
+  }
+
+  /** W4 T9 — `judge_batch`, stages 4–5 (spec §5.6b). The sender's OWN
+   *  sequence space: the round-identity check precedes every seq test,
+   *  the same-seq replay/conflict pair precedes staleness, staleness
+   *  precedes the PHASE GATE, and the phase gate precedes the gap check —
+   *  any advancing `seq` is a NEW batch, so `ROUND_RESULT` (and lobby
+   *  phases) answer `round_closed`, never `seq_gap`.
+   *
+   *  1. `roundId != room.round_attempt_id` → `round_closed` (before any
+   *     target lookup, before seq).
+   *  2. `seq == last_seq`: identical payload → REPLAY the stored ack iff the
+   *     phase can follow a committed batch (`PLAYING` / `ROUND_RESULT`); in
+   *     `SYNC_START` or a lobby phase the same "retry" is `round_closed`
+   *     (spec §5.3: no batch of that attempt can have committed there, so a
+   *     replay would be a lie). Different payload → `seq_conflict`.
+   *  3. `seq < last_seq` → `stale_seq`.
+   *  4. `seq > last_seq`: the PHASE GATE runs first (outside `PLAYING` →
+   *     `round_closed`, no sequence consumed); only in `PLAYING` does
+   *     `seq == last_seq + 1` proceed and `seq > last_seq + 1` become
+   *     `seq_gap{expectedSeq}`.
+   *  5. The commit + outbound (`state` both, `judge_ack` sender, `opp_judge`
+   *     opponent) run ONLY after the transaction commits. */
+  private async handleJudgeBatch(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+    slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return; // provisional: refuse, no mutation
+    const room = this.roomRow();
+    if (room === null) {
+      socket.close(4001, "room gone");
+      return;
+    }
+    if (msg.type !== "judge_batch") return; // the switch only routes it here
+    const { roundId, seq, events } = msg;
+
+    // Rule 1 — round identity, before anything else.
+    if (roundId !== room.round_attempt_id) {
+      socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+      return;
+    }
+    const sql = this.sql();
+    const ack = sql
+      .exec<{ last_seq: number | null; last_ack_seq: number | null; last_ack_json: string | null; last_ack_payload_hash: string | null }>(
+        "SELECT last_seq, last_ack_seq, last_ack_json, last_ack_payload_hash FROM players WHERE player_id = ?",
+        att.playerId,
+      )
+      .one();
+    const lastSeq = ack.last_seq ?? 0;
+
+    if (seq === lastSeq && lastSeq > 0) {
+      // Rule 2 — same seq: replay or conflict, decided by the payload hash
+      // (sha256 over the canonical batch payload — the handler's async
+      // boundary, computed OUTSIDE the transaction below).
+      const payloadHash = await this.sha256Hex(canonicalBatchPayload(roundId, seq, events));
+      if (payloadHash === ack.last_ack_payload_hash) {
+        if (room.phase === "PLAYING" || room.phase === "ROUND_RESULT") {
+          // The retry replays the STORED ack — no re-judging, no sequence
+          // consumed, no new commit.
+          socket.send(ack.last_ack_json ?? JSON.stringify({ type: "judge_ack", roundId, seq, accepted: 0, results: [], score: 0, combo: 0 }));
+          return;
+        }
+        // `SYNC_START` / a lobby phase: no batch of this attempt can have
+        // committed there — a replay would be a lie.
+        socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+        return;
+      }
+      socket.send(JSON.stringify({ type: "error", code: "seq_conflict", roundId: roundId }));
+      return;
+    }
+    // Rule 3 — staleness, before the phase gate.
+    if (seq < lastSeq) {
+      socket.send(JSON.stringify({ type: "error", code: "stale_seq", roundId: roundId }));
+      return;
+    }
+    // Rule 4 — an advancing seq is a NEW batch: the PHASE GATE runs BEFORE
+    // the gap check (the reverse order would answer `seq_gap` to a new batch
+    // in `ROUND_RESULT`, contradicting spec §5.3's phase table).
+    if (seq > lastSeq) {
+      if (room.phase !== "PLAYING") {
+        socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId: roundId }));
+        return;
+      }
+      if (seq !== lastSeq + 1) {
+        socket.send(JSON.stringify({ type: "error", code: "seq_gap", expectedSeq: lastSeq + 1, roundId: roundId }));
+        return;
+      }
+    }
+    await this.commitJudge(socket, att.playerId, att.slot, roundId, seq, events, slotGen);
+  }
+
+  /** Stage 5 — commit, then send. The payload hash is computed OUTSIDE the
+   *  transaction (the async boundary); the judging + the ack-cache persist
+   *  are ONE `transactionSync` commit. `last_ack_payload_hash` is persisted
+   *  by THIS commit (step 9) — `processBatch` owns steps 6–8 and returns the
+   *  outcome the ack is built from; the handler closes the transaction. */
+  private async commitJudge(
+    socket: Socket,
+    playerId: string,
+    senderSlot: 1 | 2,
+    roundId: string,
+    seq: number,
+    events: { noteId: number; kind: TargetKind; dt: number }[],
+    slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    const payloadHash = await this.sha256Hex(canonicalBatchPayload(roundId, seq, events));
+    // The batch's recv time in SONG time: the rounds row's start instant is
+    // the anchor; the column is `recv_server_song_ms`, not wall time.
+    const startAt = this.sql()
+      .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
+      .one()
+      .start_at_ms;
+    const recvServerSongMs = this.nowMs() - (startAt ?? 0);
+    // Step 9 — judging + the ack-cache persist are ONE commit. The callback
+    // assigns both locals; the definite-assignment comment documents that the
+    // transactionSync always runs the callback before returning.
+    let outcome: BatchOutcome | undefined;
+    let ackJson = "";
+    this.state.storage.transactionSync(() => {
+      const o = processBatch(this.sql(), { roundId, playerId, seq, events, recvServerSongMs });
+      const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
+      ackJson = JSON.stringify(ack);
+      this.sql().exec(
+        "UPDATE players SET last_seq = ?, last_ack_seq = ?, last_ack_json = ?, last_ack_payload_hash = ? WHERE player_id = ?",
+        seq,
+        seq,
+        ackJson,
+        payloadHash,
+        playerId,
+      );
+      outcome = o;
+    });
+    // Step 10 — outbound ONLY after the commit: `state` to both, `judge_ack`
+    // to the sender, one `opp_judge` per accepted event to the opponent.
+    this.broadcastState();
+    socket.send(ackJson);
+    if (outcome === undefined) return; // unreachable: the sync tx callback assigns before return
+    const oppSlot: 1 | 2 = senderSlot === 1 ? 2 : 1;
+    const roomGen = this.roomRow()?.generation ?? "";
+    const outs = this.recipients(roomGen, slotGen);
+    const slotSockets = new Map<1 | 2, (typeof outs)[number] | undefined>();
+    for (const s of [1, 2] as const) {
+      slotSockets.set(
+        s,
+        outs.find((o) => {
+          const a = parseAttachment(attachmentOf(o));
+          return a !== null && a.joined === true && a.slot === s;
+        }),
+      );
+    }
+    const oppSock = slotSockets.get(oppSlot);
+    if (oppSock !== undefined) {
+      for (const r of outcome!.results) {
+        oppSock.send(JSON.stringify({ type: "opp_judge", noteId: r.noteId, kind: r.kind, grade: r.grade }));
+      }
+    }
+    // The sweep's rows emit one `opp_miss` each (§5.3) — routed per row to the
+    // row's OTHER slot (a sweep of the opponent's targets goes to the sender;
+    // a sweep of the sender's own targets goes to the opponent).
+    for (const s of outcome!.swept) {
+      const otherSlot: 1 | 2 = s.playerId === playerId ? oppSlot : senderSlot;
+      const sock = slotSockets.get(otherSlot);
+      if (sock !== undefined) {
+        sock.send(JSON.stringify({ type: "opp_miss", noteId: s.noteId, kind: s.kind, atMs: s.atMs }));
+      }
+    }
+  }
+
+  private handleClose(socket: Socket): void {
+    const row = this.roomRow();
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return; // provisional: no-op
+    if (row === null || row.phase === "EXPIRED") return;
+    if (att.roomGen !== row.generation) return; // stale: no-op
+    const current = this.slotSocketGen()(att.slot);
+    if (current === null || att.socketGen !== current) return; // replaced
+    // W4 T11 — the DIRECTIONAL guard (repair-first ordering): the presence
+    // repair may have already committed `connected = 0` for this slot, in
+    // which case this close's own transition is a no-op (no re-apply, no
+    // re-arm — a second LOBBY arm would push idle expiry a further 30 min;
+    // a PLAYING re-arm would duplicate the fallback sweep).
+    const sql = this.sql();
+    const connected = sql
+      .exec<{ c: number }>("SELECT COUNT(*) AS c FROM players WHERE slot = ? AND connected = 1", att.slot)
+      .one().c;
+    const slotGenFn = this.slotSocketGen();
+    const stillLive = this.recipients(row.generation, slotGenFn).some((s) => s === socket);
+    if (!stillLive && connected === 0) return;
+    // Phase-aware disconnect (T7 scope: LOBBY; T8+ owns the round phases).
+    this.state.storage.transactionSync(() => {
+      sql.exec(
+        "UPDATE players SET connected = 0 WHERE slot = ? AND socket_gen = ?",
+        att.slot,
+        att.socketGen,
+      );
+    });
+    // T11: the close re-reads the reconciled phase + re-arms the alarm
+    // (its own pass sees the new phase; the re-arm is the close's arm,
+    // the one the repair did not make).
+    void this.reconcile(row, slotGenFn);
+    this.broadcastState();
+  }
+
+  /** The broadcast: `state` to the recipient filter (recipients — THE
+   *  liveness predicate; a replaced or CLOSING socket gets nothing, and
+   *  the broadcast never closes a socket). */
+  private broadcastState(): void {
+    const row = this.roomRow();
+    if (row === null || row.phase === "EXPIRED") return;
+    const stateFrame = this.broadcastFrame();
+    for (const s of this.recipients(row.generation)) s.send(stateFrame);
+  }
+
+  /** Re-offer the persisted round_result while last_result_json is
+   *  non-null (retention = until the next selection clears it, §5.3). */
+  private offerLastResult(): void {
+    const row = this.roomRow();
+    if (row === null || row.last_result_json === null) return;
+    for (const s of this.recipients(row.generation)) s.send(row.last_result_json);
+  }
+
+  private recipients(roomGen: string, slotGenFn?: (slot: 1 | 2) => number | null): Socket[] {
+    return recipients(
+      this.state.getWebSockets() as unknown as Socket[],
+      roomGen,
+      slotGenFn ?? this.slotSocketGen(),
+    );
+  }
+
+  /** THE liveness predicate's input: each slot's CURRENT socket_gen (null
+   *  when the slot has no player). Shared by `recipients` and T11. */
+  private slotSocketGen(): (slot: 1 | 2) => number | null {
+    const sql = this.sql();
+    const g1 = sql.exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE slot = 1").toArray();
+    const g2 = sql.exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE slot = 2").toArray();
+    return (slot) =>
+      (slot === 1 ? g1[0]?.socket_gen ?? null : g2[0]?.socket_gen ?? null);
+  }
+
+  /** The `state` broadcast frame — the snapshot is built ONCE and shared
+   *  by every recipient (no per-socket re-read of the DB mid-broadcast).
+   *  Only ever called from `broadcastState`, which bails when the room
+   *  row is missing or EXPIRED — so the row is always present here. */
+  private broadcastFrame(): string {
+    const row = this.roomRow()!;
+    return JSON.stringify({ type: "state", snapshot: this.snapshot(row) });
+  }
+
+  private snapshot(row: RoomRow): Record<string, unknown> {
+    const sql = this.sql();
+    const players = sql
+      .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number }>(
+        "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum FROM players ORDER BY slot",
+      )
+      .toArray();
+    const seedHex = this.seedHex(row);
+    // `round` appears only once activated: its row must exist (the attempt
+    // id is minted BEFORE activation and only matches a row after it).
+    let round: Record<string, unknown> | null = null;
+    let startAt: { serverTimeMs: number } | null = null;
+    if (row.round_attempt_id !== null) {
+      const r = sql
+        .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | ArrayBuffer | null; start_at_ms: number | null }>(
+          "SELECT round_id, pool_id, content_hash, round_seed, start_at_ms FROM rounds WHERE round_id = ?",
+          row.round_attempt_id,
+        )
+        .toArray();
+      if (r.length > 0) {
+        const rr = r[0]!;
+        round = {
+          roundId: rr.round_id,
+          poolId: rr.pool_id,
+          contentHash: rr.content_hash,
+          // The BLOB is the full 32-byte SHA-256 digest; the wire form is its
+          // 64-char lowercase hex (the protocol's `roundSeed` schema).
+          roundSeed:
+            rr.round_seed === null
+              ? ""
+              : matchSeedHex(rr.round_seed),
+        };
+        // `startAt` is populated on the activation commit (spec §5.3: the
+        // snapshot carries the round's start instant once the rounds row exists).
+        startAt = { serverTimeMs: rr.start_at_ms ?? 0 };
+      }
+    }
+    return {
+      revision: row.revision,
+      room: {
+        code: this.code(),
+        phase: row.phase,
+        hostId: row.host_id ?? "",
+        matchSeed: seedHex,
+        selectedPoolId: row.selected_pool_id ?? "",
+        selectedContentHash: row.selected_content_hash ?? "",
+        selectionId: row.round_attempt_id,
+      },
+      round,
+      deadlineKind: row.next_alarm_kind,
+      players: players.map((p) => ({
+        playerId: p.player_id,
+        displayName: p.display_name,
+        slot: p.slot === 1 ? "p1" : "p2",
+        ready: p.ready === 1,
+        connected: p.connected === 1,
+        score: p.score,
+        combo: p.combo,
+        maxCombo: p.max_combo,
+        accuracy: 0, // T10 derives accuracy from the committed aggregates
+        weightsSum: p.weights_sum,
+      })),
+      startAt,
+      deadlineMs: row.next_alarm_ms,
+    };
+  }
+
+  /** match_seed is the raw 16-byte BLOB; hex is the WIRE form. */
+  private seedHex(row: RoomRow): string {
+    return matchSeedHex(row.match_seed);
+  }
+
+  // --- the one sha256 boundary (resume token hash; async, OUTSIDE the tx)
+
+  private async sha256Hex(s: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  /** display name: strip control chars, collapse whitespace, trim, cap 24;
+   *  empty → the slot's default "Player 1"/"Player 2". */
+  private sanitize(raw: string, slot: 1 | 2): string {
+    const clean = raw.replace(/[\p{Cc}]/gu, "").replace(/\s+/g, " ").trim().slice(0, 24);
+    return clean.length > 0 ? clean : slot === 1 ? "Player 1" : "Player 2";
+  }
+
+  // --- the storage + identity surface
+
+  private sql() {
+    return this.state.storage.sql;
+  }
+
+  /** The DO's own room code — its DO NAME (`ctx.id.name` via
+   *  `idFromName()`; the Worker rewrites the public URL, so the request
+   *  path carries no code). The harness fakes `id.name`. */
+  private code(): string {
+    const id = (this.state as unknown as { id?: { name?: string } }).id;
+    if (id?.name !== undefined && id.name !== "") return id.name;
+    throw new Error("RoomDO: the DO name (room code) is unavailable on this platform");
+  }
+
+  private roomRow(): RoomRow | null {
+    const rows = this.sql().exec<RoomRow>("SELECT * FROM room WHERE code = ?", this.code()).toArray();
+    return rows.length === 0 ? null : rows[0]!;
+  }
+
+  private json(body: unknown, status: number): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+}

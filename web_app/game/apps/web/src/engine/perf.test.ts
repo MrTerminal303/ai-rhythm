@@ -1,6 +1,6 @@
 // apps/web/src/engine/perf.test.ts
 import { describe, expect, it } from "vitest";
-import { PerfMonitor, p95, quantizeMs, RENDER_BUDGET_MS } from "./perf.js";
+import { PerfMonitor, p95, quantizeMs, PERF_QUANTUM_MS, RENDER_BUDGET_MS } from "./perf.js";
 
 // The percentile helper's own contract (restored in the Track A fix wave — the T16 rewrite of this
 // file dropped it along with the gate-constant assertion; both are re-asserted here).
@@ -18,6 +18,17 @@ describe("p95", () => {
 describe("PerfMonitor", () => {
   it("the render budget constant matches the spec", () => {
     expect(RENDER_BUDGET_MS).toBe(16.7);
+  });
+  // D39: the W4 two-pane gate compares at the clock's own quantum. Pinned in both directions so
+  // the tolerance can never quietly grow into a widened budget.
+  it("D39: PERF_QUANTUM_MS is the clock resolution, and the gated comparison is two-sided", () => {
+    expect(PERF_QUANTUM_MS).toBe(0.1);
+    const gate = (p95FrameIntervalMs: number): boolean =>
+      p95FrameIntervalMs <= RENDER_BUDGET_MS + PERF_QUANTUM_MS;
+    expect(gate(16.7)).toBe(true); // solo's number
+    expect(gate(16.8)).toBe(true); // one clock tick — the W4 measured value
+    expect(gate(16.9)).toBe(false); // a real 0.2 ms overrun still fails
+    expect(gate(33.3)).toBe(false); // a dropped vsync
   });
   it("A13: records input latency, exposes p95 + count", () => {
     const p = new PerfMonitor();

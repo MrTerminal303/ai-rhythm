@@ -46,6 +46,47 @@ export class AudioClock implements GameClock {
     this.pendingBuffer = buffer;
   }
 
+  /**
+   * W4 T14: start the source at an EXPLICIT ctx-time instant — the room's `startAt`, projected
+   * ONCE through the shared clock math (`startCtxTimeSeconds`) by the page. The Web Audio clock
+   * stays the sole time source; there is no second timing path and no local countdown.
+   * A `when` in the future is scheduled by the browser, so `chartTimeMs()` reads negative until
+   * the song begins (notes approach the line) — exactly what a room start needs.
+   * Same buffer-offset conversion as `start()` (chart → buffer subtracts `audioOffsetMs` ONCE).
+   * A `when` already in the past (the player enabled the gate after the projected start) is
+   * clamped to the current ctx time — Web Audio throws RangeError for a past `when` — so the
+   * late start becomes "start now" (the source is simply partway into the song) instead of a crash.
+   * W4 T16 flake-fix r5: the clamp REPLAYS the song from the front of the chart
+   * (`audioSourceOffsetMs` stays `raw = 0`) instead of jumping the source to the
+   * nominal late position. A jump-start partway into the song would pre-sweep the
+   * early targets (a hold's head/tail) — by the time any input lands, the DO has
+   * already graded them `miss`. Replaying from 0 keeps every target reachable at
+   * its chart time, so the late start degrades to "the song restarts now" rather
+   * than "the round is already over".
+   */
+  startAtCtxTime(whenCtxTimeSeconds: number, atChartMs: number = 0): void {
+    if (this.pendingBuffer === null) throw new Error("load() before start()");
+    if (this.state !== "idle") throw new Error("startAtCtxTime from " + this.state);
+    const raw: BufferMs = asBufferMs(Math.max(0, atChartMs - this.audioOffsetMs));
+    this.audioSourceOffsetMs = raw;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pendingBuffer;
+    if (this.output) src.connect?.(this.output);
+    // Late start: `when` is already past `currentTime`, so Web Audio's clamp is
+    // "start now". The source's buffer offset stays 0 (the front of the chart),
+    // NOT the nominal catch-up position — see the doc comment above.
+    // `sourceStartCtxTime` records the ACTUAL scheduled instant, not the requested
+    // `whenCtxTimeSeconds`: `chartTimeMs()` is `audioSourceOffsetMs + (currentTime −
+    // sourceStartCtxTime)×1000`, so a pre-clamp `when` in the past would make the
+    // chart time jump by the clamp gap at the first read.
+    const when = whenCtxTimeSeconds > this.ctx.currentTime ? whenCtxTimeSeconds : this.ctx.currentTime;
+    this.sourceStartCtxTime = when;
+    const offsetSec = when > whenCtxTimeSeconds ? raw / 1000 : 0;
+    src.start(when, offsetSec);
+    this.source = src;
+    this.state = "running";
+  }
+
   start(atChartMs: number = 0): void {
     if (this.pendingBuffer === null) throw new Error("load() before start()");
     this.source?.stop();

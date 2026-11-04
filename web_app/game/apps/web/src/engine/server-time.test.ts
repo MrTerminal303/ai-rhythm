@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   selectClockAnchor, serverNowMs, serverClockOffsetMs, startCtxTimeSeconds,
   computeResyncTarget, DriftGuard, type PingSample,
-} from "./server-time.js";
+} from "@airhythm/shared";
 
 describe("selectClockAnchor", () => {
   const samples: PingSample[] = [10, 20, 30, 40, 50, 60, 70, 80].map((rtt, i) => {

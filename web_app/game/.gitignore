@@ -5,6 +5,9 @@ coverage/
 *.local
 .env
 .env.*
+# W4 T15: local `wrangler dev` env (ALLOWED_ORIGINS for the e2e gate) — a
+# machine-local dev artifact, never committed (Wrangler's own convention).
+.dev.vars
 !.env.example
 .vercel/
 .wrangler/

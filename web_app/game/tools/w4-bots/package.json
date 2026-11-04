@@ -1,0 +1,9 @@
+{
+  "name": "@airhythm/w4-bots",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bot": "node --experimental-strip-types src/bot.ts"
+  }
+}

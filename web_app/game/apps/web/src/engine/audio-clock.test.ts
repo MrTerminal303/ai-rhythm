@@ -113,4 +113,41 @@ describe("AudioClock", () => {
     expect(c.chartTimeMs()).toBe(5020);
     expect(c.chartTimeMs() - c.playbackPositionMs()).toBe(20); // exactly one offset after resume
   });
+
+  // W4 T14: a room start is a SHARED instant, not "now" — the source is scheduled at the
+  // projected ctx time (the page's ONE projection through startCtxTimeSeconds).
+  it("startAtCtxTime schedules the source at the given ctx time; chartTime is negative before it", () => {
+    const { ctx, calls, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(50));
+    c.startAtCtxTime(102.5);                    // 2.5 s in the future of currentTime (100)
+    expect(calls).toEqual([{ when: 102.5, offset: 0 }]);
+    expect(c.chartTimeMs()).toBe(-2450);        // (100 − 102.5) × 1000 + 50 — notes approach
+    ctx.currentTime = 103;                      // 0.5 s past the start instant
+    expect(c.chartTimeMs()).toBe(550);          // 500 ms of song + the 50 ms audio offset, ONCE
+  });
+
+  it("startAtCtxTime from a non-idle clock throws (idle-only, like a first start)", () => {
+    const { ctx, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(0));
+    c.start(0);
+    expect(() => c.startAtCtxTime(200)).toThrow(/startAtCtxTime from running/);
+  });
+
+  // W4 T14 fix r2: a late gate click means the projected start is already in the past; Web Audio
+  // throws RangeError for a `when` before currentTime. Clamp to now — the late start becomes
+  // "start now", not a crash. W4 T16 flake-fix r5: a clamped start REPLAYS the song from the
+  // front of the chart (sourceStartCtxTime stays `when`, buffer offset stays 0) so the early
+  // targets keep their chart times and a late start degrades to "the song restarts now" rather
+  // than pre-sweeping a hold's head/tail.
+  it("startAtCtxTime clamps a past projected start to currentTime, replaying from the front (no throw)", () => {
+    const { ctx, calls, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(0));
+    expect(() => c.startAtCtxTime(-0.6)).not.toThrow();
+    expect(calls).toEqual([{ when: 100, offset: 0 }]); // currentTime (100), not −0.6
+    ctx.currentTime = 101; // 1 s of the replayed song
+    expect(c.chartTimeMs()).toBe(1000);
+  });
 });

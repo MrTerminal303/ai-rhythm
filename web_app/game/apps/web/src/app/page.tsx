@@ -6,6 +6,14 @@ export default function Landing() {
     <main className="flex min-h-screen flex-col items-center justify-center gap-6">
       <h1 className="text-4xl font-semibold tracking-tight">{GAME_NAME}</h1>
       <Link
+        href="/room"
+        data-testid="landing-room"
+        className="rounded-[10px] border px-6 py-3 text-sm"
+        style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--energy)" }}
+      >
+        Play with a friend
+      </Link>
+      <Link
         href="/play"
         className="rounded-[10px] border px-6 py-3 text-sm"
         style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)" }}

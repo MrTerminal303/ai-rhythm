@@ -15,6 +15,38 @@ const isProd = process.env.NODE_ENV === "production";
 // silently blocks every auth call.
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseOrigin = supabaseUrl ? new URL(supabaseUrl).origin : null;
+// W4 T5: the Worker origin (http/ws dev, https/wss prod) joins connect-src when
+// NEXT_PUBLIC_WORKER_ORIGIN is set. The value is validated STRICTLY: it must
+// parse as a URL, its `.origin` must equal the string verbatim (rejecting path,
+// query, fragment, and trailing slash), and its protocol must be http(s).
+// A malformed non-empty value throws at BUILD time — never a silent CSP.
+const workerOriginRaw = process.env.NEXT_PUBLIC_WORKER_ORIGIN;
+let workerHttpOrigin: string | null = null;
+let workerWsOrigin: string | null = null;
+if (workerOriginRaw && workerOriginRaw.trim() !== "") {
+  let parsed: URL;
+  try {
+    parsed = new URL(workerOriginRaw);
+  } catch {
+    throw new Error(
+      `NEXT_PUBLIC_WORKER_ORIGIN must be a valid URL, got: ${workerOriginRaw}`,
+    );
+  }
+  if (parsed.origin !== workerOriginRaw) {
+    throw new Error(
+      `NEXT_PUBLIC_WORKER_ORIGIN must be a bare origin (scheme://host[:port]), got: ${workerOriginRaw}`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `NEXT_PUBLIC_WORKER_ORIGIN must be http(s), got: ${parsed.protocol}`,
+    );
+  }
+  const scheme = parsed.protocol; // http: or https:
+  const wsScheme = scheme === "https:" ? "wss:" : "ws:";
+  workerHttpOrigin = parsed.origin;
+  workerWsOrigin = `${wsScheme}//${parsed.host}`;
+}
 const csp = [
   "default-src 'self'",
   "img-src 'self' data: blob:",
@@ -28,7 +60,14 @@ const csp = [
   "frame-ancestors 'none'",
   "worker-src 'self' blob:",
   // exact project origin only (no wildcard): REST + auth go here; same-origin fetch/audio/atlas
-  ["connect-src 'self'", supabaseOrigin].filter(Boolean).join(" "),
+  [
+    "connect-src 'self'",
+    supabaseOrigin,
+    workerHttpOrigin,
+    workerWsOrigin,
+  ]
+    .filter(Boolean)
+    .join(" "),
   "font-src 'self'",
 ].join("; ");
 const securityHeaders = [

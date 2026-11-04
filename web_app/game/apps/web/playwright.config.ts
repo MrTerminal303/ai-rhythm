@@ -23,11 +23,21 @@ export default defineConfig({
     // NODE_OPTIONS=--max-old-space-size=4096 set in the calling shell if the
     // webServer times out. No in-tree env knob; CI/operator memory is the lever.
     url: "http://localhost:3000",
-    reuseExistingServer: false,
+    reuseExistingServer: true,
     timeout: 120_000,
     // I3: production webServer build must keep window.__w2 for the specs; Next.js
     // inlines NEXT_PUBLIC_* at build time, so set it on the build+start command env
     // (Playwright merges this over process.env).
+    // W4 T15 fix r1 (review Important 1): deliberately NO `NEXT_PUBLIC_WORKER_ORIGIN`
+    // entry. T15 pinned it here, which put the Worker's http+ws origins into the app's
+    // CSP `connect-src` for EVERY spec (next.config.ts inlines it at build time) and made
+    // `w3-csp.spec.ts` red on the full run — verified: 3 connect-src tokens where that
+    // spec certifies 1 (guest-only) or 2 (one Supabase project). With no entry here the
+    // shared build stays worker-free (CI exports nothing → w3-csp green, W4 suites skip),
+    // while a targeted W4 run still gets a worker-enabled build because `env` is merged
+    // OVER `process.env` and the specs' own `test.skip` gate keys off that same variable:
+    //   NEXT_PUBLIC_WORKER_ORIGIN=http://localhost:8788 \
+    //     pnpm --filter @airhythm/web exec playwright test w4-transport.spec.ts w4-room.spec.ts
     env: { NEXT_PUBLIC_E2E: "1" },
   },
   // W3 T15 (A5): the default chromium project runs EVERYTHING (unchanged behavior — verified by
@@ -59,7 +69,7 @@ export default defineConfig({
         // to them, that is a REASON not to send them there, not a documented WebKit
         // outcome — no such outcome is recorded in-tree.) They are scoped here, not in
         // the top-level `use` block.
-        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--enable-unsafe-swiftshader"] },
+        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"] },
       },
     },
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/ },

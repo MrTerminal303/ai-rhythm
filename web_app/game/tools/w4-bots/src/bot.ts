@@ -2,7 +2,7 @@
 //
 // Plays the `short` chart against the real local Worker/DO
 // (`wrangler dev --port 8788`), driving the protocol wire directly with
-// Node's built-in global WebSocket (undici) — zero external deps, zero rAF.
+// Node 22+'s built-in global WebSocket — zero external deps, zero rAF.
 //
 // Flow:
 //   1. POST /room            → 201 {code}
@@ -186,7 +186,6 @@ export async function runBot(
   log: (msg: string) => void = console.log,
 ): Promise<{ pass: boolean; details: string }> {
   const host = new URL(origin).host;
-  const wsUrl = `ws://${host}/room/PLACEHOLDER/ws`;
 
   // 1. Create the room.
   const code = await createRoom(origin);

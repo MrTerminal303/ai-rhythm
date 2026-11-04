@@ -5,8 +5,5 @@
   "type": "module",
   "scripts": {
     "bot": "node --experimental-strip-types src/bot.ts"
-  },
-  "dependencies": {
-    "ws": "^8.21.0"
   }
 }

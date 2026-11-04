@@ -42,7 +42,7 @@ import {
   type Phase,
   type TargetKind,
 } from "@airhythm/shared";
-import { deriveDeadlines, type RoomRow, type SqlLike } from "./schema.js";
+import { deriveDeadlines, matchSeedHex, type RoomRow, type SqlLike } from "./schema.js";
 import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
 import { replayHash, replayDecisions } from "./log.js";
@@ -435,6 +435,13 @@ function rearmAfterDisconnect(db: SqlLike, storage: ReconcileDeps["storage"], co
     syncPhysicalAlarm(storage, idle);
     return idle;
   }
+  // W4 T16 fix — a round-phase deadline (sync_start / chart_end) is NEVER
+  // clobbered by the disconnect's arm: the deadline INSTANT is narrowed to
+  // the fallback sweep when earlier, but the persisted KIND (the
+  // transition's gate) is left untouched. An idle kind overwrite here
+  // would make the SYNC_START → PLAYING transition (gated on kind =
+  // `sync_start`) unreachable forever — the round stalls in the 3.5 s
+  // sync window and never starts.
   // A round phase: the earliest deadline — the fallback sweep (a
   // disconnected player owes it) or the phase's persisted deadline. The
   // fallback may never POSTPONE the earlier one (`rearmEarliest` takes
@@ -457,18 +464,52 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
       "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum FROM players ORDER BY slot",
     )
     .toArray();
-  void db;
+  // W4 T16: carry `round` + `startAt` on the reconcile-pass snapshot too —
+  // a state broadcast that omits them reads as "round not activated" and
+  // a client that missed the activation's own frames (the leave-lobby
+  // nav's re-join) can never start the song. The DO's `broadcastFrame`
+  // already fills both off `room.round_attempt_id`; mirror that here so
+  // every `state` frame is self-sufficient.
+  let round: Record<string, unknown> | null = null;
+  let startAt: { serverTimeMs: number } | null = null;
+  if (row.round_attempt_id !== null) {
+    const r = db
+      .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | null; start_at_ms: number | null }>(
+        "SELECT round_id, pool_id, content_hash, round_seed, start_at_ms FROM rounds WHERE round_id = ?",
+        row.round_attempt_id,
+      )
+      .toArray();
+    if (r.length > 0) {
+      const rr = r[0]!;
+      round = {
+        roundId: rr.round_id,
+        poolId: rr.pool_id,
+        contentHash: rr.content_hash,
+        roundSeed: rr.round_seed === null ? "" : matchSeedHex(rr.round_seed),
+      };
+      startAt = { serverTimeMs: rr.start_at_ms ?? 0 };
+    }
+  }
   return {
     revision: row.revision,
     room: {
       code: row.code,
       phase: row.phase,
       hostId: row.host_id ?? "",
+      // W4 T16: the client's zod `snapshotSchema` is strict — `matchSeed` is
+      // REQUIRED on `room`. The DO's `broadcastFrame` fills it off the raw
+      // BLOB; a reconcile-pass snapshot that omits it makes the client's
+      // `safeParse` reject EVERY state frame on the re-join socket, so
+      // `selectedPoolId` / `ready` / `round` never reach the view and the
+      // round can never activate on that client.
+      matchSeed: matchSeedHex(row.match_seed),
       selectedPoolId: row.selected_pool_id ?? "",
       selectionId: row.round_attempt_id,
     },
+    round,
     deadlineMs: row.next_alarm_ms,
     deadlineKind: row.next_alarm_kind,
+    startAt,
     players: players.map((p) => ({
       playerId: p.player_id,
       displayName: p.display_name,

@@ -23,7 +23,7 @@ export default defineConfig({
     // NODE_OPTIONS=--max-old-space-size=4096 set in the calling shell if the
     // webServer times out. No in-tree env knob; CI/operator memory is the lever.
     url: "http://localhost:3000",
-    reuseExistingServer: false,
+    reuseExistingServer: true,
     timeout: 120_000,
     // I3: production webServer build must keep window.__w2 for the specs; Next.js
     // inlines NEXT_PUBLIC_* at build time, so set it on the build+start command env
@@ -69,7 +69,7 @@ export default defineConfig({
         // to them, that is a REASON not to send them there, not a documented WebKit
         // outcome — no such outcome is recorded in-tree.) They are scoped here, not in
         // the top-level `use` block.
-        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--enable-unsafe-swiftshader"] },
+        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"] },
       },
     },
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/ },

@@ -115,6 +115,58 @@ interface JudgeBatchFrame {
 // RoomConnection
 // ---------------------------------------------------------------------------
 
+/** W4 T16 Stage 2 — persistent connection across the /room → /play route
+ *  transition. The /room page hands its live `RoomConnection` off here
+ *  BEFORE navigating; the /play page picks it up and reuses the socket, so
+ *  the in-flight 8-pong clock sync is not lost to a resume-join socket
+ *  replacement. Per-tab (module scope); reload clears it. */
+let handoffConn: RoomConnection | null = null;
+
+/** Hand the live connection off to /play. /room calls this just before the
+ *  leave-lobby navigation; /play's `useRoom` factory picks it up. */
+export function handOffRoomConnection(conn: RoomConnection): void {
+  handoffConn = conn;
+}
+
+/** Pick up the /room page's handed-off connection for `code`, or build a
+ *  fresh one. The /play page calls this on mount; returns the shared
+ *  instance when the code matches, so the socket is not replaced.
+ *
+ *  The shared instance's `connect()` re-arms itself when /room's
+ *  unmount closed it (see `connect()`'s `closed` branch), so /play
+ *  resumes the same connection without a fresh resume-join socket. */
+export function acquireRoomConnection(
+  code: string,
+  displayName: string,
+  onMessage: (m: ServerMessage) => void,
+): RoomConnection {
+  if (handoffConn !== null && handoffConn.code === code) {
+    const conn = handoffConn;
+    handoffConn = null;
+    return conn;
+  }
+  const conn = new RoomConnection({
+    code,
+    displayName,
+    onMessage,
+    onStatus: () => {},
+  });
+  return conn;
+}
+
+/** Close the active/handed-off connection. /play calls this on unmount. */
+export function releaseRoomConnection(): void {
+  if (handoffConn !== null) {
+    handoffConn.close();
+    handoffConn = null;
+  }
+}
+
+/** True when a connection is currently handed off or active. */
+export function hasRoomConnection(): boolean {
+  return handoffConn !== null;
+}
+
 export class RoomConnection {
   readonly options: RoomConnectionOptions;
   private readonly nowMs: () => number;
@@ -141,6 +193,19 @@ export class RoomConnection {
   private reSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private syncing = false;
+  /** When the current sync round was armed — `ensureSyncArmed` re-arms a
+   * stalled round whose pongs were lost to a socket replacement. */
+  private lastSyncArmedMs = 0;
+  /** W4 T16 — suppresses the drop-reconnect when `join()`/`close()` already
+   *  re-armed the socket deliberately (the close handler would otherwise
+   *  open a THIRD socket during a re-join). */
+  private rearming = false;
+
+  /** The room code this connection is bound to (W4 T16 Stage 2: the
+   *  refcounted shared-connection cache is keyed by this). */
+  get code(): string {
+    return this.options.code;
+  }
 
   // -- store (hook) plumbing: snapshot + listeners -------------------------
   private snapshot: RoomSnapshot;
@@ -184,24 +249,81 @@ export class RoomConnection {
   // -- lifecycle ----------------------------------------------------------
 
   connect(): Promise<void> {
-    if (this.closed) return Promise.reject(new Error("RoomConnection is closed"));
+    // A `close()`d connection can re-open: W4 T16 Stage 2 — when /room
+    // unmounts it calls `close()`, and /play's `useRoom` effect then calls
+    // `connect()` again on the SAME shared instance. Reset the closed flag
+    // and re-arm the socket so the DO's resume-join re-offers start_at.
+    if (this.closed) {
+      if (this.options.code.trim() !== "") {
+        this.closed = false;
+        // The stale `open` promise from before `close()` is already settled;
+        // clear it and `ws` so we dial a FRESH socket, not the dead one.
+        this.open = null;
+        this.ws = null;
+        this.pongSamples = [];
+        this.syncing = false;
+        this.pendingResolve = null;
+      } else {
+        return Promise.reject(new Error("RoomConnection is closed"));
+      }
+    }
     if (this.open) return this.open;
-    const url = workerWsUrl(this.options.code);
-    const factory = this.options.webSocketFactory ?? ((u: string) => new WebSocket(u));
+    // W4 T16 flake-fix r5: an empty code is a mount-time placeholder (the /room
+    // store is built before any create/join). Dialling `workerWsUrl("")`
+    // 404-loops forever via the drop-reconnect handler, and every reconnect
+    // re-fires a clock sync whose pongs belong to the dead socket — the
+    // /play page's anchor then never lands and the round sweep-misses.
+    // Reject instead of opening a socket.
+    const openable = this.options.code.trim() !== "";
+    const url = openable ? workerWsUrl(this.options.code) : "";
     this.options.onStatus("connecting");
-    this.open = new Promise<void>((resolve) => {
+    const factory = this.options.webSocketFactory ?? ((u: string) => new WebSocket(u));
+    this.open = new Promise<void>((resolve, reject) => {
+      if (!openable) {
+        // Never set this.ws — the drop-reconnect handler has no socket to loop on.
+        this.open = null;
+        reject(new Error("RoomConnection: room code is empty"));
+        return;
+      }
       const ws = factory(url);
       this.ws = ws;
       ws.onopen = () => {
         this.options.onStatus("open");
         this.send(this.joinMessage());
         resolve();
+        // W4 flake-fix r3: anchor the clock on a FRESH connect too — the
+        // /play page's socket (or any reconnect that does not go through
+        // `join()`) previously never ran a sync round, so `conn.anchor`
+        // stayed null and the room's `begin()` waited forever.
+        void this.syncClock().catch(() => {});
       };
       ws.onmessage = (ev: MessageEvent) => this.onRaw(ev);
       ws.onclose = () => {
         if (this.closed) return;
         this.options.onStatus("closed");
         this.clearReSync();
+        // Abandon ANY in-flight sync round — whether it still has pending
+        // pongs (pendingResolve set) or already timed out (pendingResolve
+        // null, `syncing` stuck true). Its pongs came from the DEAD
+        // socket; leaving `syncing` true blocks every fresh `syncClock()`
+        // on the reconnected socket, so `anchor` stays null and /play's
+        // `begin()` polls forever (W4 flake root cause, r3 + r5).
+        this.pongSamples = [];
+        this.syncing = false;
+        this.pendingResolve = null;
+        // W4 T16 fix — a socket that DROPPED (was not closed by the caller)
+        // must reconnect: the /play adopt path depends on the connection
+        // staying live to receive `state` / `start_at` after activation
+        // (both sides already committed ready; nothing else re-opens the
+        // socket). `join()` / `close()` set `rearming` first, so a
+        // deliberate close is never double-armed by this handler.
+        if (this.rearming) {
+          this.rearming = false;
+          return;
+        }
+        this.ws = null;
+        this.open = null;
+        void this.connect().catch(() => {});
       };
       ws.onerror = () => {
         this.options.onStatus("error");
@@ -225,6 +347,7 @@ export class RoomConnection {
   join(code: string): void {
     if (code === this.options.code) return;
     this.options.code = code;
+    this.rearming = true; // suppress the drop-reconnect on the old socket's close
     this.ws?.close();
     this.ws = null;
     this.open = null;
@@ -234,12 +357,14 @@ export class RoomConnection {
     this.queuedEvents = null;
     this.nextSeq = 1;
     this.halted = false;
+    // Abandon any in-flight sync round against the old room — its pongs came
+    // from the socket we just closed; `syncing` would block the fresh
+    // socket's first `syncClock()` and `anchor` would stay null.
+    this.pongSamples = [];
+    this.syncing = false;
+    this.pendingResolve = null;
     this.anchorValue = null; // fresh room → re-anchor the clock on reconnect
-    void this.connect().then(() => {
-      // Anchor the clock against the NEW room (join re-connects on the lobby
-      // path, where nothing else drives the first sync round).
-      this.syncClock().catch(() => {});
-    });
+    void this.connect().catch(() => {});
   }
 
   /** The lobby's countdown readout: ms remaining until `startAt`, projected
@@ -335,9 +460,20 @@ export class RoomConnection {
   }
 
   private onPong(m: PongMsg): void {
-    if (this.pongSamples.length >= 8) return; // stragglers from a replaced sync round
-    this.pongSamples.push({ t0: m.t, serverTimeMs: m.serverTimeMs, t3: this.nowMs() });
-    if (this.pongSamples.length === 8) this.finishSync();
+    this.totalPongsReceived++;
+    if (this.syncing && this.pongSamples.length < 8) {
+      this.pongSamples.push({ t0: m.t, serverTimeMs: m.serverTimeMs, t3: this.nowMs() });
+      if (this.pongSamples.length === 8) this.finishSync();
+    }
+    // Stragglers from a replaced/abandoned round are dropped (samples
+    // already wiped, `syncing` reset) — they must not finish a stale round.
+  }
+
+  /** W4 T16 debug seam: how many pong frames this connection has received
+   * across every socket lifetime. Lets tests attribute a late anchor to
+   * "no pongs ever arrived" versus "pongs arrived but round was dropped". */
+  get totalPongsReceivedCount(): number {
+    return this.totalPongsReceived;
   }
 
   private myPlayerId: string | null = null;
@@ -492,12 +628,39 @@ export class RoomConnection {
   // -- clock ---------------------------------------------------------------
 
   private pongSamples: { t0: number; serverTimeMs: number; t3: number }[] = [];
+  /** r5 stall-killer diagnostic: stamp the last time a sync round was
+   * armed inside `syncClock()`, so the diag seam can attribute a stall to
+   * a round that genuinely never re-armed. */
+  lastSyncAttemptMs = 0;
+  /** W4 T16 debug: total pongs received on any socket. */
+  private totalPongsReceived = 0;
 
-  /** 8-sample ping/pong → ClockAnchor; re-runs every `reSyncMs` while in the room. */
+  /** 8-sample ping/pong → ClockAnchor; re-runs every `reSyncMs` while in the room.
+   *
+   * W4 T16 flake-fix r4: when the guard fires (8 pongs never landed — e.g. the
+   * socket was replaced mid-round and its pings were lost), schedule a retry
+   * immediately so the next `syncClock` round actually lands on a live socket.
+   * Previously the guard only rejected; `onPong` requires `syncing === true`
+   * to collect samples, so late pongs on the reconnecting socket were dropped
+   * and `anchor` stayed null forever, stalling /play's `begin()`. */
   syncClock(): Promise<ClockAnchor> {
     if (this.closed) return Promise.reject(new Error("RoomConnection is closed"));
+    // W4 T16 flake-fix r5: a round in flight whose pongs were lost (socket
+    // replaced mid-round) never converges — `onPong` drops every pong until
+    // the 100 s guard fires, so a blocked caller would stall /play's
+    // `begin()` far past the song's 3.5 s SYNC_START window and the DO
+    // sweep-misses the round. Wipe the stalled round and start a FRESH one
+    // on the live socket; the stale caller's promise was already rejected
+    // by the caller's own retry, so no pendingResolve is lost.
+    if (this.syncing && this.anchorValue === null && Date.now() - this.lastSyncArmedMs >= 1500) {
+      this.syncing = false;
+      this.pongSamples = [];
+      this.pendingResolve = null;
+    }
     if (this.syncing) return Promise.reject(new Error("syncClock is already in flight"));
     this.syncing = true;
+    this.lastSyncArmedMs = Date.now();
+    this.lastSyncAttemptMs = Date.now();
     this.pongSamples = [];
     this.pendingResolve = null;
     const promise = new Promise<ClockAnchor>((resolve, reject) => {
@@ -512,9 +675,22 @@ export class RoomConnection {
         if (this.pendingResolve !== null) {
           this.pendingResolve = null;
           this.syncing = false;
-          // Even a timed-out round reschedules the next re-sync tick so the
-          // loop survives a single failed round.
-          this.scheduleReSync();
+          // W4 T16 flake-fix r4: if the socket is open but we still have no
+          // anchor (the first sync round's pongs were lost to a socket
+          // replacement, or the DO replaced our socket mid-round), retry
+          // IMMEDIATELY rather than waiting the full reSyncMs cadence.
+          // The caller (`connect()`'s onopen handler, or a manual
+          // `syncClock()` invocation) is already waiting on the result — a
+          // 10 s gap is long enough for /play's 100 ms `begin()` poll loop
+          // to give up.
+          if (this.open && this.anchorValue === null) {
+            this.clearReSync();
+            void this.syncClock().catch(() => {});
+          } else {
+            // Normal re-sync cadence: the socket is closed, or we already
+            // have an anchor and this was just a background tick.
+            this.scheduleReSync();
+          }
           reject(new Error("syncClock timed out: 8 pongs did not arrive"));
         }
       }, this.reSyncMs * 10);
@@ -536,6 +712,29 @@ export class RoomConnection {
     this.pendingResolve = null;
     this.pongSamples = [];
     resolve?.(anchor);
+  }
+
+  /** W4 T16 flake-fix r5: the /play page's `begin()` polls this every 100 ms
+   * while `anchor` is null. A socket that just replaced a dead one (the
+   * /room → /play leave-lobby nav) may sit in the middle of a sync round
+   * whose pongs were lost; the 10 s re-sync cadence and the 100 s guard are
+   * both too slow for the song's 3.5 s SYNC_START window, so `begin()`'s
+   * poll re-arms a sync round when the current one hasn't finished within
+   * `maxWaitMs`. No-op when a round is already converging. */
+  ensureSyncArmed(maxWaitMs = 1500): void {
+    if (this.anchorValue !== null || this.closed) return;
+    // A round is in flight but stalled (its pongs were lost, or it was
+    // armed against a socket that no longer exists). Wipe it and re-arm a
+    // FRESH round on the current socket — the 10 s re-sync and 100 s guard
+    // are both far too slow for the SYNC_START window.
+    if (this.syncing && Date.now() - this.lastSyncArmedMs >= maxWaitMs) {
+      this.syncing = false;
+      this.pongSamples = [];
+      this.pendingResolve = null;
+    }
+    if (!this.syncing) {
+      void this.syncClock().catch(() => {});
+    }
   }
 
   private scheduleReSync(): void {

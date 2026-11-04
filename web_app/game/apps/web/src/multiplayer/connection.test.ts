@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { selectClockAnchor, serverNowMs, type ServerMessage } from "@airhythm/shared";
-import { RoomConnection, type RoomConnectionOptions } from "./connection.js";
+import {
+  RoomConnection,
+  handOffRoomConnection,
+  acquireRoomConnection,
+  releaseRoomConnection,
+  hasRoomConnection,
+  type RoomConnectionOptions,
+} from "./connection.js";
 
 // The connection resolves the WS URL via worker-origin.ts, which reads
 // NEXT_PUBLIC_WORKER_ORIGIN (a NEXT_PUBLIC_ var is inlined at build time, not
@@ -252,11 +259,13 @@ function establishRound(h: Harness, roundId: string, selectionId: string = "sel-
 // ---------------------------------------------------------------------------
 
 describe("syncClock", () => {
-  it("issues exactly 8 pings and anchors on the low-RTT half (selectClockAnchor math)", async () => {
+  it("issues exactly 8 pings per sync round and anchors on the low-RTT half (selectClockAnchor math)", async () => {
     // Fake clock stays at 0 and every pong lands with t0 = t3 = 0, rtt 0,
     // serverTimeMs = 0 + 1000: identical offsets, median 1000.
     const h = makeHarness({ rttMs: 50, serverOffsetMs: 1000 });
-    await runSync(h);
+    // W4 flake fix r3: onopen itself runs a sync round, so after `open`
+    // the anchor is already set. Count that round's 8 pings.
+    await h.conn.open;
     expect(h.pings()).toBe(8);
     expect(h.conn.anchor).not.toBeNull();
     const expected = selectClockAnchor(
@@ -296,7 +305,9 @@ describe("syncClock", () => {
     vi.useFakeTimers();
     const h = makeHarness();
     h.clock.advance(0);
-    await runSync(h);
+    // W4 flake fix r3: `onopen` already ran one sync round (8 pings);
+    // the re-sync timer is armed when that round finishes.
+    await h.conn.open;
     expect(h.pings()).toBe(8);
     // No re-run before the interval elapses.
     await vi.advanceTimersByTimeAsync(9_000);
@@ -553,11 +564,27 @@ describe("close() and serverSongMs", () => {
     expect(h.conn.serverSongMs(startAt)).toBe(serverNowMs(anchor, h.clock.now) - startAt);
   });
 
-  it("connect() after close() REJECTS — close() is terminal, no reconnect", async () => {
+  it("connect() after close() RE-ARMS when the code is non-empty (W4 T16 Stage 2); REJECTS when the code is empty", async () => {
+    // Non-empty code: a /room → /play handoff instance re-arms its socket
+    // on `connect()` after the /room unmount's `close()`.
     const h = makeHarness();
     await h.conn.open;
     h.conn.close();
-    await expect(h.conn.connect()).rejects.toThrow(/closed/);
+    const reopen = h.conn.connect();
+    const s2 = FakeSocket.instances.at(-1)!;
+    s2.open();
+    await reopen;
+    expect(FakeSocket.instances).toHaveLength(2);
+    // Empty code: the mount-time placeholder still rejects.
+    const h2 = new RoomConnection({
+      code: "",
+      displayName: "Alice",
+      onMessage: () => {},
+      onStatus: () => {},
+    });
+    await expect(h2.connect()).rejects.toThrow(/empty/);
+    h2.close();
+    await expect(h2.connect()).rejects.toThrow(/closed/);
   });
 
   it("syncClock timeout re-arms the next re-sync tick (10 s later)", async () => {
@@ -693,10 +720,9 @@ describe("remainingMs() — countdown through the shared projection (T13 fix r1 
       serverTimeMs: 1_000_000,
       roundId: R1,
     });
-    // startAt published, but no ClockAnchor yet → still hidden.
-    expect(h.conn.remainingMs()).toBeNull();
-    // Anchor the clock — now the projection is available.
-    await runSync(h);
+    // W4 flake fix r3: `onopen` already anchored the clock, so a published
+    // startAt is immediately projectable (the "unanchored" branch of
+    // `remainingMs` is now covered only before connect, asserted above).
     expect(h.conn.remainingMs()).toBe(999_000);
   });
 
@@ -781,5 +807,114 @@ describe("ready() — client_ready sourced from the selection (W4 T17)", () => {
     // Fresh snapshot — selectionId is null.
     h.conn.ready();
     expect(h.frames().filter((f) => (f as { type?: string }).type === "client_ready")).toHaveLength(0);
+  });
+});
+// ---------------------------------------------------------------------------
+// W4 T16 Stage 2 — handoff lifecycle (/room → /play shared connection)
+// ---------------------------------------------------------------------------
+
+describe("Stage 2 handoff — acquireRoomConnection / handOffRoomConnection", () => {
+  function makeHandoffHarness(opts: HarnessOpts = {}) {
+    // Build a real RoomConnection (not via the shared instance cache) with
+    // the same socket factory the rest of the file uses, so tests can
+    // drive FakeSocket instances directly.
+    FakeSocket.reset();
+    const clock = new FakeClock();
+    const onMessage = vi.fn();
+    const sockets: FakeSocket[] = [];
+    const conn = new RoomConnection({
+      code: "ABCDEF",
+      displayName: "Alice",
+      onMessage,
+      onStatus: () => {},
+      webSocketFactory: ((url: string) => {
+        const s = new FakeSocket(url, { autoOpen: false });
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      }),
+      nowMs: () => clock.now,
+      ...opts,
+    });
+    return { conn, sockets, clock };
+  }
+
+  it("handOffRoomConnection + acquireRoomConnection returns the SAME instance", () => {
+    const { conn } = makeHandoffHarness();
+    handOffRoomConnection(conn);
+    expect(hasRoomConnection()).toBe(true);
+    const picked = acquireRoomConnection("ABCDEF", "Player", () => {});
+    expect(picked).toBe(conn);
+    expect(hasRoomConnection()).toBe(false);
+    releaseRoomConnection();
+  });
+
+  it("acquireRoomConnection with no handoff builds a fresh instance", () => {
+    releaseRoomConnection();
+    expect(hasRoomConnection()).toBe(false);
+    const a = acquireRoomConnection("ABCDEF", "Player", () => {});
+    const b = acquireRoomConnection("ABCDEF", "Player", () => {});
+    expect(a).not.toBe(b);
+  });
+
+  it("connect() after close() re-arms a fresh socket on a handoff instance", async () => {
+    const { conn } = makeHandoffHarness();
+    handOffRoomConnection(conn);
+    const picked = acquireRoomConnection("ABCDEF", "Player", () => {});
+    expect(picked).toBe(conn);
+
+    // Open the first socket (as /room mount would).
+    const ws1 = picked.open ?? Promise.resolve();
+    void ws1;
+    conn.connect();
+    const s1 = FakeSocket.instances.at(-1)!;
+    s1.open();
+    await conn.open;
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    // Close (as /room's useRoom cleanup would).
+    conn.close();
+    expect(s1.readyState).toBe(3);
+
+    // Re-arm (as /play's useRoom effect would): dial a FRESH socket.
+    const reopen = conn.connect();
+    const s2 = FakeSocket.instances.at(-1)!;
+    expect(s2).not.toBe(s1);
+    s2.open();
+    await reopen;
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    // The re-opened socket sent a join frame (the DO's resume-join).
+    const joinFrames = s2.parsed().filter((f) => (f as { type?: string }).type === "join");
+    expect(joinFrames.length).toBeGreaterThan(0);
+    releaseRoomConnection();
+  });
+
+  it("a valid anchor set before close is NOT discarded by the reconnect cycle", async () => {
+    const { conn } = makeHandoffHarness();
+    handOffRoomConnection(conn);
+    const picked = acquireRoomConnection("ABCDEF", "Player", () => {});
+
+    conn.connect();
+    const s1 = FakeSocket.instances.at(-1)!;
+    s1.open();
+    await conn.open;
+    // Drive a full 8-pong round to set the anchor.
+    await conn.syncClock();
+    const anchorBefore = picked.anchor;
+    expect(anchorBefore).not.toBeNull();
+
+    // Close + re-arm.
+    conn.close();
+    const reopen = conn.connect();
+    const s2 = FakeSocket.instances.at(-1)!;
+    s2.open();
+    await reopen;
+
+    // The anchor VALUE survives the cycle: even if a fresh socket triggers a
+    // re-sync (line 298's onopen syncClock), the /play begin() poll sees
+    // anchor !== null on the very first tick — no 8-pong wait. The invariant
+    // is "not null, valid server epoch", not identity.
+    expect(picked.anchor).not.toBeNull();
+    releaseRoomConnection();
   });
 });

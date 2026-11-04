@@ -242,6 +242,26 @@ export class RoomDO extends DurableObject<unknown> {
     });
   }
 
+  /** The physical-alarm wake-up (workerd: a `setAlarm` write does not arm
+   *  the alarm — only this override makes the DO wake at the armed
+   *  instant). Without it the SYNC_START → PLAYING transition (reconcile
+   *  stage, deadline kind `sync_start` at the activation's persisted
+   *  `start_at_ms`) never ran during the 3.5 s sync window: both sockets
+   *  sat idle on /play after activation and reconcile fired only on
+   *  message/close/error events. The pass is queued so it serializes with
+   *  the in-flight socket ops (T11's ordering rule); the wake-time
+   *  reconcile owns the transition (sync-start alarm + `chart_end`
+   *  re-arm) and delivers its post-commit effects. */
+  override async alarm(): Promise<void> {
+    const row = this.roomRow();
+    if (row === null || row.phase === "EXPIRED") return;
+    await this.enqueue(async () => {
+      await this.reconcile(row, this.slotSocketGen());
+    }).catch((e) => {
+      this.reportSafely("alarm", e);
+    });
+  }
+
   private async handleMessage(socket: Socket, frame: string | ArrayBuffer): Promise<void> {
     // W4 T9 — the 5-stage pipeline, stages 1–3 (spec §5.6b): admission
     // (the raw-frame DoS bound, BEFORE any JSON), reconciliation (T9's stub;
@@ -438,13 +458,32 @@ export class RoomDO extends DurableObject<unknown> {
       }
       // Lobby activity re-arms idle expiry + bumps revision on every join
       // (spec §5.4: any state-changing activity re-arms now + 30 min).
-      sql.exec(
-        "UPDATE room SET revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
-        now + IDLE_EXPIRY_MS,
-        this.code(),
-      );
-      // Arm the physical alarm with the committed lobby deadline.
-      this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+      // W4 T16 fix — ONLY in LOBBY: a re-join landing during a round
+      // phase (the /play nav's fresh socket re-joining while the round is
+      // in SYNC_START) must never clobber the persisted `sync_start` /
+      // `chart_end` deadline + its KIND. Overwriting it with `idle` here
+      // made the SYNC_START → PLAYING transition (gated on the kind)
+      // unreachable — the round stalled in the 3.5 s sync window forever.
+      sql.exec("UPDATE room SET revision = revision + 1 WHERE code = ?", this.code());
+      const curPhase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
+      if (curPhase === "LOBBY") {
+        sql.exec(
+          "UPDATE room SET next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+          now + IDLE_EXPIRY_MS,
+          this.code(),
+        );
+        this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+      } else {
+        // Non-LOBBY: re-arm the PHYSICAL alarm to the persisted deadline
+        // only (the kind + instant are the activation's — never touch
+        // them; narrowing to the fallback sweep is the disconnect pass's
+        // job, not the join's).
+        const persisted = sql
+          .exec<{ next_alarm_ms: number | null }>("SELECT next_alarm_ms FROM room WHERE code = ?", this.code())
+          .one()
+          .next_alarm_ms;
+        if (persisted !== null) this.state.storage.setAlarm(persisted);
+      }
 
       // COMMITTED: serialize the FULL attachment (two-stage, step 2).
       socket.serializeAttachment(
@@ -490,6 +529,38 @@ export class RoomDO extends DurableObject<unknown> {
     this.broadcastState();
     // Re-offer last_result_json while it is non-null (spec §5.3 retention).
     this.offerLastResult();
+    // W4 T16 Stage 2: a fresh /play socket resume-joins AFTER the round is
+    // already in SYNC_START. The DO's one-shot `start_at` broadcast happened
+    // on the old /room socket, which the resume replaced — the fresh socket
+    // never saw it. Re-offer the persisted `start_at` to the joiner only;
+    // other live sockets already received it (or will via their own
+    // reconnect), so the joiner is the sole missing recipient.
+    this.offerStartAtOnJoin(resumeOf !== null);
+  }
+
+  /** Re-offer the round's `start_at` to the joiner's slot when the round is
+   *  activated (a resume join during SYNC_START or later). No-op otherwise.
+   *  Uses the joiner's `slotSocketGen` bound to the just-committed socket
+   *  generation, so the re-offer targets only the socket that re-joined. */
+  private offerStartAtOnJoin(isResume: boolean): void {
+    if (!isResume) return;
+    const sql = this.sql();
+    const row = this.roomRow();
+    if (row === null || row.phase === "EXPIRED") return;
+    const rr = sql
+      .exec<{ start_at_ms: number | null }>(
+        "SELECT start_at_ms FROM rounds WHERE round_id = ?",
+        row.round_attempt_id,
+      )
+      .toArray();
+    if (rr.length === 0 || rr[0]!.start_at_ms === null) return;
+    const frame = JSON.stringify({
+      type: "start_at",
+      serverTimeMs: rr[0]!.start_at_ms,
+      roundId: row.round_attempt_id!,
+    });
+    const outs = this.recipients(row.generation);
+    for (const s of outs) s.send(frame);
   }
 
   /** The replaced-socket rule: a close whose attachment generation is
@@ -593,6 +664,11 @@ export class RoomDO extends DurableObject<unknown> {
       this.state.storage.transactionSync(() => {
         this.sql().exec("UPDATE players SET ready = 1 WHERE player_id = ?", att.playerId);
         const now = this.nowMs();
+        // W4 T16 fix — a single-player ready is still LOBBY: the round has
+        // not activated (both ready → the activation branch below), so the
+        // `sync_start` deadline does not yet exist to clobber. This branch
+        // is the only one that may arm `idle` here; the activation branch
+        // replaces it with the `sync_start` deadline in one transaction.
         this.sql().exec(
           "UPDATE room SET revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
           now + IDLE_EXPIRY_MS,
@@ -1022,7 +1098,7 @@ export class RoomDO extends DurableObject<unknown> {
     let startAt: { serverTimeMs: number } | null = null;
     if (row.round_attempt_id !== null) {
       const r = sql
-        .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | null; start_at_ms: number | null }>(
+        .exec<{ round_id: string; pool_id: string; content_hash: string; round_seed: Uint8Array | ArrayBuffer | null; start_at_ms: number | null }>(
           "SELECT round_id, pool_id, content_hash, round_seed, start_at_ms FROM rounds WHERE round_id = ?",
           row.round_attempt_id,
         )
@@ -1038,7 +1114,7 @@ export class RoomDO extends DurableObject<unknown> {
           roundSeed:
             rr.round_seed === null
               ? ""
-              : Array.from(rr.round_seed, (b) => b.toString(16).padStart(2, "0")).join(""),
+              : matchSeedHex(rr.round_seed),
         };
         // `startAt` is populated on the activation commit (spec §5.3: the
         // snapshot carries the round's start instant once the rounds row exists).

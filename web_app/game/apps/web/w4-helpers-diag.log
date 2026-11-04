@@ -1,0 +1,54 @@
+poll failed: Error: Timeout 60000ms exceeded while waiting on the predicate
+FINAL A: http://localhost:3000/play?room=NRF8QR
+FINAL B: http://localhost:3000/play?room=NRF8QR
+A=http://localhost:3000/room B=http://localhost:3000/room
+A console errors:
+[info] [room-ready] guard: selectionId=a3543149-82bf-42dc-9bec-25d996a10449 selectedPoolId=short
+[info] [room-ready] poolSlot(short) = short
+[error] WebSocket connection to 'ws://localhost:8788/room/NRF8QR/ws' failed: Error during WebSocket handshake: net::ERR_CONNECTION_RESET
+B console errors:
+[info] [room-ready] guard: selectionId=a3543149-82bf-42dc-9bec-25d996a10449 selectedPoolId=short
+[info] [room-ready] poolSlot(short) = short
+[error] WebSocket connection to 'ws://localhost:8788/room/NRF8QR/ws' failed: Error during WebSocket handshake: net::ERR_CONNECTION_RESET
+A frames:
+{"type":"state_self","playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","resumeToken":"12d804794fee19d0c4dea09c83dac06ae86d7161143bc411049f2e7bd384c5d0","expectedSeq":1}
+{"type":"state","snapshot":{"revision":1,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"","selectedContentHash":"","selectionId":null},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719810487}}
+{"type":"pong","t":2961,"serverTimeMs":1793718010524}
+{"type":"pong","t":2961,"serverTimeMs":1793718010528}
+{"type":"pong","t":2961,"serverTimeMs":1793718010531}
+{"type":"pong","t":2961,"serverTimeMs":1793718010535}
+{"type":"pong","t":2961,"serverTimeMs":1793718010618}
+{"type":"pong","t":2961,"serverTimeMs":1793718010622}
+{"type":"pong","t":2961,"serverTimeMs":1793718010626}
+{"type":"pong","t":2961.10000000149,"serverTimeMs":1793718010660}
+{"type":"state","snapshot":{"revision":2,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"","selectedContentHash":"","selectionId":null},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719812158}}
+{"type":"state","snapshot":{"revision":3,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719812376}}
+{"type":"state","snapshot":{"revision":4,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719813992}}
+{"type":"state","snapshot":{"revision":5,"room":{"code":"NRF8QR","phase":"SYNC_START","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":{"roundId":"a3543149-82bf-42dc-9bec-25d996a10449","poolId":"short","contentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","roundSeed":"780ec10c755d65700344e41428955fdd9aa23b8ad7b919617839960696636925"},"deadlineKind":"sync_start","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":{"serverTimeMs":1793718018935},"deadlineMs":1793718018935}}
+{"type":"start_at","serverTimeMs":1793718018935,"roundId":"a3543149-82bf-42dc-9bec-25d996a10449"}
+B frames:
+{"type":"state_self","playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","resumeToken":"5867f8a99748fb09c4a5813d27f451c50b77a0ca0be714885222bbb89c9a2ed6","expectedSeq":1}
+{"type":"state","snapshot":{"revision":2,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"","selectedContentHash":"","selectionId":null},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719812158}}
+{"type":"pong","t":803,"serverTimeMs":1793718012200}
+{"type":"pong","t":803.2999999970198,"serverTimeMs":1793718012205}
+{"type":"pong","t":803.2999999970198,"serverTimeMs":1793718012208}
+{"type":"pong","t":803.2999999970198,"serverTimeMs":1793718012215}
+{"type":"pong","t":803.3999999985099,"serverTimeMs":1793718012276}
+{"type":"pong","t":803.3999999985099,"serverTimeMs":1793718012281}
+{"type":"pong","t":803.3999999985099,"serverTimeMs":1793718012285}
+{"type":"pong","t":803.3999999985099,"serverTimeMs":1793718012308}
+{"type":"state","snapshot":{"revision":3,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719812376}}
+{"type":"state","snapshot":{"revision":4,"room":{"code":"NRF8QR","phase":"LOBBY","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":null,"deadlineKind":"idle","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":false,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":null,"deadlineMs":1793719813992}}
+{"type":"state","snapshot":{"revision":5,"room":{"code":"NRF8QR","phase":"SYNC_START","hostId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","matchSeed":"25a9ef1cfd33dd739581a942496562ff","selectedPoolId":"short","selectedContentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","selectionId":"a3543149-82bf-42dc-9bec-25d996a10449"},"round":{"roundId":"a3543149-82bf-42dc-9bec-25d996a10449","poolId":"short","contentHash":"3f562193b040e754d99358ab5d6e442e6ac30895bfd66399a5c8a88cb831b422","roundSeed":"780ec10c755d65700344e41428955fdd9aa23b8ad7b919617839960696636925"},"deadlineKind":"sync_start","players":[{"playerId":"727d8fd4-bb01-4e68-b35c-6702d759b5a8","displayName":"Player","slot":"p1","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0},{"playerId":"1b4622ca-ec75-4c50-a140-6ab63c90321b","displayName":"Player","slot":"p2","ready":true,"connected":true,"score":0,"combo":0,"maxCombo":0,"accuracy":0,"weightsSum":0}],"startAt":{"serverTimeMs":1793718018935},"deadlineMs":1793718018935}}
+{"type":"start_at","serverTimeMs":1793718018935,"roundId":"a3543149-82bf-42dc-9bec-25d996a10449"}
+diagnostic readyLog:
+slot1 poolId=short dom=[you
+Player
+not ready / slot 2
+Player
+not ready] page=lobby
+slot2 poolId=short dom=[slot 1
+Player
+ready / you
+Player
+not ready] page=lobby

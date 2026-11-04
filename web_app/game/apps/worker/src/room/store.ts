@@ -108,6 +108,16 @@ export function activateRound(
         p.player_id,
       );
     }
+    // 4b. W4 T16: the activating player's `client_ready` is THIS commit —
+    // persist `ready = 1` for EVERY player in the activation transaction.
+    // Without this the activating (joining) player's ready flag stays 0 on
+    // the wire: the activation branch in `handleClientReady` ran because the
+    // OPPONENT was ready, so the own row was never written by the single-
+    // player branch. A missing persist makes repeated `client_ready` from
+    // the same player re-enter the activation branch (duplicate `rounds`
+    // INSERT → PK violation, thrown silently) instead of the §5.9a
+    // idempotent repeat.
+    sql.exec("UPDATE players SET ready = 1 WHERE slot = ? OR slot = ?", 1, 2);
     // 5. Phase + the armed deadline + revision, one statement.
     sql.exec(
       "UPDATE room SET phase = 'SYNC_START', next_alarm_ms = ?, next_alarm_kind = 'sync_start', revision = revision + 1 WHERE code = ?",

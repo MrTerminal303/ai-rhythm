@@ -65,6 +65,17 @@ const snapshotSchema = z.strictObject({
       roundSeed: roundSeedSchema,
     })
     .nullable(),
+  // W4 T16 — `startAt` (the shared start instant the clients project onto
+  // their audio clocks) was carried ONLY on the separate `start_at` frame,
+  // so a client that missed that frame (the leave-lobby nav's re-join)
+  // could never start the song: `/play`'s `begin` poll waits on
+  // `room.startAt` and `anchor`, both null forever, and `clock` is never
+  // started ("clock not started"). Carrying it in EVERY `state` snapshot
+  // (the DO's `broadcastFrame` already fills it off `room.round_attempt_id`)
+  // makes the field redundant-but-safe: the `start_at` frame stays the
+  // canonical notice, but any `state` receipt after activation heals a
+  // dropped socket without re-arming the alarm.
+  startAt: z.strictObject({ serverTimeMs: z.number() }).nullable(),
   deadlineKind: deadlineKindSchema,
   players: z.array(
     z.strictObject({
@@ -80,7 +91,6 @@ const snapshotSchema = z.strictObject({
       weightsSum: z.number(),
     }),
   ),
-  startAt: z.strictObject({ serverTimeMs: z.number() }).nullable(),
   deadlineMs: z.number().nullable(),
 });
 

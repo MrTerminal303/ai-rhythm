@@ -137,13 +137,17 @@ describe("AudioClock", () => {
 
   // W4 T14 fix r2: a late gate click means the projected start is already in the past; Web Audio
   // throws RangeError for a `when` before currentTime. Clamp to now — the late start becomes
-  // "start now" (audio simply begins partway into the song), not a crash.
-  it("startAtCtxTime clamps a past projected start to currentTime (no throw)", () => {
+  // "start now", not a crash. W4 T16 flake-fix r5: a clamped start REPLAYS the song from the
+  // front of the chart (sourceStartCtxTime stays `when`, buffer offset stays 0) so the early
+  // targets keep their chart times and a late start degrades to "the song restarts now" rather
+  // than pre-sweeping a hold's head/tail.
+  it("startAtCtxTime clamps a past projected start to currentTime, replaying from the front (no throw)", () => {
     const { ctx, calls, keeper } = makeCtx();
     const c = new AudioClock(ctx, keeper, () => 0);
     c.load({}, asAudioOffsetMs(0));
     expect(() => c.startAtCtxTime(-0.6)).not.toThrow();
     expect(calls).toEqual([{ when: 100, offset: 0 }]); // currentTime (100), not −0.6
-    expect(c.chartTimeMs()).toBe(0);
+    ctx.currentTime = 101; // 1 s of the replayed song
+    expect(c.chartTimeMs()).toBe(1000);
   });
 });

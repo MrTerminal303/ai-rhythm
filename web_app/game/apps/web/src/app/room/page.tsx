@@ -35,7 +35,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { POOL, poolSlot, type PoolId } from "@airhythm/shared";
 import { useRoom, type UseRoomStore } from "../../multiplayer/use-room.js";
-import { RoomConnection } from "../../multiplayer/connection.js";
+import { RoomConnection, handOffRoomConnection, acquireRoomConnection } from "../../multiplayer/connection.js";
 import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
 import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 
@@ -97,12 +97,11 @@ function defaultDisplayName(): string {
 
 function defaultStoreFactory(): UseRoomStore {
   const code = readStoredRoomCode() ?? "";
-  return new RoomConnection({
+  return acquireRoomConnection(
     code,
-    displayName: defaultDisplayName(),
-    onMessage: () => {},
-    onStatus: () => {},
-  });
+    defaultDisplayName(),
+    () => {},
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -120,7 +119,22 @@ export default function RoomPage() {
   const router = useRouter();
   const hooks: RoomTestHooks = (typeof window === "undefined" ? undefined : window.__roomTestHooks) ?? roomTestHooks;
   const displayName = hooks.displayName ?? defaultDisplayName();
-  const room = useRoom(hooks.storeFactory ?? defaultStoreFactory);
+  const store = useRoom(hooks.storeFactory ?? defaultStoreFactory);
+  // W4 T16 diag seam: surface the store behind the E2E flag so the spec's
+  // Ready-click probe can read the page's OWN view of `selectedPoolId`
+  // (the exact value the onReady guard tests). Production builds
+  // (NEXT_PUBLIC_E2E unset) never expose it.
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_E2E === "1" && typeof window !== "undefined") {
+      (window as unknown as { __roomStore?: unknown }).__roomStore =
+        store as unknown;
+    }
+  }, [store]);
+  // W4 T16 diag seam: surface the room store's snapshot on window behind
+  // the E2E flag so the spec's Ready-click probe can read the page's OWN
+  // view of `selectedPoolId` (the exact value the onReady guard tests).
+  // Production builds (NEXT_PUBLIC_E2E unset) never expose it.
+  const room = store;
 
   const [roomCode, setRoomCode] = useState<string | null>(() => readStoredRoomCode());
   const [creating, setCreating] = useState(false);
@@ -221,19 +235,35 @@ export default function RoomPage() {
     // room-screen test harness renders the page bare), so the leave-lobby
     // seam prefers the test's `navigate` hook and falls back to the router.
     if (hooks.navigate) {
-      hooks.navigate(`/play?room=${encodeURIComponent(code)}`);
+      // W4 T16 Stage 2: hand the live connection to /play before the leave-lobby
+    // navigation. /play's `useRoom` factory picks it up via `acquireRoomConnection`
+    // and reuses the same socket — no fresh resume-join that would stall the
+    // 8-pong clock sync.
+    handOffRoomConnection(store as unknown as RoomConnection);
+    hooks.navigate(`/play?room=${encodeURIComponent(code)}`);
       return;
     }
     router.replace(`/play?room=${encodeURIComponent(code)}`);
   }, [room.round, router, hooks]);
 
   // -- the Ready handler: the primary audio-unlock gesture -----------------
+  // W4 T16 diag seam: log the exact values the onReady guard sees, so a
+  // dropped commit can be attributed from the browser console (test-side
+  // readout only; no behavior change — the returns below are unchanged).
   const onReady = async (): Promise<void> => {
     const liveRoom = roomRef.current;
     const currentSelection = liveRoom.selectionId;
     const poolId = liveRoom.selectedPoolId;
+    if (process.env.NEXT_PUBLIC_E2E === "1") {
+      console.info(
+        `[room-ready] guard: selectionId=${currentSelection} selectedPoolId=${poolId}`,
+      );
+    }
     if (currentSelection === null || poolId === null) return;
     const slot = poolSlot(poolId);
+    if (process.env.NEXT_PUBLIC_E2E === "1") {
+      console.info(`[room-ready] poolSlot(${poolId}) = ${slot === undefined ? "undefined" : slot.id}`);
+    }
     if (slot === undefined) return;
 
     // 1. Create + resume the context WHILE the click is live — the ONLY
@@ -299,6 +329,10 @@ export default function RoomPage() {
       className="flex min-h-screen flex-col items-center justify-center gap-6 p-6"
       style={{ background: "var(--bg)", color: "var(--text)" }}
     >
+      {/* W4 T16 Stage 1B hydration marker: a hidden sentinel rendered by React
+       *  after the client component has mounted and handlers are attached.
+       *  Test-only, gated behind NEXT_PUBLIC_E2E — production renders nothing. */}
+      {process.env.NEXT_PUBLIC_E2E === "1" && <span data-testid="room-hydrated" hidden />}
       <h1 className="text-3xl font-semibold tracking-tight">Room</h1>
 
       {/* The room code: visible in both the create/join form (the identity

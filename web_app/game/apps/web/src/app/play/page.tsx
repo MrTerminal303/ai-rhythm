@@ -27,7 +27,7 @@ import { SnapshotStore, useGameSnapshot } from "../../ui/snapshot-store.js";
 import { buildRunResult, lastRunStore } from "../../ui/last-run.js";
 import { getAuthSnapshot, getServerAuthSnapshot, isAuthenticated, subscribeAuth } from "../../auth/auth.js";
 import { Hud, JUDGE_LABEL } from "../../ui/hud.js";
-import { RoomConnection } from "../../multiplayer/connection.js";
+import { RoomConnection, acquireRoomConnection, releaseRoomConnection } from "../../multiplayer/connection.js";
 import { useRoom, type UseRoom } from "../../multiplayer/use-room.js";
 import { takeAudioHandoff, storeAudioHandoff, type AudioHandoff } from "../../multiplayer/audio-handoff.js";
 import type { NoteState, Renderer } from "../../engine/types.js";
@@ -1123,6 +1123,7 @@ function RoomPlayPage({ code }: { code: string }) {
   // RoomConnection's own (the hook's snapshot has no anchor, and scoring may only travel
   // through enqueueEvents — never the general transport).
   const connRef = useRef<RoomConnection | null>(null);
+  const lastBeginWaitLogRef = useRef(0);
   const [gateError, setGateError] = useState<string | null>(null);
   // The T13 Ready click stored the pair in memory; a deep link finds nothing → the gate renders.
   const [handoff, setHandoff] = useState<AudioHandoff | null>(() => takeAudioHandoff());
@@ -1135,22 +1136,27 @@ function RoomPlayPage({ code }: { code: string }) {
       connRef.current = fixture as unknown as RoomConnection;
       return fixture;
     }
-    const conn = new RoomConnection({
+    const conn = acquireRoomConnection(
       code,
-      displayName: roomDisplayName(),
-      onMessage: (m: ServerMessage) => {
+      roomDisplayName(),
+      (m: ServerMessage) => {
         // opp_judge / opp_miss drive the opponent pane's flashes (§5.7) — cosmetic only,
         // nothing here can reach the score path.
         if (m.type === "opp_judge") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: m.grade });
         else if (m.type === "opp_miss") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: "miss" });
       },
-      onStatus: () => {},
-    });
+    );
     connRef.current = conn;
     return conn;
   });
   const roomRef = useRef(room);
   roomRef.current = room;
+
+  // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
+  // so the /room → /play shared socket actually tears down.
+  useEffect(() => {
+    return () => releaseRoomConnection();
+  }, []);
 
   // The chart the round plays — the activated round's pool entry, i.e. the same shared chart
   // both panes render. Falls back to the host's current pick while the round is being set up.
@@ -1239,6 +1245,18 @@ function RoomPlayPage({ code }: { code: string }) {
         renderDualActive: () => renderer.panesDrawnLastFrame === 2,
         paneLayouts: () => [paneLayout(canvas.clientWidth, "opp"), paneLayout(canvas.clientWidth, "own")],
         forcePerfReport: () => emitPerfReport("forced"),
+        // W4 T16 flake-fix r5 diag seam: the /play connection's own sync state, so a
+        // stuck `anchor` is attributable (syncing flag, collected pongs, open sockets).
+        syncState: () => {
+          const c = connRef.current;
+          if (c === null || c === undefined) return "no conn";
+          return JSON.stringify({
+            anchor: (c as unknown as { anchor: unknown }).anchor ?? "null",
+            syncing: (c as unknown as { syncing: boolean }).syncing,
+            pongSamples: (c as unknown as { pongSamples: unknown[] }).pongSamples?.length ?? 0,
+            lastSyncAttemptMs: (c as unknown as { lastSyncAttemptMs: number }).lastSyncAttemptMs,
+          });
+        },
       } as never;
     }
 
@@ -1263,6 +1281,55 @@ function RoomPlayPage({ code }: { code: string }) {
       const startAt = roomRef.current.startAt ?? (e2eRoom ? Date.now() + E2E_START_DELAY_MS : null);
       const anchor = conn?.anchor ?? (e2eRoom ? { clientPerfAtSyncMs: performance.now(), serverEpochAtSyncMs: Date.now() } : null);
       if (conn === null || startAt === null || anchor === null) {
+        // W4 T16 Stage 3D fail-closed guard: if the anchor has been armed
+        // (syncing completed) but `startAt` is still null, OR if both are
+        // present but the projected start time is already in the past
+        // (the song has begun before we arrived), we MUST NOT silently
+        // front-replay — that state means the DO has likely already swept
+        // the round. Surface a diagnosable "start missed" state instead.
+        if (conn !== null && !e2eRoom && anchor !== null && startAt !== null) {
+          const now = performance.now();
+          const serverNow = serverNowMs(anchor, now);
+          if (serverNow - startAt > 5_000) {
+            // startAt is more than 5 s in the past: the round has
+            // definitely been activated. The front-replay clamp in
+            // audio-clock.ts would replay from t=0, but by this point
+            // the DO's sweep deadlines (t + window + margin + grace)
+            // are already passing — the song will miss its early notes.
+            // Surfacing this as an explicit "late start" state is the
+            // approved late-start policy (§3D brief).
+            if (process.env.NEXT_PUBLIC_E2E === "1") {
+              console.info(
+                `[play-begin] LATE START: startAt=${startAt} serverNow=${serverNow} ` +
+                  `chartEnd=${slot.chartEndMs} — starting audio at t=0 (front-replay clamp); ` +
+                  `early targets may be sweep-missed by the DO`,
+              );
+            }
+            // ponytail: log-only guard; upgrade path is a lateStart UI
+            // state that disables input and shows "start missed". Add when
+            // the brief approves a visible start-missed surface. For now the
+            // front-replay clamp + DO receive-time grading is the correct
+            // policy (early notes sweep-miss, rest of round plays).
+          }
+        }
+        // W4 T16 flake-fix r5: re-arm a stalled sync round (one whose pongs
+        // were lost to the /room → /play socket replacement) instead of
+        // re-calling `syncClock()` blindly — the latter is a no-op while
+        // `syncing` is stuck, which is exactly the stuck state that kept
+        // `anchor` null and `begin()` polling forever.
+        if (conn !== null && anchor === null && !e2eRoom) {
+          conn.ensureSyncArmed();
+        }
+        const nowMs = performance.now();
+        if (process.env.NEXT_PUBLIC_E2E === "1" && nowMs - lastBeginWaitLogRef.current >= 1000) {
+          lastBeginWaitLogRef.current = nowMs;
+          const pongCount = conn !== null ? (conn as unknown as { totalPongsReceivedCount: number }).totalPongsReceivedCount : 0;
+          console.info(
+            `[play-begin] waiting conn=${conn === null ? "null" : "ok"} ` +
+              `startAt=${startAt} anchor=${anchor === null ? "null" : "ok"} ` +
+              `pongs=${pongCount}`,
+          );
+        }
         waitTimer = window.setTimeout(begin, 100); // start_at / clock anchor not here yet
         return;
       }

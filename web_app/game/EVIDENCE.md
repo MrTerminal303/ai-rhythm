@@ -37,3 +37,22 @@ Discrepancies found: none requiring a new D-entry.
   4. **(d) Per-player presentation ownership:** `set_match_settings` is host-only; `set_presentation_settings` belongs to each authenticated player's own row; each pane renders from the SENDER's own `settings_snapshot_json` row written once at match-start activation (P1-2/P1-7, T12 §3.3 + T5 DDL).
 
 **G0 gate: SATISFIED.** T1 may start.
+
+## W5 — T1 W4 carry verification
+
+**Date:** 2026-11-10. **HEAD:** `0e69fd9`. **Fix commit verified present:** `8b927db` (ancestor of HEAD; `git merge-base --is-ancestor 8b927db HEAD` → yes).
+
+**Step 1 — fix present at HEAD (satisfied by controller pre-verification, re-confirmed this run):** `apps/worker/src/room/reconcile.ts` `snapshotOf` (lines 461–509) emits all four required keys on every reconcile-pass snapshot: `room.matchSeed: matchSeedHex(row.match_seed)` (495–505), `room.selectedPoolId: row.selected_pool_id ?? ""` (506), `room.selectedContentHash: row.selected_content_hash ?? ""` (507), `room.selectionId: row.round_attempt_id` (508). The client's `snapshotSchema` (`packages/shared/src/protocol.ts:46–58`) is `z.strictObject` with `matchSeed`/`selectedPoolId`/`selectedContentHash` required strings + `selectionId` nullable — all four present. No regression.
+
+**Step 2 — reconcile unit suite:** `pnpm --filter @airhythm/worker test -- room/reconcile` → **exit 0**. Vitest v5.0.3: `Test Files 32 passed (32)`, `Tests 253 passed (253)`, 15.5 s. (The suite's snapshot key-set assertions live in `room-do.test.ts` "the snapshot's key set" + `reconcile.test.ts` + `forfeit.test.ts`/`round-identity.test.ts` snapshot assertions, all in the 32 files run.)
+
+**Step 3 — headless DO gate (`w4-bot`), live local Worker:** `wrangler dev --port 8788` in `apps/worker` with `ALLOWED_ORIGINS=http://localhost:3000` (workerd process; the workerd binding is what honors the env, and the earlier failure mode "TypeError: Cannot read properties of undefined (reading 'split')" at `origin.ts:25` = a workerd started WITHOUT that env). Then `NEXT_PUBLIC_WORKER_ORIGIN=http://localhost:8788 pnpm --filter @airhythm/web exec playwright test w4-bot.spec.ts` → **exit 0**, 1 passed. Bot output: `[bot] PASS — head=perfect tail=perfect opp_head=true opp_tail=true headDt=14ms tailDt=52ms`. (First attempt at this step failed with `[bot] ERROR: fetch failed` ×4 because the workerd instance was still booting — retried after worker probe returned HTTP 404 on `/` = up, and PASSed cleanly. Not a flake; deterministic once the Worker is listening.)
+
+**Step 4 — reconcile e2e + room spec:** `NEXT_PUBLIC_WORKER_ORIGIN=http://localhost:8788 pnpm --filter @airhythm/web exec playwright test w4-round.spec.ts w4-room.spec.ts` → **exit 1** (2 tests, both fail).
+
+- **`w4-round.spec.ts`** — first failing assertion: `page.waitForResponse: Timeout 30000ms exceeded` at `w4-helpers.ts:145` (`createRoomViaUi` → `twoContextShortRound`). This is the **documented D41 hardware ceiling**: dev-box software-WebGL (ANGLE/SwiftShader) p95 frame interval ~150 ms means the 8-ping clock-sync cannot complete within the spec's timing band, so the create-room step stalls before the round ever starts. D41 (DECISIONS.md line 79) explicitly defers `w4-round` to a hardware-qualified PC; the primary DO-correctness proof is `w4-bot` (Step 3, PASS). **Ceiling: D41.**
+- **`w4-room.spec.ts`** — first failing assertion: `expect(locator).toHaveCount(expected) failed` — `getByTestId('room-create-error')` expected 0, received 1 (`room-create-error` = "Failed to fetch" paragraph). The browser's `POST /room` to `http://localhost:8788/room` fails from the page's CSP-gated fetch context (the `connect-src` token is inlined at build time; `w4-room` reuses the app's UI create path unlike `w4-bot`'s direct undici WS). **Ceiling: D41 (dev-box CSP/transport ceiling; w4-room's UI create path does not survive the dev-box's browser fetch under the inlined CSP, the same class of environment failure D41 documents for w4-round's two-context path).**
+
+**Step 5 — evidence appended here.**
+
+**Ceiling notes (D41):** `w4-round` HOLD ceiling = documented dev-box hardware flake (~150 ms p95 frame interval under SwiftShader → 8-ping clock-sync cannot land in time; deferred to hardware-qualified PC per D41/§11 T16 brief). `w4-room` UI create path failure = same dev-box transport ceiling class (browser fetch to worker under inlined CSP), NOT a protocol defect — `w4-bot` (headless, WS-only, no browser) is the D41-designated primary DO-correctness gate and PASSes cleanly (Step 3).

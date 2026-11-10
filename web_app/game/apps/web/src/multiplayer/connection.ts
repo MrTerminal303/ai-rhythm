@@ -34,6 +34,7 @@
 // measuring its own loopback, not the wire RTT.
 
 import {
+  FATAL_ERROR_CODES,
   poolSlot,
   selectClockAnchor,
   serverNowMs,
@@ -41,6 +42,7 @@ import {
   type ClockAnchor,
   type ClientMessage,
   type DeadlineKind,
+  type ErrorCode,
   type PoolId,
   type ServerMessage,
   type TargetKind,
@@ -89,6 +91,10 @@ export interface RoomConnectionOptions {
   onMessage: (m: ServerMessage) => void;
   onStatus: (s: "connecting" | "open" | "closed" | "error") => void;
   /** Test seam: defaults to the browser `WebSocket`. */
+  /** W5 T2: fires exactly once per fatal code per connection (a Set guards
+   *  duplicate frames). The DO has already closed the socket; the caller
+   *  renders the terminal notice and stops. Non-fatal codes never reach it. */
+  onFatalError?: (code: ErrorCode) => void;
   webSocketFactory?: (url: string) => WebSocket;
   /** Test seam: defaults to `performance.now`. */
   nowMs?: () => number;
@@ -193,6 +199,9 @@ export class RoomConnection {
   private reSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private syncing = false;
+  /** W5 T2 — fatal codes already fired through `onFatalError` (duplicate
+   *  frames cannot re-fire; one notification per code per connection). */
+  private fatalFired = new Set<ErrorCode>();
   /** When the current sync round was armed — `ensureSyncArmed` re-arms a
    * stalled round whose pongs were lost to a socket replacement. */
   private lastSyncArmedMs = 0;

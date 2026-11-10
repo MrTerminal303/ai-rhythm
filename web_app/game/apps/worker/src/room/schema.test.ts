@@ -13,6 +13,7 @@ import {
   type SqlLike,
 } from "./schema.js";
 import { makeState } from "../test-harness.js";
+import { processDueEvents } from "./scheduler.js";
 
 const PHASES = ["LOBBY", "SYNC_START", "PLAYING", "ROUND_RESULT", "EXPIRED"] as const;
 const SEED16 = new Uint8Array(16); // satisfies CHECK(length(match_seed) = 16)
@@ -267,26 +268,35 @@ describe("room/schema.ts", () => {
     h.sql.close();
   });
 
-  it("W5 T4: a successful cleanup_retry marks the ORIGINAL event processed + clears last_error/failed_at_ms in the same tx — EXCEPT the audio_cleanup original stays failed (the two-stage model)", () => {
+  it("W5 T4: a successful cleanup_retry through processDueEvents resolves the ORIGINAL to processed (state kind) — an audio_cleanup original stays failed and the CHILD re-enters deletion_pending (the two-stage model, P1-1 R23)", () => {
     const h = makeState();
     const s = h.sql;
-    // A state-kind original failed once, its retry-1 child succeeds:
+    // A state-kind original failed once, its retry-1 child succeeds through
+    // the REAL processDueEvents path:
     s.exec(
-      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('state-1', 'state', 0, '{}', 'failed', 1, 0, 0, 'e1')",
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('state-1', 'state', 0, '{\"roundId\":\"r1\"}', 'failed', 1, 0, 0, 'e1')",
     );
     s.exec(
       "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('cleanup_retry-state-1-1', 'cleanup_retry', 0, '{\"eventId\":\"state-1\"}', 'pending', 0, 0)",
     );
-    h.state.storage.transactionSync(() => {
-      s.exec(
-        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = 'state-1'",
-        0,
-      );
-      s.exec(
-        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ? WHERE id = 'cleanup_retry-state-1-1'",
-        0,
-      );
-    });
+    // An audio_cleanup original failed once, its retry-1 child pending:
+    s.exec(
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('ac-1', 'audio_cleanup', 0, '{\"uploadId\":\"u1\"}', 'failed', 1, 0, 0, 'e1')",
+    );
+    s.exec(
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('cleanup_retry-ac-1-1', 'cleanup_retry', 0, '{\"eventId\":\"ac-1\"}', 'pending', 0, 0)",
+    );
+    const out = h.state.storage.transactionSync(() =>
+      processDueEvents(s, 1_000, (t, e) => {
+        // Stage 1 for an audio_cleanup original: the decision is committed,
+        // the async Storage delete is NOT yet acknowledged.
+        if (e.kind === "audio_cleanup") {
+          return { kind: "deletion_pending", intent: { intent: "delete", objectKey: "uploads/u1" } };
+        }
+        return { kind: "applied" };
+      }),
+    );
+    // The state-kind original resolved to processed + failure metadata cleared:
     const o = s.exec<{ status: string; attempt_count: number; last_error: string | null; failed_at_ms: number | null }>(
       "SELECT status, attempt_count, last_error, failed_at_ms FROM scheduled_events WHERE id = 'state-1'",
     ).one();
@@ -294,13 +304,21 @@ describe("room/schema.ts", () => {
     expect(o.attempt_count).toBe(0);
     expect(o.last_error).toBeNull();
     expect(o.failed_at_ms).toBeNull();
+    expect(s.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'cleanup_retry-state-1-1'").one().status).toBe("processed");
     // The audio_cleanup original RETAINS its failed status (the async
-    // Storage delete owns the terminal transition — P1-1 R23):
-    s.exec(
-      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('ac-1', 'audio_cleanup', 0, '{}', 'failed', 1, 0, 0, 'e1')",
-    );
-    const ac = s.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'ac-1'").one();
+    // Storage delete owns the terminal transition — P1-1 R23); the CHILD is
+    // the row in deletion_pending:
+    const ac = s.exec<{ status: string; attempt_count: number }>(
+      "SELECT status, attempt_count FROM scheduled_events WHERE id = 'ac-1'",
+    ).one();
     expect(ac.status).toBe("failed");
+    expect(ac.attempt_count).toBe(1); // the budget is untouched by the sync pass
+    expect(s.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'cleanup_retry-ac-1-1'").one().status).toBe("deletion_pending");
+    // The handoff names the CHILD (executingEventId) + the original identity:
+    expect(out.deletionPending).toEqual([
+      expect.objectContaining({ executingEventId: "cleanup_retry-ac-1-1" }),
+    ]);
+    expect((out.deletionPending[0]!.originalEvent as { id: string }).id).toBe("ac-1");
     h.sql.close();
   });
 

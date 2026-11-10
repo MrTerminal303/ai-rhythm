@@ -51,25 +51,30 @@ import { teardown, type SocketLike } from "./expiry.js";
 import { attachmentOf, parseAttachment } from "./attachment.js";
 import {
   processDueEvents,
-  rearm,
-  requeueDeletionPending,
+  nextDueMs,
+  rearmFromDueEvents,
   type CleanupIntent,
   type ScheduledEvent,
   type TransitionApply,
 } from "./scheduler.js";
 
 /** W5 T4 — the DO-level `reconcileOverdue` hook: one `transactionSync` pass
- *  that (a) re-queues any `deletion_pending` row stuck at boot to `pending`
- *  with `due_ms = now` (the P0-2 restart-reconciliation — a lost async op
- *  is immediately re-armed by the first `dueEvents` pass after boot), then
- *  (b) drains every DUE event via `processDueEvents` — the caller's clock
+ *  that drains every DUE event via `processDueEvents` — the caller's clock
  *  is `now` (the caller's `Date.now()`; `apply` is the T5-injected
  *  transition signature, a no-op in T4). The physical-alarm re-arm runs
  *  AFTER the commit (post-`processDueEvents`): the retry rows the failure
- *  path scheduled are covered by `nextDueMs` — `rearm` deletes the alarm
- *  when no pending row remains. The DO calls this BEFORE any
- *  `reconcilePhase` work in the message path (T4 Step 6: "reconcile ALL
- *  overdue events first"), in one `transactionSync` per op. */
+ *  path scheduled are covered by `nextDueMs` — `rearmFromDueEvents`
+ *  deletes the alarm when no pending row remains.
+ *
+ *  CALLED EXACTLY ONCE PER PASS — the RoomDO's outer call site (in
+ *  `room-do.ts`, immediately BEFORE `reconcilePhase`); it is deliberately
+ *  NOT called inside `reconcilePhase` (review round 1, I2): a second call
+ *  per op would re-drain the same due events and, worse, re-run the boot
+ *  re-queue on every message. `requeueDeletionPending` is confined to the
+ *  RoomDO CONSTRUCTOR's boot-time reconciliation pass (P0-2 Step 6) — it
+ *  is NOT called here: a per-message re-queue would re-queue an in-flight
+ *  `deletion_pending` child to `pending` + `due_ms=now` the moment T10's
+ *  Storage op is async, double-executing Stage 1. */
 export function reconcileOverdue(
   db: SqlLike,
   storage: ReconcileDeps["storage"],
@@ -84,10 +89,9 @@ export function reconcileOverdue(
 } {
   let out: ReturnType<typeof processDueEvents> = { effects: [], processed: [], failed: [], deletionPending: [] };
   storage.transactionSync(() => {
-    requeueDeletionPending(db, now);
     out = processDueEvents(db, now, apply);
   });
-  rearm(storage, {} as RoomRow, db); // the post-commit re-arm (nextDueMs is the SOLE alarm input)
+  rearmFromDueEvents(storage, room, db); // the post-commit re-arm (nextDueMs is the SOLE alarm input)
   return out;
 }
 
@@ -156,11 +160,13 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   const row = roomRow(db, code);
   if (row === null) return result; // no row: a no-op pass (post-expiry)
 
-  // W5 T4 — reconcile ALL overdue scheduled events BEFORE any phase-transition
-  // work (the row check is done; a post-expiry pass is a no-op pass):
-  // re-queue boot-stuck deletion_pending rows + drain due events in one
-  // transactionSync, re-arm the physical alarm post-commit.
-  reconcileOverdue(db, storage, now, row, () => ({ kind: "applied" }));
+  // W5 T4 — `reconcileOverdue` is called EXACTLY ONCE per pass, by the
+  // RoomDO (the outer `room-do.ts` call site), BEFORE `reconcilePhase` runs.
+  // It is NOT called here: a second call would re-run `requeueDeletionPending`
+  // on every message (re-queueing an in-flight `deletion_pending` child to
+  // `pending` + due_ms=now the moment T10's Storage op is async) and drain the
+  // same due events twice. The boot-time re-queue is confined to the RoomDO
+  // constructor's reconciliation pass (P0-2 Step 6).
 
   // --- EXPIRED-recovery: first in every pass when phase = 'EXPIRED'.
   // Presence repair is SKIPPED (the rows are deleted in the same pass).
@@ -458,9 +464,13 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
 
   // --- The post-pass physical-alarm sync (the general rule: the alarm is
   // re-armed after the last commit, never derived from now()).
+  // W5 T4 P1-1 R35 — `nextDueMs` is the SOLE physical-alarm input: the
+  // legacy `room.next_alarm_ms` still drives W4's own phase-deadline math
+  // above, but the FINAL re-arm reads the scheduled_events table — a retry
+  // row due at T+300 s must not be orphaned behind a stale idle deadline.
   const post = roomRow(db, code);
   if (post !== null) {
-    syncPhysicalAlarm(storage, post.next_alarm_ms);
+    syncPhysicalAlarm(storage, nextDueMs(db));
   }
 
   result.transitions.push(...transitions);

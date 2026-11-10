@@ -73,7 +73,7 @@ export function cleanupRetryEventId(originalEventId: string, attempt: number): s
  *  re-scheduling REPLACES due_ms + payload; `created_at_ms` only re-stamps
  *  on a new INSERT, so a re-arm keeps the original creation instant.
  *  P0-2: 'deletion_pending' rows are NEVER re-armed by scheduleEvent —
- *  they are owned by the post-commit hook, not the scheduler. */
+ *  they are owned by the post-commit hook (T10), not the scheduler. */
 export function scheduleEvent(
   tx: SqlLike,
   e: { id: string; kind: ScheduledKind; dueMs: number; payload: Record<string, unknown>; nowMs: number },
@@ -82,12 +82,18 @@ export function scheduleEvent(
   // re-arm); a fresh INSERT stamps created_at_ms. A re-arm must NOT
   // re-stamp created_at_ms (the "FIRST scheduled" invariant, P0-2), so
   // read-then-update in the same tx (the caller owns the transaction).
+  // The deletion_pending guard is explicit: an in-flight async Storage op
+  // (T10) owns that row — re-arming it to 'pending' would double-execute
+  // Stage 1 the moment the op lands.
   const existing = tx
-    .exec<{ created_at_ms: number }>(
-      "SELECT created_at_ms FROM scheduled_events WHERE id = ?",
+    .exec<{ created_at_ms: number; status: string }>(
+      "SELECT created_at_ms, status FROM scheduled_events WHERE id = ?",
       e.id,
     )
     .toArray();
+  if (existing.length > 0 && existing[0]!.status === "deletion_pending") {
+    throw new Error(`scheduleEvent: refusing to re-arm ${e.id} — a deletion_pending row is owned by the post-commit hook`);
+  }
   const createdAt = existing.length > 0 ? existing[0]!.created_at_ms : e.nowMs;
   tx.exec(
     "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) " +
@@ -152,7 +158,7 @@ export function requeueDeletionPending(tx: SqlLike, nowMs: number): void {
  *  column NEVER participates here. desired === null → deleteAlarm; else
  *  setAlarm(desired). Post-commit only — the caller's transactionSync
  *  has already committed. Returns the armed instant (or null). */
-export function rearm(
+export function rearmFromDueEvents(
   storage: Pick<StorageLike, "setAlarm" | "deleteAlarm">,
   _room: RoomRow,
   tx: SqlLike,
@@ -235,7 +241,7 @@ export function processDueEvents(
   const failed: string[] = [];
   const deletionPending: Array<{ originalEvent: ScheduledEvent; executingEventId: string; intent: CleanupIntent }> = [];
 
-  const originalOf = (e: ScheduledEvent): ScheduledEvent => {
+  const originalOf = (e: ScheduledEvent): ScheduledEvent | null => {
     // A cleanup_retry child names its ORIGINAL via payload.eventId; a
     // non-retry row IS its original.
     const originalId = typeof e.payload.eventId === "string" ? e.payload.eventId : e.id;
@@ -246,6 +252,10 @@ export function processDueEvents(
         originalId,
       )
       .toArray();
+    // A child whose ORIGINAL row is gone (deleted/expired) is TERMINAL:
+    // never crash the whole pass (a `rows[0]!` TypeError here would abort
+    // the outer transaction and hot-loop every remaining event). Skip it.
+    if (rows.length === 0) return null;
     const r = rows[0]!;
     return {
       id: r.id,
@@ -264,6 +274,17 @@ export function processDueEvents(
     // re-applies the ORIGINAL kind+payload (the retry never re-invents
     // work — P0-1, R5 chain identity).
     const original = originalOf(e);
+    if (original === null) {
+      // The original row vanished (T10/T12 hot-loop shape): mark the
+      // executing row terminal so it can never be re-selected, and skip.
+      tx.exec(
+        "UPDATE scheduled_events SET status = 'failed', failed_at_ms = ?, last_error = 'original event row missing' WHERE id = ?",
+        nowMs,
+        e.id,
+      );
+      failed.push(e.id);
+      return;
+    }
     const workEvent: ScheduledEvent = original.id === e.id ? e : { ...e, kind: original.kind, payload: original.payload };
     const savepoint = `se_${n}`;
     tx.exec(`SAVEPOINT ${savepoint}`);
@@ -325,11 +346,11 @@ export function processDueEvents(
       deletionPending.push({ originalEvent: original, executingEventId: e.id, intent: outcome.intent });
     } else if (outcome.kind === "rescheduled") {
       // P0-4 (R8): keep status='pending', move due_ms to the new later
-      // time — the row is NOT processed; the NEXT dueEvents pass
-      // re-selects it when the new due_ms arrives. nextDueMs (the alarm
+      // time — the row is NOT processed (it stays 'pending' and is
+      // re-selected by the NEXT dueEvents pass when the new due_ms arrives),
+      // so it MUST NOT be reported in `processed`. nextDueMs (the alarm
       // input) is recomputed from the updated row by the caller.
       tx.exec("UPDATE scheduled_events SET due_ms = ? WHERE id = ?", outcome.dueMs, e.id);
-      processed.push(e.id);
     } else {
       // 'applied': state mutation committed. For a state/forfeit ORIGINAL
       // the original row is resolved to processed here too; for an

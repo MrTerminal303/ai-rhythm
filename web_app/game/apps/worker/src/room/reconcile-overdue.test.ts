@@ -110,6 +110,36 @@ async function playing(
 }
 
 describe("reconcile-overdue — one pass, absolute deadlines (D38)", () => {
+  it("W5 T4 C1: the FINAL physical-alarm re-arm uses nextDueMs, NOT the legacy room.next_alarm_ms (a due retry row is not orphaned behind a stale idle deadline)", async () => {
+    const { h, doer } = await create();
+    const host = openSocket(h, doer, "host");
+    await send(doer, host, { type: "join", displayName: "Host" });
+    // The room's legacy deadline is far in the FUTURE (idle, 30 min out) —
+    // if the final re-arm read it, a due scheduled_event would sleep.
+    const futureIdle = Date.now() + 30 * 60_000;
+    h.sql.exec("UPDATE room SET phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle'", futureIdle).toArray();
+    // A scheduled_events row that is DUE NOW (a cleanup retry that failed and
+    // rescheduled itself earlier) — it must drive the physical alarm.
+    const retryDue = Date.now() - 1_000;
+    h.sql
+      .exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('state-1', 'state', ?, '{}', 'pending', 0, ?)",
+        retryDue,
+        retryDue,
+      )
+      .toArray();
+    // Deliver a ping so the message path runs reconcileOverdue + reconcilePhase.
+    await send(doer, host, { type: "ping", t: Date.now() });
+    await new Promise((r) => setTimeout(r, 20));
+    // The overdue event processed in the reconcileOverdue pass; then
+    // reconcilePhase's FINAL re-arm ran. nextDueMs is now null (no pending
+    // rows) → the alarm was CLEARED — proving it did NOT arm the stale
+    // futureIdle from room.next_alarm_ms.
+    expect(h.sql.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'state-1'").one().status).toBe("processed");
+    expect(h.alarm()).toBeNull();
+    h.sql.close();
+  });
+
   it("now past start_at, chart_end AND result_advance at once → ONE pass to LOBBY, rows gone; exactly ONE result", async () => {
     const { h, doer } = await create();
     const { host, guest, sel } = await playing(h, doer);

@@ -17,7 +17,7 @@ import {
   nextDueMs,
   processDueEvents,
   recordCleanupFailure,
-  rearm,
+  rearmFromDueEvents,
   requeueDeletionPending,
   RETRY_BACKOFF_MS,
   RETRY_MAX_ATTEMPTS,
@@ -97,6 +97,19 @@ describe("scheduleEvent — insert-or-replace a PENDING event", () => {
     expect(row(tx, "pick-a2")).toBeNull();
     h.sql.close();
   });
+
+  it("refuses to re-arm a 'deletion_pending' row (the post-commit hook owns it — no silent Stage-1 double-execution)", () => {
+    const { h, tx } = db();
+    scheduleEvent(tx, { id: "ac-1", kind: "audio_cleanup", dueMs: T0, payload: { uploadId: "u1" }, nowMs: T0 });
+    tx.exec("UPDATE scheduled_events SET status = 'deletion_pending' WHERE id = 'ac-1'").toArray();
+    expect(() =>
+      scheduleEvent(tx, { id: "ac-1", kind: "audio_cleanup", dueMs: T0 + 5_000, payload: { uploadId: "u1" }, nowMs: T0 + 5_000 }),
+    ).toThrow(/deletion_pending/);
+    // The row was NOT re-armed (still deletion_pending, due_ms unchanged):
+    expect(row(tx, "ac-1")!.status).toBe("deletion_pending");
+    expect(row(tx, "ac-1")!.due_ms).toBe(T0);
+    h.sql.close();
+  });
 });
 
 describe("dueEvents — visibility + ordering", () => {
@@ -154,6 +167,45 @@ describe("the late-alarm double-fire no-op", () => {
     expect(applied).toBe(1);
     expect(p2.effects).toEqual([]);
     expect(p2.processed).toEqual([]);
+    h.sql.close();
+  });
+});
+
+describe("the 'obsolete' outcome — TERMINALLY processed (P0-1 R5)", () => {
+  it("a `cleanup_retry` whose apply returns 'obsolete' marks the row terminally 'processed' — it is NOT left pending and never re-selected on a later pass", () => {
+    const { h, tx } = db();
+    // Seed the original's failed row + its retry-1 child (the pass that
+    // scheduled the retry left the original failed, attempt_count 1):
+    scheduleEvent(tx, { id: "state-1", kind: "state", dueMs: T0, payload: { roundId: "r1" }, nowMs: T0 });
+    tx.exec(
+      "UPDATE scheduled_events SET status = 'failed', failed_at_ms = ?, last_error = 'e1', attempt_count = 1 WHERE id = 'state-1'",
+      T0,
+    ).toArray();
+    const childId = cleanupRetryEventId("state-1", 1);
+    scheduleEvent(tx, { id: childId, kind: "cleanup_retry", dueMs: T0 + 5_000, payload: { eventId: "state-1" }, nowMs: T0 + 5_000 });
+    let applyCalls: string[] = [];
+    const apply = (t: SqlLike, e: ScheduledEvent): ApplyOutcome => {
+      applyCalls.push(e.id);
+      // The state guard (episode cleared / generation stale / match already
+      // decided) says no action is needed:
+      return { kind: "obsolete" };
+    };
+    const out = h.state.storage.transactionSync(() => processDueEvents(h.sql, T0 + 5_000, apply));
+    // apply saw the CHILD's id (workEvent is the child re-applying the
+    // original's kind+payload) — one call:
+    expect(applyCalls).toEqual([childId]);
+    // The row is TERMINALLY processed — NOT left pending:
+    expect(out.processed).toContain(childId);
+    expect(row(tx, childId)!.status).toBe("processed");
+    expect(row(tx, childId)!.processed_at_ms).toBe(T0 + 5_000);
+    // A LATER pass NEVER re-selects it (dueEvents filters on status='pending'):
+    const out2 = h.state.storage.transactionSync(() => processDueEvents(h.sql, T0 + 5_000 + 60_000, apply));
+    expect(out2.processed).toEqual([]);
+    expect(applyCalls).toEqual([childId]); // unchanged — apply was NOT re-invoked
+    expect(row(tx, childId)!.status).toBe("processed"); // still terminal
+    // The original row is resolved terminal too (no work is owed; the
+    // obsolete pass clears it — it is never re-selected):
+    expect(row(tx, "state-1")!.status).toBe("processed");
     h.sql.close();
   });
 });
@@ -237,31 +289,39 @@ describe("the R5 retry-budget chain (retries #2/#3 reachable, failure #4 termina
     h.sql.close();
   });
 
-  it("the FOURTH failure against the ORIGINAL row is terminal: no cleanup_retry-<originalId>-4 row is ever scheduled", () => {
+  it("the FOURTH failure against the ORIGINAL row is terminal: retry-1/2/3 each fail through a REAL processDueEvents pass (retry-2/3 scheduled by production code, not seeded), and no cleanup_retry-<originalId>-4 is ever created", () => {
     const { h, tx } = db();
+    // The original failed once (its own pass scheduled retry-1):
     scheduleEvent(tx, { id: "state-1", kind: "state", dueMs: T0, payload: { roundId: "r1" }, nowMs: T0 });
     tx.exec(
-      "UPDATE scheduled_events SET status = 'failed', failed_at_ms = ?, last_error = 'e3', attempt_count = 3 WHERE id = 'state-1'",
-      T0 + 35_000,
+      "UPDATE scheduled_events SET status = 'failed', failed_at_ms = ?, last_error = 'e1', attempt_count = 1 WHERE id = 'state-1'",
+      T0,
     ).toArray();
     scheduleEvent(tx, {
-      id: cleanupRetryEventId("state-1", 3),
+      id: cleanupRetryEventId("state-1", 1),
       kind: "cleanup_retry",
-      dueMs: T0 + 35_000,
+      dueMs: T0 + 5_000,
       payload: { eventId: "state-1" },
-      nowMs: T0 + 35_000,
+      nowMs: T0 + 5_000,
     });
-    h.state.storage.transactionSync(() => {
-      const out = processDueEvents(h.sql, T0 + 35_000, () => {
-        throw new Error("e4");
-      });
-      // No row was scheduled: the outcome's `failed` list is non-empty
-      // but `dueEvents` after the pass finds nothing pending.
-      expect(out.failed).toEqual([cleanupRetryEventId("state-1", 3)]);
-    });
+    const fail = () => {
+      throw new Error("storage delete failed");
+    };
+    // retry-1's pass (its due is T0+5_000) — retry-2 is scheduled by the
+    // PRODUCTION code path, at the backoff[1] instant.
+    h.state.storage.transactionSync(() => processDueEvents(h.sql, T0 + 5_000, fail));
+    expect(row(tx, cleanupRetryEventId("state-1", 2))!.status).toBe("pending");
+    // retry-2's pass (its real due) — retry-3 is scheduled by production code:
+    const retry2Due = row(tx, cleanupRetryEventId("state-1", 2))!.due_ms;
+    h.state.storage.transactionSync(() => processDueEvents(h.sql, retry2Due, fail));
+    expect(row(tx, cleanupRetryEventId("state-1", 3))!.status).toBe("pending");
+    // retry-3's pass (its real due) — the 4th failure is TERMINAL:
+    const retry3Due = row(tx, cleanupRetryEventId("state-1", 3))!.due_ms;
+    h.state.storage.transactionSync(() => processDueEvents(h.sql, retry3Due, fail));
     expect(row(tx, "state-1")!.attempt_count).toBe(4);
     expect(row(tx, "state-1")!.status).toBe("failed");
     expect(row(tx, cleanupRetryEventId("state-1", 3))!.status).toBe("failed");
+    // No retry-4 row is ever created:
     expect(row(tx, cleanupRetryEventId("state-1", 4))).toBeNull();
     // No pending row left: the alarm recomputes to null (terminal).
     expect(nextDueMs(tx)).toBeNull();
@@ -308,6 +368,42 @@ describe("the R5 retry-budget chain (retries #2/#3 reachable, failure #4 termina
     expect(RETRY_BACKOFF_MS).toHaveLength(3);
     expect(RETRY_MAX_ATTEMPTS).toBe(3);
     expect(cleanupRetryEventId("audio-cleanup-u1", 2)).toBe("cleanup_retry-audio-cleanup-u1-2");
+  });
+
+  it("P2-1 R37 — after EVERY failure the alarm re-arms to the NEXT retry row's due_ms; the terminal failure CLEARS it", () => {
+    const { h, tx } = db();
+    scheduleEvent(tx, { id: "state-1", kind: "state", dueMs: T0, payload: { roundId: "r1" }, nowMs: T0 });
+    const fail = () => {
+      throw new Error("storage delete failed");
+    };
+    const alarms: number[] = []; // -1 = deleteAlarm
+    const storage = {
+      setAlarm: (t: number) => {
+        alarms.push(t);
+      },
+      deleteAlarm: () => {
+        alarms.push(-1);
+      },
+    };
+    // A pass helper: process due events inside the outer tx, then rearm
+    // post-commit (the exact shape the DO's message path uses).
+    const pass = (now: number): void => {
+      h.state.storage.transactionSync(() => processDueEvents(h.sql, now, fail));
+      rearmFromDueEvents(storage, {} as never, tx);
+    };
+    pass(T0); // failure #1 on the original → retry-1
+    expect(alarms).toEqual([T0 + 5_000]); // armed to retry-1's due_ms
+    expect(nextDueMs(tx)).toBe(T0 + 5_000);
+    pass(T0 + 5_000); // failure #2 (retry-1) → retry-2
+    expect(alarms).toEqual([T0 + 5_000, T0 + 5_000 + 30_000]); // retry-2's due_ms
+    expect(nextDueMs(tx)).toBe(T0 + 5_000 + 30_000);
+    pass(T0 + 5_000 + 30_000); // failure #3 (retry-2) → retry-3
+    expect(alarms).toEqual([T0 + 5_000, T0 + 5_000 + 30_000, T0 + 5_000 + 30_000 + 300_000]); // retry-3's due_ms
+    expect(nextDueMs(tx)).toBe(T0 + 5_000 + 30_000 + 300_000);
+    pass(T0 + 5_000 + 30_000 + 300_000); // failure #4 (retry-3) → TERMINAL
+    expect(nextDueMs(tx)).toBeNull(); // no pending rows
+    expect(alarms.at(-1)).toBe(-1); // rearm CLEARED the physical alarm
+    h.sql.close();
   });
 });
 
@@ -463,7 +559,9 @@ describe("rescheduled (P0-4, R8)", () => {
     const r = row(tx, "audio-cleanup-u1")!;
     expect(r.status).toBe("pending");
     expect(r.due_ms).toBe(T0 + 20_000);
-    expect(out.processed).toEqual(["audio-cleanup-u1"]);
+    // The row is NOT processed — it MUST NOT appear in `processed` (it is
+    // re-selected by the next dueEvents pass at the new due_ms):
+    expect(out.processed).toEqual([]);
     expect(out.deletionPending).toEqual([]);
     // nextDueMs recomputes from the updated row (the alarm input):
     expect(nextDueMs(tx)).toBe(T0 + 20_000);
@@ -500,7 +598,7 @@ describe("nextDueMs + rearm (P1-1 R35 — nextDueMs is the SOLE alarm input)", (
     // The migrated event row + its processing:
     scheduleEvent(tx, { id: "state-1", kind: "state", dueMs: T0 + 4_000, payload: {}, nowMs: T0 });
     // (1) armed to the pending row's due_ms:
-    expect(rearm(storage, { ...room, next_alarm_ms: T0 + 4_000 } as never, tx)).toBe(T0 + 4_000);
+    expect(rearmFromDueEvents(storage, { ...room, next_alarm_ms: T0 + 4_000 } as never, tx)).toBe(T0 + 4_000);
     expect(alarms).toEqual([T0 + 4_000]);
     h.state.storage.transactionSync(() => {
       processDueEvents(h.sql, T0 + 4_000, () => ({ kind: "applied" as const }));
@@ -509,7 +607,7 @@ describe("nextDueMs + rearm (P1-1 R35 — nextDueMs is the SOLE alarm input)", (
     // legacy room.next_alarm_ms still says T0 + 4_000:
     const roomStale = tx.exec<{ code: string; next_alarm_ms: number | null }>("SELECT code, next_alarm_ms FROM room WHERE code = '234567'").one();
     expect(roomStale.next_alarm_ms).toBe(T0 + 4_000); // the legacy column is stale
-    expect(rearm(storage, roomStale as never, tx)).toBeNull();
+    expect(rearmFromDueEvents(storage, roomStale as never, tx)).toBeNull();
     expect(alarms).toEqual([T0 + 4_000, -1]);
     h.sql.close();
   });

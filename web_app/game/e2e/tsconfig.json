@@ -18,7 +18,8 @@
     "types": ["node"],
     "typeRoots": ["../apps/web/node_modules/@types"],
     "paths": {
-      "@playwright/test": ["../apps/web/node_modules/@playwright/test"]
+      "@playwright/test": ["../apps/web/node_modules/@playwright/test"],
+      "@airhythm/shared": ["../packages/shared/src/index.ts"]
     },
     "noEmit": true
   },

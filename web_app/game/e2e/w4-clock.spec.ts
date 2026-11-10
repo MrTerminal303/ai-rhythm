@@ -20,6 +20,7 @@
 // the brief's "within one RTT" means.
 
 import { expect, test } from "@playwright/test";
+import { CLOCK_PING_SAMPLES } from "@airhythm/shared";
 import {
   ENABLED,
   twoContextShortRound,
@@ -113,11 +114,11 @@ async function convergeClock(
           }
           if (m.type === "pong" && typeof m.t === "number" && typeof m.serverTimeMs === "number") {
             recs.push({ t0: m.t, serverTimeMs: m.serverTimeMs, t3: performance.now() });
-            if (recs.length === 8) resolve();
+            if (recs.length === CLOCK_PING_SAMPLES) resolve();
           }
         };
       });
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < CLOCK_PING_SAMPLES; i++) {
         ws.send(JSON.stringify({ type: "ping", t: performance.now() }));
       }
       await done;
@@ -236,8 +237,8 @@ test.describe("W4 clock — 8 ping rounds + the 100 ms start tolerance", () => {
     // saw ≥8 pong frames per socket.
     const pongsA = pongFrames(trackA, urlA);
     const pongsB = pongFrames(trackB, urlA);
-    expect(pongsA.length, `A saw ${pongsA.length} pong frames (need ≥8)`).toBeGreaterThanOrEqual(8);
-    expect(pongsB.length, `B saw ${pongsB.length} pong frames (need ≥8)`).toBeGreaterThanOrEqual(8);
+    expect(pongsA.length, `A saw ${pongsA.length} pong frames (need ≥${CLOCK_PING_SAMPLES})`).toBeGreaterThanOrEqual(CLOCK_PING_SAMPLES);
+    expect(pongsB.length, `B saw ${pongsB.length} pong frames (need ≥${CLOCK_PING_SAMPLES})`).toBeGreaterThanOrEqual(CLOCK_PING_SAMPLES);
 
     // --- The two clients' `start_at` is ONE shared wire instant: the
     // DO sends ONE `start_at` frame to both, so the `serverTimeMs`
@@ -257,8 +258,8 @@ test.describe("W4 clock — 8 ping rounds + the 100 ms start tolerance", () => {
     // RTT — the brief's "converges within one RTT".
     const a = await convergeClock(pageA, urlA);
     const b = await convergeClock(pageB, urlA);
-    expect(a.samples, "A captured 8 ping samples").toBe(8);
-    expect(b.samples, "B captured 8 ping samples").toBe(8);
+    expect(a.samples, "A captured CLOCK_PING_SAMPLES ping samples").toBe(CLOCK_PING_SAMPLES);
+    expect(b.samples, "B captured CLOCK_PING_SAMPLES ping samples").toBe(CLOCK_PING_SAMPLES);
     // W4 T16 fix r1 (operator ruling, D35 precedent — "round at the clock's
     // own quantum, hide nothing beyond it"): the spread is compared at the
     // DOMHighResTimeStamp QUANTUM (0.1 ms — the clock's resolution). On

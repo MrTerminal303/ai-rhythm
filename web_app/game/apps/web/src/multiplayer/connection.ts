@@ -39,6 +39,7 @@ import {
   selectClockAnchor,
   serverNowMs,
   serverMessageSchema,
+  CLOCK_PING_SAMPLES,
   type ClockAnchor,
   type ClientMessage,
   type DeadlineKind,
@@ -473,9 +474,9 @@ export class RoomConnection {
 
   private onPong(m: PongMsg): void {
     this.totalPongsReceived++;
-    if (this.syncing && this.pongSamples.length < 8) {
+    if (this.syncing && this.pongSamples.length < CLOCK_PING_SAMPLES) {
       this.pongSamples.push({ t0: m.t, serverTimeMs: m.serverTimeMs, t3: this.nowMs() });
-      if (this.pongSamples.length === 8) this.finishSync();
+      if (this.pongSamples.length === CLOCK_PING_SAMPLES) this.finishSync();
     }
     // Stragglers from a replaced/abandoned round are dropped (samples
     // already wiped, `syncing` reset) — they must not finish a stale round.
@@ -713,12 +714,12 @@ export class RoomConnection {
             // have an anchor and this was just a background tick.
             this.scheduleReSync();
           }
-          reject(new Error("syncClock timed out: 8 pongs did not arrive"));
+          reject(new Error(`syncClock timed out: ${CLOCK_PING_SAMPLES} pongs did not arrive`));
         }
       }, this.reSyncMs * 10);
       // The pings are REAL frames: t = nowMs(), answered only by the server's
       // REAL pong frames. The client never answers its own ping.
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < CLOCK_PING_SAMPLES; i++) {
         this.send({ type: "ping", t: this.nowMs() });
       }
     });

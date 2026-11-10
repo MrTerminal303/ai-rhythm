@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { selectClockAnchor, serverNowMs, type ServerMessage } from "@airhythm/shared";
+import { selectClockAnchor, serverNowMs, type ServerMessage, CLOCK_PING_SAMPLES } from "@airhythm/shared";
 import {
   RoomConnection,
   handOffRoomConnection,
@@ -266,10 +266,10 @@ describe("syncClock", () => {
     // W4 flake fix r3: onopen itself runs a sync round, so after `open`
     // the anchor is already set. Count that round's 8 pings.
     await h.conn.open;
-    expect(h.pings()).toBe(8);
+    expect(h.pings()).toBe(CLOCK_PING_SAMPLES);
     expect(h.conn.anchor).not.toBeNull();
     const expected = selectClockAnchor(
-      Array.from({ length: 8 }, () => ({
+      Array.from({ length: CLOCK_PING_SAMPLES }, () => ({
         t0: 0,
         t3: 0,
         serverTimeMs: 1000,
@@ -290,7 +290,7 @@ describe("syncClock", () => {
       .parsed()
       .slice(pre)
       .filter((f) => (f as { type?: string }).type === "ping") as { t: number }[];
-    expect(pings).toHaveLength(8);
+    expect(pings).toHaveLength(CLOCK_PING_SAMPLES);
     for (const ping of pings) {
       expect(Number.isFinite(ping.t)).toBe(true);
       expect(ping.t).toBe(h.clock.now);
@@ -308,10 +308,10 @@ describe("syncClock", () => {
     // W4 flake fix r3: `onopen` already ran one sync round (8 pings);
     // the re-sync timer is armed when that round finishes.
     await h.conn.open;
-    expect(h.pings()).toBe(8);
+    expect(h.pings()).toBe(CLOCK_PING_SAMPLES);
     // No re-run before the interval elapses.
     await vi.advanceTimersByTimeAsync(9_000);
-    expect(h.pings()).toBe(8);
+    expect(h.pings()).toBe(CLOCK_PING_SAMPLES);
     // At 10 s the interval fires a second sync round.
     await vi.advanceTimersByTimeAsync(1_000);
     // Pings arrive back-to-back (fake clock does not advance between them),
@@ -595,7 +595,7 @@ describe("close() and serverSongMs", () => {
     h.socket.autoPong = false;
     const p1 = h.pings(); // 8
     await vi.advanceTimersByTimeAsync(10_000); // t=10 s: round 2 fires, 8 pings
-    expect(h.pings()).toBe(p1 + 8);
+    expect(h.pings()).toBe(p1 + CLOCK_PING_SAMPLES);
     // Round 2's guard fires at +100 s (reSyncMs*10): it must REJECT AND
     // re-arm the 10 s tick (the finding #2 fix — pre-fix the tick died).
     let rejected: string | null = null;
@@ -607,7 +607,7 @@ describe("close() and serverSongMs", () => {
     // The guard's own reject is already consumed by round 2's promise; the
     // re-armed 10 s tick now fires at t=120 s: round 3 sends 8 more pings.
     await vi.advanceTimersByTimeAsync(10_000 + 1_000);
-    expect(h.pings()).toBe(p2 + 8); // re-arm happened — round 3 ran
+    expect(h.pings()).toBe(p2 + CLOCK_PING_SAMPLES); // re-arm happened — round 3 ran
     vi.useRealTimers();
   });
 });
@@ -699,7 +699,7 @@ describe("join() reconnect seam (T13 fix r1 finding #1)", () => {
     expect(h.sockets[1]!.parsed().some((f) => (f as { type?: string }).type === "join")).toBe(true);
     // The re-open triggers a clock sync round (8 pings on the NEW socket) so
     // the countdown projection stays anchored after the switch.
-    expect(h.sockets[1]!.parsed().filter((f) => (f as { type?: string }).type === "ping").length).toBe(8);
+    expect(h.sockets[1]!.parsed().filter((f) => (f as { type?: string }).type === "ping").length).toBe(CLOCK_PING_SAMPLES);
   });
 
   it("join(sameCode) is a no-op — no socket churn", async () => {

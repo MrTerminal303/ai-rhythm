@@ -15,6 +15,7 @@ function emptyDeps(): ReconcileDeps {
       one: () => {
         throw new Error("no rows — the empty room");
       },
+      oneOrNull: () => null,
       toArray: () => [] as T[],
     }),
   };

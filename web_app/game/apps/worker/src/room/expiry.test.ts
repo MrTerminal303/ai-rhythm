@@ -392,7 +392,7 @@ describe("teardown (room/expiry.ts) — the arm-first order", () => {
     const fakeDb = {
       exec: <T = unknown>(query: string, ..._bindings: unknown[]) => {
         order.push(query.trim().slice(0, 6));
-        return { one: () => ({} as T), toArray: () => [] as T[] };
+        return { one: () => ({} as T), oneOrNull: () => ({} as T), toArray: () => [] as T[] };
       },
     } as unknown as import("./schema.js").SqlLike;
     let armed = 0;

@@ -30,7 +30,13 @@ import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
 import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
-import { reconcilePhase, type ReconcileEffect } from "./room/reconcile.js";
+import { reconcilePhase, reconcileOverdue, type ReconcileEffect } from "./room/reconcile.js";
+import {
+  recordCleanupFailure,
+  requeueDeletionPending,
+  type CleanupIntent,
+  type ScheduledEvent,
+} from "./room/scheduler.js";
 
 /** sha256 over the stableJson encoding of an EMPTY decision log — the
  *  pre-start forfeit's replayHash (spec §5.6: a fixed constant, "[]"). */
@@ -59,8 +65,14 @@ export class RoomDO extends DurableObject<unknown> {
     this.state = ctx as unknown as RoomState;
     this.ops = Promise.resolve();
     // Idempotent schema: hibernation re-creates the object in memory after
-    // idle — keep constructor work to these two statements (CounterDO rule).
+    // idle — keep constructor work to these statements (CounterDO rule).
     ensureSchema(this.sql());
+    // W5 T4 P0-2 — restart-reconciliation: a boot-stuck `deletion_pending`
+    // row is re-queued to `pending` + due_ms = now, so a lost async op is
+    // re-armed by the FIRST dueEvents pass after boot (it is due at boot).
+    this.state.storage.transactionSync(() => {
+      requeueDeletionPending(this.sql(), this.nowMs());
+    });
   }
 
   // --- the reporting boundary (one path; T11's handlers queue on `enqueue`)
@@ -105,10 +117,16 @@ export class RoomDO extends DurableObject<unknown> {
     }
   }
 
-  /** The DO's own clock — server time, never the client's. */
+  /** The DO's own clock — server time, never the client's. The harness
+   *  installs a `state.nowMs` override (the clock-control seam) so a test
+   *  can simulate a late alarm / a specific boot instant; the override is
+   *  a function (not a captured constant) so a test can advance it. */
   private nowMs(): number {
-    // The DO's own clock — server time, never the client's.
-    return Date.now();
+    // The DO's own clock — server time, never the client's. The harness
+    // installs a `state.nowMs` override (the clock-control seam) so a test
+    // can simulate a late alarm / a specific boot instant; the override is
+    // a function (not a captured constant) so a test can advance it.
+    return this.state.nowMs ? this.state.nowMs() : Date.now();
   }
 
   // --- routes: POST /create | GET /ws (the Worker rewrites the public URL)
@@ -788,8 +806,49 @@ export class RoomDO extends DurableObject<unknown> {
    *  caller's `now` is captured ONCE and passed through (the absolute
    *  deadline rule); the call site + the delivery loop are unchanged
    *  since T9. */
+  private runDeletionIntent(handoff: {
+    originalEvent: ScheduledEvent;
+    executingEventId: string;
+    intent: CleanupIntent;
+  }): void {
+    // T10 owns the async Storage delete (the `runDeletionIntent` .then/.catch
+    // re-arm contract, P1-2 R33) + the recordCleanupFailure .catch path. The
+    // T4 stub marks the EXECUTING row 'processed' — the terminal transition
+    // the post-commit hook performs; T10 replaces this body with the real
+    // Storage op. The audio_cleanup original row's resolved-on-ack write
+    // (attempt_count=0 + last_error/failed_at_ms cleared, P1-1 R21) is the
+    // stub's ONLY original-row touch.
+    this.state.storage.transactionSync(() => {
+      const s = this.sql();
+      s.exec(
+        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ? WHERE id = ?",
+        this.nowMs(),
+        handoff.executingEventId,
+      );
+      if (handoff.originalEvent.kind === "audio_cleanup" && handoff.executingEventId !== handoff.originalEvent.id) {
+        s.exec(
+          "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = ?",
+          this.nowMs(),
+          handoff.originalEvent.id,
+        );
+      }
+    });
+  }
+
   private async reconcile(row: RoomRow, slotGen: (slot: 1 | 2) => number | null): Promise<void> {
     void row;
+    // W5 T4 — reconcile ALL overdue scheduled events BEFORE any phase-transition
+    // work: re-queue boot-stuck deletion_pending rows + drain due events in one
+    // transactionSync, re-arm the physical alarm post-commit. The state/forfeit
+    // transition apply is T5's (the T4 no-op keeps the signature fixed).
+    const overdue = reconcileOverdue(this.sql(), this.state.storage as never, this.nowMs(), row, () => ({ kind: "applied" }));
+    for (const eff of overdue.effects) this.deliverReconcileEffect(eff as ReconcileEffect, this.slotSocketGen());
+    // P0-2: after commit, run the post-commit deletion-intent hook per
+    // audio-cleanup event (the generic success path NEVER marks a
+    // 'deletion_pending' row 'processed' — only this hook transitions it).
+    for (const handoff of overdue.deletionPending) {
+      this.runDeletionIntent(handoff);
+    }
     const res = await reconcilePhase({
       db: this.sql(),
       storage: this.state.storage,

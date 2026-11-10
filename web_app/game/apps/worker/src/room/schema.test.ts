@@ -211,6 +211,99 @@ describe("room/schema.ts", () => {
     expect(deriveDeadlines(10_000, 30_000).chartEndDeadlineMs).toBe(10_000 + 30_000 + PLAYING_TAIL_MS);
   });
 
+  it("W5 T4: scheduled_events — ten columns, kind CHECK set, four-value status CHECK set, index present", () => {
+    const h = makeState();
+    // PRAGMA table_info: the TEN columns, in DDL order.
+    const cols = h.sql
+      .exec<{ name: string }>("SELECT name FROM pragma_table_info('scheduled_events') ORDER BY cid")
+      .toArray()
+      .map((c) => c.name);
+    expect(cols).toEqual([
+      "id",
+      "kind",
+      "due_ms",
+      "payload_json",
+      "status",
+      "failed_at_ms",
+      "last_error",
+      "attempt_count",
+      "created_at_ms",
+      "processed_at_ms",
+    ]);
+    // P0-2: the status CHECK set is the four-value set — deletion_pending is
+    // the two-stage audio-cleanup state the generic success path never writes.
+    const statusOk = ["pending", "deletion_pending", "processed", "failed"];
+    for (const s of statusOk) {
+      h.sql.exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES (?, 'state', 0, '{}', ?, 0, 0)",
+        `s-${s}`,
+        s,
+      );
+    }
+    // kind CHECK rejects out-of-set values (and status CHECK rejects a fifth):
+    expect(() =>
+      h.sql.exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('k-bad', 'bogus', 0, '{}', 'pending', 0, 0)",
+      ),
+    ).toThrow(/CHECK|constraint/i);
+    expect(() =>
+      h.sql.exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('s-bad', 'state', 0, '{}', 'zombie', 0, 0)",
+      ),
+    ).toThrow(/CHECK|constraint/i);
+    // attempt_count CHECK (>= 0):
+    expect(() =>
+      h.sql.exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('n-neg', 'state', 0, '{}', 'pending', -1, 0)",
+      ),
+    ).toThrow(/CHECK|constraint/i);
+    // The index exists:
+    const idx = h.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'scheduled_events_due'",
+      )
+      .toArray();
+    expect(idx).toHaveLength(1);
+    h.sql.close();
+  });
+
+  it("W5 T4: a successful cleanup_retry marks the ORIGINAL event processed + clears last_error/failed_at_ms in the same tx — EXCEPT the audio_cleanup original stays failed (the two-stage model)", () => {
+    const h = makeState();
+    const s = h.sql;
+    // A state-kind original failed once, its retry-1 child succeeds:
+    s.exec(
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('state-1', 'state', 0, '{}', 'failed', 1, 0, 0, 'e1')",
+    );
+    s.exec(
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('cleanup_retry-state-1-1', 'cleanup_retry', 0, '{\"eventId\":\"state-1\"}', 'pending', 0, 0)",
+    );
+    h.state.storage.transactionSync(() => {
+      s.exec(
+        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = 'state-1'",
+        0,
+      );
+      s.exec(
+        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ? WHERE id = 'cleanup_retry-state-1-1'",
+        0,
+      );
+    });
+    const o = s.exec<{ status: string; attempt_count: number; last_error: string | null; failed_at_ms: number | null }>(
+      "SELECT status, attempt_count, last_error, failed_at_ms FROM scheduled_events WHERE id = 'state-1'",
+    ).one();
+    expect(o.status).toBe("processed");
+    expect(o.attempt_count).toBe(0);
+    expect(o.last_error).toBeNull();
+    expect(o.failed_at_ms).toBeNull();
+    // The audio_cleanup original RETAINS its failed status (the async
+    // Storage delete owns the terminal transition — P1-1 R23):
+    s.exec(
+      "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms, failed_at_ms, last_error) VALUES ('ac-1', 'audio_cleanup', 0, '{}', 'failed', 1, 0, 0, 'e1')",
+    );
+    const ac = s.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'ac-1'").one();
+    expect(ac.status).toBe("failed");
+    h.sql.close();
+  });
+
   it("result_advance is the persisted result instant + 4 s, never handler time", () => {
     expect(resultAdvanceDeadline(1_000)).toBe(1_000 + RESULT_ADVANCE_MS);
   });

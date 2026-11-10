@@ -42,12 +42,54 @@ import {
   type Phase,
   type TargetKind,
 } from "@airhythm/shared";
-import { deriveDeadlines, matchSeedHex, type RoomRow, type SqlLike } from "./schema.js";
+import { deriveDeadlines, matchSeedHex, type SqlLike } from "./schema.js";
+import type { RoomRow } from "./schema.js";
 import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
 import { replayHash, replayDecisions } from "./log.js";
 import { teardown, type SocketLike } from "./expiry.js";
 import { attachmentOf, parseAttachment } from "./attachment.js";
+import {
+  processDueEvents,
+  rearm,
+  requeueDeletionPending,
+  type CleanupIntent,
+  type ScheduledEvent,
+  type TransitionApply,
+} from "./scheduler.js";
+
+/** W5 T4 — the DO-level `reconcileOverdue` hook: one `transactionSync` pass
+ *  that (a) re-queues any `deletion_pending` row stuck at boot to `pending`
+ *  with `due_ms = now` (the P0-2 restart-reconciliation — a lost async op
+ *  is immediately re-armed by the first `dueEvents` pass after boot), then
+ *  (b) drains every DUE event via `processDueEvents` — the caller's clock
+ *  is `now` (the caller's `Date.now()`; `apply` is the T5-injected
+ *  transition signature, a no-op in T4). The physical-alarm re-arm runs
+ *  AFTER the commit (post-`processDueEvents`): the retry rows the failure
+ *  path scheduled are covered by `nextDueMs` — `rearm` deletes the alarm
+ *  when no pending row remains. The DO calls this BEFORE any
+ *  `reconcilePhase` work in the message path (T4 Step 6: "reconcile ALL
+ *  overdue events first"), in one `transactionSync` per op. */
+export function reconcileOverdue(
+  db: SqlLike,
+  storage: ReconcileDeps["storage"],
+  now: number,
+  room: RoomRow,
+  apply: TransitionApply,
+): {
+  effects: unknown[];
+  processed: string[];
+  failed: string[];
+  deletionPending: Array<{ originalEvent: ScheduledEvent; executingEventId: string; intent: CleanupIntent }>;
+} {
+  let out: ReturnType<typeof processDueEvents> = { effects: [], processed: [], failed: [], deletionPending: [] };
+  storage.transactionSync(() => {
+    requeueDeletionPending(db, now);
+    out = processDueEvents(db, now, apply);
+  });
+  rearm(storage, {} as RoomRow, db); // the post-commit re-arm (nextDueMs is the SOLE alarm input)
+  return out;
+}
 
 /** The `state` broadcast snapshot shape (open record — the caller's
  *  builders own the fields; this module captures it inside the committing
@@ -113,6 +155,12 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
 
   const row = roomRow(db, code);
   if (row === null) return result; // no row: a no-op pass (post-expiry)
+
+  // W5 T4 — reconcile ALL overdue scheduled events BEFORE any phase-transition
+  // work (the row check is done; a post-expiry pass is a no-op pass):
+  // re-queue boot-stuck deletion_pending rows + drain due events in one
+  // transactionSync, re-arm the physical alarm post-commit.
+  reconcileOverdue(db, storage, now, row, () => ({ kind: "applied" }));
 
   // --- EXPIRED-recovery: first in every pass when phase = 'EXPIRED'.
   // Presence repair is SKIPPED (the rows are deleted in the same pass).

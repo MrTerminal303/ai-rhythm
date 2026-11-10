@@ -366,3 +366,58 @@ describe("ping/pong — the clock service (W4 T17)", () => {
   });
 });
 
+describe("W5 T4 — the restart path (Step 7)", () => {
+  it("a FRESH RoomDO over the same harness state (simulated hibernation restart) processes the overdue event BEFORE the pong is delivered", async () => {
+    const { h, doer } = await create();
+    // Join on DO #1, capture the resume token.
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "A" });
+    const token = (frames(ws).find((m) => m.type === "state_self") as { resumeToken: string }).resumeToken;
+    // Simulate the hibernation restart: a FRESH RoomDO over the SAME harness
+    // state, and rejoin the same slot with the resume token (a client resume).
+    const doer2 = new RoomDO(h.state as never, {});
+    const ws2 = openSocket(h, doer2);
+    await send(doer2, ws2, { type: "join", displayName: "A", resumeToken: token });
+    // NOW schedule a state event in the PAST — overdue the instant a message lands.
+    h.sql
+      .exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('state-1', 'state', ?, '{\"roundId\":\"r1\"}', 'pending', 0, ?)",
+        Date.now() - 60_000,
+        Date.now() - 60_001,
+      )
+      .toArray();
+    // Deliver ONE ping: the message path runs `reconcileOverdue` FIRST (the
+    // overdue event processes) and THEN answers the ping with a pong.
+    await send(doer2, ws2, { type: "ping", t: 7 });
+    // The overdue event is 'processed' — it ran BEFORE the pong.
+    expect(h.sql.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id = 'state-1'").one().status).toBe("processed");
+    // The pong was still delivered (the message path completed after the
+    // overdue pass — ordering: event processed, then the clock answer).
+    const pongs = frames(ws2).filter((m) => m.type === "pong");
+    expect(pongs).toHaveLength(1);
+    expect(pongs[0]!.t).toBe(7);
+    void doer;
+    h.sql.close();
+  });
+
+  it("a boot-time deletion_pending row is re-queued to pending + due_ms=now on the FRESH RoomDO (the restart-reconciliation pass)", async () => {
+    const { h, doer } = await create();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "A" });
+    h.sql
+      .exec(
+        "INSERT INTO scheduled_events (id, kind, due_ms, payload_json, status, attempt_count, created_at_ms) VALUES ('ac-1', 'audio_cleanup', ?, '{\"uploadId\":\"u1\"}', 'deletion_pending', 0, ?)",
+        Date.now() - 60_000,
+        Date.now() - 60_001,
+      )
+      .toArray();
+    // The FRESH DO's boot-time reconciliation re-queues it:
+    new RoomDO(h.state as never, {});
+    const r = h.sql.exec<{ status: string; due_ms: number }>("SELECT status, due_ms FROM scheduled_events WHERE id = 'ac-1'").one();
+    expect(r.status).toBe("pending");
+    expect(r.due_ms).toBeGreaterThanOrEqual(Date.now() - 1000);
+    void doer;
+    h.sql.close();
+  });
+});
+

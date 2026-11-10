@@ -41,6 +41,7 @@ const { DatabaseSync } = (await import(SQLITE_MODULE)) as {
 
 export interface SqlCursor<T> {
   one(): T;
+  oneOrNull(): T | null;
   toArray(): T[];
 }
 
@@ -120,6 +121,7 @@ export function makeState(opts?: { code?: string }): {
           one: () => {
             throw new Error("no rows returned by exec() on a non-SELECT statement");
           },
+          oneOrNull: () => null,
           toArray: () => [] as T[],
         };
       }
@@ -133,6 +135,7 @@ export function makeState(opts?: { code?: string }): {
           one: () => {
             throw new Error("no rows returned by exec() on a non-SELECT statement");
           },
+          oneOrNull: () => null,
           toArray: () => [] as T[],
         };
       }
@@ -148,6 +151,7 @@ export function makeState(opts?: { code?: string }): {
           if (r === undefined) throw new Error("no row returned by one()");
           return r;
         },
+        oneOrNull: () => rows[0] ?? null,
         toArray: () => rows,
       };
     },

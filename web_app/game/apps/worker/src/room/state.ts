@@ -24,4 +24,8 @@ export type RoomState = {
   };
   acceptWebSocket(ws: unknown): void;
   getWebSockets(): unknown[];
+  // W5 T4 — the clock-control seam (test-harness only; the platform state has
+  // no such member): the DO's `nowMs()` reads this when present so a test
+  // can simulate a late alarm / a specific boot instant.
+  nowMs?: () => number;
 };

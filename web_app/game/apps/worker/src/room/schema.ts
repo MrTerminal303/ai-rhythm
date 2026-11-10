@@ -1,5 +1,6 @@
-// W4 T6 — the Room DO's SQLite schema: six STRICT tables, row types, and the two
-// deadline derivations. `ensureSchema` runs the DDL twice-safe (IF NOT EXISTS).
+// W4 T6 — the Room DO's SQLite schema: six STRICT tables + the W5 T4
+// `scheduled_events` scheduler table, row types, and the two deadline
+// derivations. `ensureSchema` runs the DDL twice-safe (IF NOT EXISTS).
 // Runs identically under workerd and `node:sqlite` (test-harness) — no Buffer, no
 // Node built-ins: the worker has no `nodejs_compat` flag.
 import {
@@ -111,6 +112,37 @@ export const DDL: readonly string[] = [
     PRIMARY KEY (round_id, log_order)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_target_judgements ON target_judgements (round_id, player_id, state)`,
+  // W5 T4 — the durable scheduler (spec §2.3, with the three DECISIONS-logged
+  // corrections): `processed_at_ms` is split from `created_at_ms` (creation
+  // never re-stamped), `attempt_count` + `last_error` persist the backoff
+  // pick across DO restarts, and P0-2 adds `deletion_pending` to the status
+  // CHECK set — the two-stage audio-cleanup state between "decision committed"
+  // and "async storage op acknowledged" (only the post-commit hook writes it;
+  // the scheduler's success path never does). `) STRICT;` AFTER the last
+  // column is the table option (P0-3, R8) — not a column named STRICT. The
+  // whole block is idempotent (IF NOT EXISTS on both statements) and
+  // `ensureSchema` re-runs it on every DO boot; a repeat boot must not fail.
+  `CREATE TABLE IF NOT EXISTS scheduled_events (
+    id            TEXT PRIMARY KEY,   -- stable logical id: "pick-<attemptId>",
+                                      -- "result-advance-<roundId>", "audio-cleanup-<uploadId>",
+                                      -- "forfeit-arbitration-<matchId>-<playerId>" (P1-1 R11 —
+                                      -- match-scoped; a rematch mints a new matchId → new id)
+    kind          TEXT NOT NULL CHECK (kind IN ('state','forfeit','audio_cleanup','cleanup_retry')),
+    due_ms        INTEGER NOT NULL,   -- ABSOLUTE epoch ms (persisted; never handler time)
+    payload_json  TEXT NOT NULL,      -- deterministic inputs (roundId, uploadId, …)
+    status        TEXT NOT NULL CHECK (status IN ('pending','deletion_pending','processed','failed')),
+                                      -- P0-2: 'deletion_pending' = Stage-1 cleanup decision committed
+                                      -- (intent 'delete'); the async storage op is NOT yet acknowledged.
+                                      -- The generic scheduler's success path NEVER marks a
+                                      -- deletion_pending event 'processed' — only the post-commit
+                                      -- hook in room-do.ts transitions it to 'processed'|'failed'.
+    failed_at_ms  INTEGER,            -- set on a failed processing (observability)
+    last_error    TEXT,              -- the failed apply's message (observability)
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),  -- persists across restarts; picks the backoff
+    created_at_ms INTEGER NOT NULL,   -- when the row was FIRST scheduled (never re-stamped)
+    processed_at_ms INTEGER          -- set ONLY when status → 'processed'
+  ) STRICT`,
+  `CREATE INDEX IF NOT EXISTS scheduled_events_due ON scheduled_events(status, due_ms)`,
 ];
 
 /** Apply every DDL statement. Idempotent (IF NOT EXISTS). */

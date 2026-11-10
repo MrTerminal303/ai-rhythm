@@ -29,6 +29,7 @@ const ENABLED = WORKER !== "";
 const CASES = [
   "two contexts join one room; both slots show the §6.2 identity tokens",
   "a THIRD context receives error{room_full} and only its socket closes",
+  "the third context's page shows the terminal notice (W5 T2)",
   "no round_result was emitted; the first two sockets stay open (proven by a state frame)",
 ];
 
@@ -254,9 +255,13 @@ test.describe("W4 room — a refused third player is NOT a forfeit", () => {
       expect(admittedFull).toEqual([]);
     }
     // C's socket opens (the upgrade passes the origin gate), the `join` frame
-    // answers `error{room_full}` + close 4004. The page STAYS on the
-    // create/join form: no `state_self`, no slot, `inLobby` is false — and
-    // it stays false (a refused player can never flip into the lobby).
+    // answers `error{room_full}` + close 4004. W5 T2: the refusal now lands
+    // as the page's TERMINAL state — the terminal notice (exact copy "This
+    // room is full." + the single "Leave room" button) renders INSTEAD of
+    // the lobby: no `state_self`, no slot, `inLobby` is false — and it stays
+    // false (a refused player can never flip into the lobby).
+    await expect(pageC.getByTestId("terminal-notice")).toContainText("This room is full.");
+    await expect(pageC.getByTestId("terminal-notice-leave")).toBeVisible();
     await expect
       .poll(() => inLobby(pageC), { timeout: 15_000 })
       .toBe(false);

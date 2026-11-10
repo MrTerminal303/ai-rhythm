@@ -918,3 +918,37 @@ describe("Stage 2 handoff — acquireRoomConnection / handOffRoomConnection", ()
     releaseRoomConnection();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 6 — W5 T2: fatal error codes route to onFatalError, exactly once each,
+// without touching the seq_gap / halt machinery.
+// ---------------------------------------------------------------------------
+
+describe("fatal error codes (W5 T2)", () => {
+  it("a fatal error code calls onFatalError once and does not call it for seq_gap", () => {
+    const onFatalError = vi.fn();
+    const h = makeHarness({ onFatalError } as unknown as Partial<HarnessOpts>);
+    // room_full is fatal: fires onFatalError exactly once.
+    h.socket.server({ type: "error", code: "room_full" });
+    // A duplicate fatal frame must NOT re-fire.
+    h.socket.server({ type: "error", code: "room_full" });
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(onFatalError).toHaveBeenCalledWith("room_full");
+    // A NON-fatal code takes the existing path: onFatalError is NOT called.
+    h.socket.server({ type: "error", code: "seq_gap", expectedSeq: 2 });
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    // The fatal path must not have halted the sender: a seq_gap with
+    // expectedSeq still resends.
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+  });
+
+  it("hash_mismatch fires onFatalError once (a distinct fatal code)", () => {
+    const onFatalError = vi.fn();
+    const h = makeHarness({ onFatalError } as unknown as Partial<HarnessOpts>);
+    h.socket.server({ type: "error", code: "hash_mismatch" });
+    h.socket.server({ type: "error", code: "hash_mismatch" });
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(onFatalError).toHaveBeenCalledWith("hash_mismatch");
+  });
+});

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import w1Chart from "../../../fixtures/w1-chart.json";
 import benchChart from "../../../fixtures/w1-benchmark-chart.json";
-import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, type Beatmap, type ClockAnchor, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
+import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
 import { PerfMonitor, RENDER_BUDGET_MS, buildPerfReport } from "../../engine/perf.js";
 import { GameEngine } from "../../engine/engine.js";
 import { AudioClock } from "../../engine/audio-clock.js";
@@ -28,6 +28,7 @@ import { buildRunResult, lastRunStore } from "../../ui/last-run.js";
 import { getAuthSnapshot, getServerAuthSnapshot, isAuthenticated, subscribeAuth } from "../../auth/auth.js";
 import { Hud, JUDGE_LABEL } from "../../ui/hud.js";
 import { RoomConnection, acquireRoomConnection, releaseRoomConnection } from "../../multiplayer/connection.js";
+import { TerminalNotice } from "../../components/terminal-notice.js";
 import { useRoom, type UseRoom } from "../../multiplayer/use-room.js";
 import { takeAudioHandoff, storeAudioHandoff, type AudioHandoff } from "../../multiplayer/audio-handoff.js";
 import type { NoteState, Renderer } from "../../engine/types.js";
@@ -1127,6 +1128,10 @@ function RoomPlayPage({ code }: { code: string }) {
   const [gateError, setGateError] = useState<string | null>(null);
   // The T13 Ready click stored the pair in memory; a deep link finds nothing → the gate renders.
   const [handoff, setHandoff] = useState<AudioHandoff | null>(() => takeAudioHandoff());
+  // W5 T2 — a fatal connection error (hash_mismatch / room_full) is the
+  // playfield's terminal state: the notice renders INSTEAD of the playfield
+  // and no begin poll / activation can follow (the DO closed the socket).
+  const [fatal, setFatal] = useState<ErrorCode | null>(null);
 
   const room = useRoom(() => {
     // E2E build only: the fixture store supplies the observable `state` a real socket would
@@ -1145,6 +1150,8 @@ function RoomPlayPage({ code }: { code: string }) {
         if (m.type === "opp_judge") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: m.grade });
         else if (m.type === "opp_miss") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: "miss" });
       },
+      undefined,
+      (c) => setFatal(c),
     );
     connRef.current = conn;
     return conn;
@@ -1183,6 +1190,7 @@ function RoomPlayPage({ code }: { code: string }) {
   // The run: clock + engine + input + batch sender, all scheduled through the ONE projection.
   useEffect(() => {
     if (!adopted || slot === undefined || handoff === null) return;
+    if (fatal !== null) return; // W5 T2: terminal — no run may start after a fatal error
     const canvas = canvasRef.current;
     if (!canvas) return;
     const { ctx, buffer } = handoff;
@@ -1274,6 +1282,7 @@ function RoomPlayPage({ code }: { code: string }) {
 
     const begin = (): void => {
       if (cancelled) return;
+      if (fatal !== null) return; // W5 T2: terminal — no begin poll after a fatal error
       const conn = connRef.current;
       // E2E: no DO is reachable from a page fixture, so the start instant + clock anchor come
       // from the fixture. They feed the SAME projection (serverNowMs → startCtxTimeSeconds);
@@ -1396,7 +1405,7 @@ function RoomPlayPage({ code }: { code: string }) {
       renderer.dispose();
       flashRef.current = null;
     };
-  }, [adopted, slot, handoff]);
+  }, [adopted, slot, handoff, fatal]);
 
   // The enable gate's click — /play's ONLY sanctioned unlock gesture (deep link / closed ctx).
   // It is the T13 Ready-click fallback, not an unattended resume: no code path outside this
@@ -1423,6 +1432,14 @@ function RoomPlayPage({ code }: { code: string }) {
 
   return (
     <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+      {/* W5 T2 — terminal state: a fatal code replaced the whole playfield.
+          ONE control (Leave room), copy exact per code. */}
+      {fatal !== null ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-4">
+          <TerminalNotice code={fatal} onLeave={() => window.location.assign("/room")} />
+        </div>
+      ) : (
+      <>
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
 
       {/* §6.2 two-pane HUD: opponent left (magenta `--opp`), you right (`--you`). Every number
@@ -1486,6 +1503,8 @@ function RoomPlayPage({ code }: { code: string }) {
         <p data-testid="room-waiting-start" className="absolute inset-x-0 bottom-8 text-center text-sm" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
           Waiting for the shared start…
         </p>
+      )}
+      </>
       )}
     </main>
   );

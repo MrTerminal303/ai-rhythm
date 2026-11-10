@@ -33,11 +33,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { POOL, poolSlot, type PoolId } from "@airhythm/shared";
+import { POOL, poolSlot, type ErrorCode, type PoolId } from "@airhythm/shared";
 import { useRoom, type UseRoomStore } from "../../multiplayer/use-room.js";
 import { RoomConnection, handOffRoomConnection, acquireRoomConnection } from "../../multiplayer/connection.js";
 import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
 import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
+import { TerminalNotice } from "../../components/terminal-notice.js";
 
 // ---------------------------------------------------------------------------
 // Module-scope test seam (the OmitWithTag constraint forbids named exports
@@ -95,12 +96,14 @@ function defaultDisplayName(): string {
   }
 }
 
-function defaultStoreFactory(): UseRoomStore {
+function defaultStoreFactory(fatalSink: (code: ErrorCode) => void): UseRoomStore {
   const code = readStoredRoomCode() ?? "";
   return acquireRoomConnection(
     code,
     defaultDisplayName(),
     () => {},
+    undefined,
+    fatalSink,
   );
 }
 
@@ -119,7 +122,11 @@ export default function RoomPage() {
   const router = useRouter();
   const hooks: RoomTestHooks = (typeof window === "undefined" ? undefined : window.__roomTestHooks) ?? roomTestHooks;
   const displayName = hooks.displayName ?? defaultDisplayName();
-  const store = useRoom(hooks.storeFactory ?? defaultStoreFactory);
+  // W5 T2 — a fatal connection error (room_full / hash_mismatch) is the
+  // page's terminal state: the notice renders INSTEAD of the lobby and
+  // pending activation aborts (the DO already closed the socket).
+  const [fatal, setFatal] = useState<ErrorCode | null>(null);
+  const store = useRoom(hooks.storeFactory ?? (() => defaultStoreFactory((c) => setFatal(c))));
   // W4 T16 diag seam: surface the store behind the E2E flag so the spec's
   // Ready-click probe can read the page's OWN view of `selectedPoolId`
   // (the exact value the onReady guard tests). Production builds
@@ -228,6 +235,7 @@ export default function RoomPage() {
   // specific slot: both slot 1 and slot 2 navigate.
   useEffect(() => {
     if (room.round === null) return; // round not activated — stay in the lobby
+    if (fatal !== null) return; // W5 T2: terminal — a pending activation must not nav
     if (typeof window === "undefined") return; // SSR
     const code = sessionStorage.getItem("airhythm.roomCode") ?? "";
     if (code.length === 0) return;
@@ -335,6 +343,12 @@ export default function RoomPage() {
       {process.env.NEXT_PUBLIC_E2E === "1" && <span data-testid="room-hydrated" hidden />}
       <h1 className="text-3xl font-semibold tracking-tight">Room</h1>
 
+      {/* W5 T2 — terminal state: a fatal code replaces the whole lobby.
+          ONE control (Leave room), copy exact per code. */}
+      {fatal !== null ? (
+        <TerminalNotice code={fatal} onLeave={() => router.push("/")} />
+      ) : (
+      <>
       {/* The room code: visible in both the create/join form (the identity
           we just minted or entered) and the lobby. */}
       {roomCode !== null && (
@@ -503,6 +517,8 @@ export default function RoomPage() {
             {NOTICE_TEXT}
           </p>
         </>
+      )}
+      </>
       )}
     </main>
   );

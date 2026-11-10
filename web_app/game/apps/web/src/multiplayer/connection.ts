@@ -145,6 +145,8 @@ export function acquireRoomConnection(
   code: string,
   displayName: string,
   onMessage: (m: ServerMessage) => void,
+  onStatus?: RoomConnectionOptions["onStatus"],
+  onFatalError?: RoomConnectionOptions["onFatalError"],
 ): RoomConnection {
   if (handoffConn !== null && handoffConn.code === code) {
     const conn = handoffConn;
@@ -155,7 +157,8 @@ export function acquireRoomConnection(
     code,
     displayName,
     onMessage,
-    onStatus: () => {},
+    onStatus: onStatus ?? (() => {}),
+    ...(onFatalError !== undefined ? { onFatalError } : {}),
   });
   return conn;
 }
@@ -581,6 +584,16 @@ export class RoomConnection {
   }
 
   private onError(m: ErrMsg): void {
+    // W5 T2 — fatal codes (hash_mismatch, room_full) are terminal: the DO has
+    // already closed the socket, so fire onFatalError ONCE per code per
+    // connection and stop — the resend/halt machinery below must never see
+    // them. Non-fatal codes keep the existing seq_gap/halt paths unchanged.
+    if ((FATAL_ERROR_CODES as readonly string[]).includes(m.code)) {
+      if (this.fatalFired.has(m.code)) return;
+      this.fatalFired.add(m.code);
+      this.options.onFatalError?.(m.code);
+      return;
+    }
     switch (m.code) {
       case "seq_gap":
         // The server told us where to resume. Renumber-and-resend the SAME

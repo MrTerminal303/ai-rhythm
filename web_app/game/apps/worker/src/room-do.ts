@@ -15,10 +15,10 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, PLAYING_TAIL_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
-import { scheduleEvent } from "./room/scheduler.js";
-import { ensureSchema, matchSeedHex, mintMatchSeed, type RoomRow } from "./room/schema.js";
+import { scheduleEvent, type ApplyOutcome } from "./room/scheduler.js";
+import { ensureSchema, matchSeedHex, mintMatchSeed, deriveDeadlines, type RoomRow, type SqlLike } from "./room/schema.js";
 import type { RoomState } from "./room/state.js";
 import {
   type FakeSocketLike,
@@ -31,7 +31,8 @@ import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
 import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
-import { reconcilePhase, reconcileOverdue, type ReconcileEffect } from "./room/reconcile.js";
+import { reconcilePhase, reconcileOverdue, type ReconcileEffect, type RoundResult } from "./room/reconcile.js";
+import { teardown } from "./room/expiry.js";
 import {
   recordCleanupFailure,
   requeueDeletionPending,
@@ -994,7 +995,8 @@ export class RoomDO extends DurableObject<unknown> {
     // work: re-queue boot-stuck deletion_pending rows + drain due events in one
     // transactionSync, re-arm the physical alarm post-commit. The state/forfeit
     // transition apply is T5's (the T4 no-op keeps the signature fixed).
-    const overdue = reconcileOverdue(this.sql(), this.state.storage as never, this.nowMs(), row, () => ({ kind: "applied" }));
+    const now = this.nowMs();
+    const overdue = reconcileOverdue(this.sql(), this.state.storage as never, now, row, (tx, e) => this.applyScheduled(tx, e, now));
     for (const eff of overdue.effects) this.deliverReconcileEffect(eff as ReconcileEffect, this.slotSocketGen());
     // P0-2: after commit, run the post-commit deletion-intent hook per
     // audio-cleanup event (the generic success path NEVER marks a
@@ -1016,6 +1018,236 @@ export class RoomDO extends DurableObject<unknown> {
 
   /** One reconciliation effect (post-commit delivery — the general rule;
    *  expiry's inline close is T11's documented exception). */
+  /**
+   * W5 T5 — the REAL transition dispatcher (C1 fix): T4's no-op
+   * `() => ({ kind: "applied" })` is replaced by a route over the event's
+   * `kind` + payload to the spec §2.2 transition table. The dispatcher is
+   * called inside `reconcileOverdue`'s `transactionSync`, so the transition
+   * commit and the event's own status update are ATOMIC (crash-safe: a
+   * crash before commit rolls back both; a crash after commit leaves the
+   * transition applied + the event `processed`).
+   *
+   * ROUTED (the spec §2.2 transition; match-flow.ts owns only the
+   * deterministic final pick — `serverPickFinal` — which T9/T12's entry
+   * calls, not this deadline path):
+   * - `state {phase:'ROUND_RESULT'}` → the `result_advance` deadline
+   *   (spec §2.2: `decideMatch` → PICKING | PICKING_FINAL | MATCH_RESULT).
+   * - `state {phase:'SYNC_START'}` → SYNC_START → PLAYING.
+   * - `state {phase:'PLAYING'}` → the PLAYING chart-end deadline →
+   *   ROUND_RESULT (the guarded phase-closing UPDATE; the caller's
+   *   `reconcilePhase` owns the async finalize+cleanup — the dispatcher's
+   *   job is the transition route, ONE code path not two).
+   * - `state {phase:'LOBBY'}` → the LOBBY idle deadline → EXPIRED (terminal).
+   *
+   * NOT RE-APPLIED (obsolete): a deadline whose state guard no longer holds —
+   * the phase already advanced (a message pass beat the alarm), the round
+   * already finalized, or a LOBBY idle deadline whose activity moved the
+   * idle instant (a later message re-armed `next_alarm_ms`). The scheduler
+   * marks the row `processed` without any transition — the late deliverer
+   * never re-applies a cancelled transition (P1-03/P0-5).
+   *
+   * PONYTAIL (T9/T12 own it): the `PICKING` pick-timeout (attempt 1 → 2 /
+   * attempt 2 → PREPARING), the `PICKING_FINAL` entry, the `PREPARING`
+   * extension + forfeit, the `forfeit` kind, and the `audio_cleanup` kind
+   * have NO corresponding transition in match-flow.ts — they are bound to a
+   * documented no-op `{ kind: "obsolete" }` here rather than inventing a
+   * transition T9/T12 own. Upgrade path: when T9/T12 add the transition,
+   * this route becomes the call site.
+   */
+  private applyScheduled(tx: SqlLike, e: ScheduledEvent, now: number): ApplyOutcome {
+    // `forfeit` / `audio_cleanup` / `cleanup_retry`: T10/T12 own these —
+    // no-op here (the scheduler's own retry machinery handles cleanup_retry).
+    if (e.kind !== "state") return { kind: "obsolete" };
+    const phase = e.payload.phase;
+    const room = this.roomRowOf(tx);
+    if (room === null) return { kind: "obsolete" };
+    switch (phase) {
+      case "SYNC_START":
+        return this.transitionSyncStart(tx, room, now);
+      case "PLAYING":
+        return this.transitionPlaying(tx, room, now);
+      case "ROUND_RESULT":
+        return this.transitionRoundResult(tx, room, now);
+      case "LOBBY":
+        return this.transitionLobbyIdle(tx, room, now);
+      default:
+        // PONYTAIL (T9 owns): PICKING / PICKING_FINAL / PREPARING deadline
+        // rows carry `phase` but no match-flow.ts transition — no-op.
+        return { kind: "obsolete" };
+    }
+  }
+
+  /** SYNC_START ∧ the `sync_start` deadline due → PLAYING. Guarded on the
+   *  persisted `next_alarm_ms` being DUE and the KIND being `sync_start`
+   *  (a re-armed idle must not fire this transition). */
+  private transitionSyncStart(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
+    if (
+      room.phase !== "SYNC_START" ||
+      room.next_alarm_kind !== "sync_start" ||
+      room.next_alarm_ms === null ||
+      now < room.next_alarm_ms
+    ) {
+      return { kind: "obsolete" };
+    }
+    const startAtRow = tx.exec<{ start_at_ms: number }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", room.round_attempt_id ?? "").toArray();
+    const startMs = startAtRow.length > 0 ? startAtRow[0]!.start_at_ms : room.next_alarm_ms;
+    tx.exec(
+      "UPDATE room SET phase = 'PLAYING', next_alarm_ms = ?, next_alarm_kind = 'chart_end', revision = revision + 1 WHERE code = ? AND phase = 'SYNC_START'",
+      startMs,
+      this.code(),
+    );
+    return { kind: "applied" };
+  }
+
+  /** PLAYING ∧ the `chart_end` deadline due → ROUND_RESULT. The finalization
+   *  is async in `reconcilePhase` (the hash await); this dispatcher performs
+   *  the SAME guarded phase-closing UPDATE so an alarm-driven pass reaches
+   *  the same state. The caller's `reconcilePhase` owns the replay/finalize
+   *  step (T5's PLAYING row) — the dispatcher's job is the transition route. */
+  private transitionPlaying(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
+    if (
+      room.phase !== "PLAYING" ||
+      room.next_alarm_kind !== "chart_end" ||
+      room.next_alarm_ms === null ||
+      now < room.next_alarm_ms ||
+      room.round_attempt_id === null
+    ) {
+      return { kind: "obsolete" };
+    }
+    const roundId = room.round_attempt_id;
+    const startAtRow = tx.exec<{ start_at_ms: number; chart_end_ms: number }>(
+      "SELECT start_at_ms, chart_end_ms FROM rounds WHERE round_id = ?",
+      roundId,
+    ).toArray();
+    if (startAtRow.length === 0) return { kind: "obsolete" };
+    const { start_at_ms: startMs, chart_end_ms: chartEndMs } = startAtRow[0]!;
+    const { chartEndDeadlineMs } = deriveDeadlines(startMs, chartEndMs);
+    if (now < chartEndDeadlineMs) return { kind: "obsolete" };
+    const resultCreatedMs = startMs + chartEndMs + PLAYING_TAIL_MS; // D38: the LOGICAL boundary
+    tx.exec(
+      "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
+      JSON.stringify(this.buildFinalResult(tx, roundId)),
+      resultCreatedMs,
+      resultCreatedMs + RESULT_ADVANCE_MS,
+      this.code(),
+      roundId,
+    );
+    return { kind: "applied" };
+  }
+
+  /** ROUND_RESULT ∧ the `result_advance` deadline due → decideMatch →
+   *  PICKING | PICKING_FINAL | MATCH_RESULT (spec §2.2). The penultimate
+   *  round of a live series → PICKING_FINAL; a decided series → MATCH_RESULT. */
+  private transitionRoundResult(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
+    if (
+      room.phase !== "ROUND_RESULT" ||
+      room.next_alarm_kind !== "result_advance" ||
+      room.next_alarm_ms === null ||
+      now < room.next_alarm_ms
+    ) {
+      return { kind: "obsolete" };
+    }
+    const decision = decideMatch({
+      format: room.format,
+      player1Wins: room.player1_wins,
+      player2Wins: room.player2_wins,
+      scheduledRounds: room.format === "BO3" ? 3 : 5,
+      roundsFinalized: room.rounds_finalized,
+    });
+    if (decision.kind === "winner" || decision.kind === "no_winner") {
+      const endReason = decision.kind === "winner" ? "clinch" : "no_winner";
+      const idleMs = now + IDLE_EXPIRY_MS;
+      tx.exec(
+        `UPDATE room SET phase = 'MATCH_RESULT', match_end_reason = ?,
+           next_alarm_ms = ?, next_alarm_kind = 'idle',
+           revision = revision + 1
+         WHERE code = ? AND phase = 'ROUND_RESULT'`,
+        endReason,
+        idleMs,
+        this.code(),
+      );
+    } else {
+      const scheduledRounds = room.format === "BO3" ? 3 : 5;
+      const nextRoundNumber = room.rounds_finalized + 1;
+      const isPenultimate = nextRoundNumber === scheduledRounds;
+      const targetPhase: "PICKING" | "PICKING_FINAL" = isPenultimate ? "PICKING_FINAL" : "PICKING";
+      const pickerSlot: 1 | 2 = nextRoundNumber % 2 === 1 ? 1 : 2; // P((N-1) mod 2): round 1 = p1
+      const attemptId = crypto.randomUUID();
+      tx.exec(
+        `UPDATE room SET phase = ?,
+           round_attempt_id = ?,
+           pick_attempt_id = ?, pick_attempt_number = 1,
+           pick_attempt_started_ms = ?, pick_attempt_deadline_ms = ?,
+           picker_slot = ?,
+           last_result_json = NULL, result_created_ms = NULL,
+           next_alarm_ms = ?, next_alarm_kind = 'idle',
+           revision = revision + 1
+         WHERE code = ? AND phase = 'ROUND_RESULT'`,
+        targetPhase,
+        attemptId,
+        attemptId,
+        now,
+        now + PICK_DEADLINE_MS,
+        pickerSlot,
+        now + IDLE_EXPIRY_MS,
+        this.code(),
+      );
+    }
+    return { kind: "applied" };
+  }
+
+  /** LOBBY ∧ the `idle` deadline due → EXPIRED (terminal; the teardown). The
+   *  idle deadline is the PERSISTED instant (a migrated W4 LOBBY room's idle
+   *  deadline is its W4 `next_alarm_ms`, never re-derived from now). */
+  private transitionLobbyIdle(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
+    if (
+      room.phase !== "LOBBY" ||
+      room.next_alarm_kind !== "idle" ||
+      room.next_alarm_ms === null ||
+      now < room.next_alarm_ms
+    ) {
+      return { kind: "obsolete" };
+    }
+    teardown(tx, this.state.storage as never, () => [], now, this.code());
+    return { kind: "applied" };
+  }
+
+  /** The played round's `RoundResult` for the PLAYING dispatcher — the same
+   *  frozen-aggregate shape `reconcilePhase`'s finalization builds (a
+   *  synchronous derivation; the async hash await is `reconcilePhase`'s). */
+  private buildFinalResult(tx: SqlLike, roundId: string): RoundResult {
+    const players = tx.exec<{ player_id: string }>("SELECT player_id FROM players ORDER BY slot").toArray();
+    const playerIds = players.map((p) => p.player_id);
+    const rows = tx.exec<{ player_id: string; score: number; accuracy: number; max_combo: number }>(
+      "SELECT player_id, score, accuracy, max_combo FROM target_judgements WHERE round_id = ?",
+      roundId,
+    ).toArray();
+    const byPlayer = new Map(rows.map((r) => [r.player_id, r]));
+    const scored = playerIds.map((playerId) => {
+      const r = byPlayer.get(playerId);
+      return {
+        playerId,
+        score: r?.score ?? 0,
+        accuracy: r?.accuracy ?? 0,
+        maxCombo: r?.max_combo ?? 0,
+        judgements: { perfect: 0, great: 0, good: 0, miss: 0 },
+      };
+    });
+    const winner =
+      scored.length === 2 && scored[0]!.score !== scored[1]!.score
+        ? scored[0]!.score > scored[1]!.score
+          ? "p1"
+          : "p2"
+        : "draw";
+    return { type: "round_result", roundId, winner, forfeitBy: null, players: scored, replayHash: "" };
+  }
+
+  /** Read the room row off an arbitrary tx (the dispatcher's tx, not `this.sql()`). */
+  private roomRowOf(tx: SqlLike): RoomRow | null {
+    const rows = tx.exec<RoomRow>("SELECT * FROM room WHERE code = ?", this.code()).toArray();
+    return rows.length === 0 ? null : rows[0]!;
+  }
+
   private deliverReconcileEffect(eff: ReconcileEffect, slotGen: (slot: 1 | 2) => number | null): void {
     const row = this.roomRow();
     if (row === null) return;

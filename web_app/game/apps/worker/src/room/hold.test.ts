@@ -100,8 +100,8 @@ async function playingNow(
   await send(doer, host, { type: "set_settings", poolId: "short" });
   const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
   const slot = poolSlot("short")!;
-  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
   // Anchor start_at_ms at epoch 0 so the FIRST recv is ~Date.now() of song
   // time; the tests rewrite it via `setNowMs` for later sends.

@@ -1,0 +1,26 @@
+{
+  "$schema-note": "W5 T5 — the INITIAL renderer-critical ASSET_MANIFEST (P1-2). T7 consumes this; T16 EXTENDS it with background and screen-specific assets. Foundation-phase deliverable: the bundled atlas frames actually shipped in apps/web/public/atlas/.",
+  "version": "w5-1",
+  "generated": "2026-11-11",
+  "source": "apps/web/public/atlas/ (sprites.png + atlas.json, built by pnpm build:atlas from packages/assets)",
+  "budgetKb": 400,
+  "frames": [
+    "patterns/Thick/Default (256px)/pattern_0000",
+    "patterns/Thick/Default (256px)/pattern_0007",
+    "patterns/Thin/Default (256px)/pattern_0000",
+    "patterns/Thin/Default (256px)/pattern_0007",
+    "ui/button_rectangle_flat",
+    "ui/input_rectangle",
+    "ui/slide_horizontal_grey_section_wide"
+  ],
+  "rendererCritical": {
+    "laneTextures": "patterns/{Thick,Thin}/Default (256px)/pattern_0000|0007",
+    "noteReceptorFrames": "ui/button_rectangle_flat, ui/input_rectangle (code-drawn quads are the fallback when a slice is absent — renderer-webgl.ts)",
+    "particleSheets": "ui/slide_horizontal_grey_section_wide + the Kenney particle-pack source frames (assets/src/particle-pack)"
+  },
+  "license": "CC0 (Kenney UI + Particle + Pattern packs, assets/ASSETS.csv)",
+  "notes": [
+    "T16 extends this manifest with background (menù background, D42) and screen-specific assets.",
+    "T7 consumes the manifest for load paths + the initAtlas fetch; this file is the evidence pack, not the atlas itself."
+  ]
+}

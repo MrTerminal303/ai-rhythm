@@ -319,6 +319,7 @@ export async function runBot(
     selectionId,
     songKey: SHORT_SONG_KEY,
     beatmapContentHash: SHORT_CONTENT_HASH,
+    audioContentHash: SHORT_CONTENT_HASH,
   });
   a.send(readyMsg);
   b.send(readyMsg);

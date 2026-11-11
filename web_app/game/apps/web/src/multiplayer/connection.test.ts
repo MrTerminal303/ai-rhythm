@@ -226,6 +226,16 @@ function establishRound(h: Harness, roundId: string, selectionId: string = "sel-
         selectedPoolId: "short",
         selectedContentHash: "abc",
         selectionId,
+        format: "BO3",
+        matchId: null,
+        player1Wins: 0,
+        player2Wins: 0,
+        matchEndReason: null,
+        clientReadyCount: 0,
+        matchResultJson: null,
+        pickerSlot: null,
+        pickDeadlineMs: null,
+        selection: null,
       },
       round: {
         roundId,
@@ -451,7 +461,7 @@ function reconnectHarness(expectedSeq: number): Harness {
   // A pending, unacknowledged batch (seq 1).
   h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
   // The server resumes the session and reports where it expects the next seq.
-  h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq });
+  h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq, audioContentHash: null, beatmapContentHash: null });
   return h;
 }
 
@@ -530,7 +540,7 @@ describe("round scoping", () => {
     const h = makeHarness({ resumeToken: "stored-tok" });
     // state_self carries its own resumeToken — the client must not use it as
     // the join token (it is the server's proof of the session, not ours).
-    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "server-side", expectedSeq: 1 });
+    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "server-side", expectedSeq: 1, audioContentHash: null, beatmapContentHash: null });
     // The join frame that was written used the caller-supplied token.
     const join = h.frames().find((f) => (f as { type?: string }).type === "join") as { resumeToken?: string };
     expect(join.resumeToken).toBe("stored-tok");
@@ -767,6 +777,16 @@ describe("ready() — client_ready sourced from the selection (W4 T17)", () => {
           selectedPoolId: poolId,
           selectedContentHash: "abc",
           selectionId,
+          format: "BO3",
+          matchId: null,
+          player1Wins: 0,
+          player2Wins: 0,
+          matchEndReason: null,
+          clientReadyCount: 0,
+          matchResultJson: null,
+          pickerSlot: null,
+          pickDeadlineMs: null,
+          selection: null,
         },
         round: null,
         deadlineKind: "idle",
@@ -779,7 +799,7 @@ describe("ready() — client_ready sourced from the selection (W4 T17)", () => {
     });
     // The socket only holds the snapshot after a resume: `mySlot` is set by
     // `state_self`, so `ready()`'s room-sourcing is reachable in both phases.
-    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq: 1 });
+    h.socket.server({ type: "state_self", playerId: "p1", resumeToken: "tok", expectedSeq: 1, audioContentHash: null, beatmapContentHash: null });
   }
 
   it("emits a valid client_ready while the round does NOT exist yet (LOBBY, round null)", async () => {

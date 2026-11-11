@@ -858,6 +858,15 @@ export class RoomConnection {
       selectionId: snap.selectionId,
       songKey: slot.songKey,
       beatmapContentHash: slot.contentHash,
+      // W5 T5 — the P0-5 per-player readiness extension: the audio hash
+      // (the bundled pool asset's content hash; for an uploaded audio the
+      // DO-resolved intent's hash, T9) is the new required field. The
+      // pool slot's `contentHash` is the build-time guard for the
+      // audio + chart pair (the bundled manifest's single content-hash
+      // field, pre-W5 P1-1 R33's split into audioContentHash +
+      // beatmapContentHash); the W4 `contentHash` → the W5
+      // `audioContentHash` field carries it (the pool audio's hash).
+      audioContentHash: slot.contentHash,
     });
   }
 

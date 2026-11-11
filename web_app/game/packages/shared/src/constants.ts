@@ -32,3 +32,12 @@ export const MAX_BATCH_EVENTS = 32;
 export const MAX_BATCH_BYTES = 8192;
 export const MAX_REJECTIONS = 50;
 export const ROOM_CODE_LENGTH = 6;
+
+// W5 — pick + audio-transfer constants (W5 T5, single source for schema +
+// DO + clients).
+export const PICK_DEADLINE_MS = 90_000; // spec §2.2: each pick attempt gets 90 s
+export const PREPARING_DEADLINE_MS = 90_000; // entering PREPARING: 90 s
+export const PREPARING_EXTENSION_MS = 30_000; // the single 30 s extension
+export const FORFEIT_ARBITRATION_WINDOW_MS = 10_000; // G4: single-vs-double forfeit window
+export const MIN_POOL_SONGS = 6; // spec §2.2: the deterministic final pick needs a pool floor
+export const MAX_BEATMAP_INLINE_BYTES = 2_000_000; // P2-1 R25: DO-side pre-parse cap

@@ -100,8 +100,8 @@ describe("round identity — successive single-round matches (D38a)", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const selN = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     const roundsOne = h.sql.exec<{ round_id: string }>("SELECT round_id FROM rounds").toArray();
     expect(roundsOne).toHaveLength(1);
     expect(roundsOne[0]!.round_id).toBe(selN);
@@ -117,7 +117,7 @@ describe("round identity — successive single-round matches (D38a)", () => {
     expect(lobby.selected_pool_id).toBeNull(); // the selection is cleared with it
 
     // No selection: client_ready is refused with no_selection.
-    await send(doer, guest, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: selN, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     expect(frames(guest)).toContainEqual({ type: "error", code: "no_selection" });
     h.sql.close();
   });
@@ -133,8 +133,8 @@ describe("round identity — successive single-round matches (D38a)", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const selOne = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: selOne, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: selOne, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: selOne, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: selOne, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     const resultOne = JSON.stringify({ type: "round_result", roundId: selOne, winner: "p1", forfeitBy: null, players: [], replayHash: "r1" });
     enterPostRoundLobby(h, selOne, resultOne);
 
@@ -145,8 +145,8 @@ describe("round identity — successive single-round matches (D38a)", () => {
     // …the new selection cleared the retained result.
     expect(h.sql.exec<{ last_result_json: string | null }>("SELECT last_result_json FROM room").one().last_result_json).toBeNull();
     const slotTwo = poolSlot("taps")!;
-    await send(doer, host, { type: "client_ready", selectionId: selTwo, songKey: slotTwo.songKey, beatmapContentHash: slotTwo.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: selTwo, songKey: slotTwo.songKey, beatmapContentHash: slotTwo.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: selTwo, songKey: slotTwo.songKey, beatmapContentHash: slotTwo.contentHash , audioContentHash: slotTwo.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: selTwo, songKey: slotTwo.songKey, beatmapContentHash: slotTwo.contentHash , audioContentHash: slotTwo.contentHash });
 
     // Round two is activated under its own identity: round one's rows are gone
     // (the round-scoped cleanup), round two's exist under selTwo, and nothing

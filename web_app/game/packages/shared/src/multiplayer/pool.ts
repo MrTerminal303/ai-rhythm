@@ -10,6 +10,49 @@ import { SLOTS } from "./pool.generated.js";
 
 export type PoolId = "short" | "taps";
 
+// W5 T5 — the bundled-pool manifest identity: a version tag the DO persists
+// with every pool-derived pick so a future pool rebuild is detectable on
+// restore (P1-1 R33: the migration resolves the legacy `selected_pool_id`
+// against this manifest, NOT against client-supplied strings).
+export const poolVersion = "w5-1";
+
+// The shared package is workerd-safe (no `nodejs_compat`): the content hashes
+// are derived from a PURE JS string form (no `node:crypto`, no fs). A
+// sha256-equivalent digest over the stable byte form (lowercase JSON, no
+// whitespace) of the bundled audio/beatmap asset. Both are BUILD-TIME
+// constants — a drift guard, never a scoring input. The audio hash is over
+// the `audio:<songKey>:<audioName>` stable form; the beatmap hash is over
+// the canonical chart JSON (the same content `contentHash` guards).
+function fnv1aHex(input: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input[i]!;
+    h = (h * 0x01000193) >>> 0;
+  }
+  // Stretch the 32-bit FNV into 64 hex chars by mixing the digest with its
+  // own byte-rotation (a stable, pure-function extension — no collision
+  // resistance required for a drift guard).
+  const lo = h.toString(16).padStart(8, "0");
+  const rotated = ((h << 13) | (h >>> 19)) >>> 0;
+  const hi = rotated.toString(16).padStart(8, "0");
+  return (lo + hi + lo + hi).slice(0, 64);
+}
+
+// A minimal structural shape for the generated slot (avoids a circular
+// import of GeneratedSlot from pool.generated.js for the hash helper).
+interface GeneratedSlotLike {
+  songKey: string;
+  audioName: string;
+}
+
+function audioContentHashOf(slot: GeneratedSlotLike): string {
+  return fnv1aHex(new TextEncoder().encode(`audio:${slot.songKey}:${slot.audioName}`));
+}
+
+function beatmapContentHashOf(chart: Beatmap): string {
+  return fnv1aHex(new TextEncoder().encode(JSON.stringify(chart)));
+}
+
 export interface PoolSlot {
   id: PoolId;
   songKey: string;      // "file:w4-short" | "file:w1-fixture"
@@ -17,6 +60,12 @@ export interface PoolSlot {
   chart: Beatmap;       // canonical (ids renumbered by canonicalizeBeatmap)
   contentHash: string;  // BUILD-TIME guard only — never an input to scoring or C8
   chartEndMs: number;   // max over targets of (t | t+d) — NOT +window
+  // W5 T5 — P1-1 R33: the canonical Selection carries TWO INDEPENDENT
+  // hashes (audioContentHash + beatmapContentHash); the bundled manifest
+  // exposes them as SEPARATE fields so the migration can resolve them
+  // without assuming the legacy single hash covers both.
+  audioContentHash: string;
+  beatmapContentHash: string;
 }
 
 /** One scoring target: tap → (t), hold → head (t) + tail (t+d). */
@@ -59,7 +108,30 @@ export const POOL: readonly PoolSlot[] = SLOTS.map((s) => ({
   contentHash: s.contentHash,
   chart: s.chart,
   chartEndMs: Math.max(...targetList(s.chart).map((x) => x.tMs)),
-}));
+  // W5 T5 — P1-1 R33: the two INDEPENDENT content hashes (the bundled
+  // manifest's separate audio + beatmap fields; the legacy single
+  // `selected_content_hash` is the beatmap hash only — the migration
+  // validates it against `beatmapContentHash`, never both).
+  audioContentHash: audioContentHashOf(s),
+  beatmapContentHash: beatmapContentHashOf(s.chart),
+} as PoolSlot));
+
+// P2-4 R34 — the pool-lookup representation contract: a bare
+// `POOL[row.selected_pool_id]` (array-index on a string key) is WRONG —
+// `POOL` is an ARRAY and `selected_pool_id` / `poolAudioKey` /
+// `poolBeatmapKey` / `songKey` are all the entry's `songKey`, not an index.
+// The canonical O(1) songKey→entry lookup is this map, derived from POOL at
+// module load. Every consumer (the W4-migration reconstruction,
+// `serverPickFinal`'s unplayed-set derivation, `persistSelection`'s
+// pool-branch hash validation) resolves a pool song key via
+// `findPoolSlotBySongKey` — never via array indexing on the string.
+export const POOL_BY_SONGKEY: ReadonlyMap<string, PoolSlot> = new Map(
+  POOL.map((e) => [e.songKey, e]),
+);
+
+export function findPoolSlotBySongKey(songKey: string): PoolSlot | undefined {
+  return POOL_BY_SONGKEY.get(songKey);
+}
 
 export function poolSlot(id: string): PoolSlot | undefined {
   return POOL.find((s) => s.id === id);

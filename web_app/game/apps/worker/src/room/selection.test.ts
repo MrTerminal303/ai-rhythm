@@ -175,6 +175,7 @@ describe("client_ready — the selectionId guard", () => {
       selectionId: selN,
       songKey: slot.songKey,
       beatmapContentHash: slot.contentHash,
+      audioContentHash: slot.contentHash,
     });
     expect(h.sql.exec<{ ready: number }>("SELECT ready FROM players WHERE slot = 2").one().ready).toBe(1);
     // The host selects again — same pool entry, a NEW attempt id (§5.4b).
@@ -188,6 +189,7 @@ describe("client_ready — the selectionId guard", () => {
       selectionId: selN,
       songKey: slot.songKey,
       beatmapContentHash: slot.contentHash,
+      audioContentHash: slot.contentHash,
     });
     expect(h.sql.exec<{ ready: number }>("SELECT ready FROM players WHERE slot = 2").one().ready).toBe(0);
     expect(frames(guest)).toContainEqual({ type: "error", code: "stale_selection" });
@@ -203,7 +205,7 @@ describe("client_ready — the selectionId guard", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     expect(h.sql.exec<{ ready: number }>("SELECT ready FROM players WHERE slot = 2").one().ready).toBe(1);
     // The successful path sends no error frame.
     expect(frames(guest).filter((m) => m.type === "error")).toHaveLength(0);
@@ -221,6 +223,7 @@ describe("client_ready — the selectionId guard", () => {
       selectionId: "never-was",
       songKey: poolSlot("short")!.songKey,
       beatmapContentHash: poolSlot("short")!.contentHash,
+      audioContentHash: poolSlot("short")!.contentHash,
     });
     expect(frames(guest)).toContainEqual({ type: "error", code: "no_selection" });
     expect(frames(guest)).not.toContainEqual(expect.objectContaining({ type: "error", code: "stale_selection" }));
@@ -294,8 +297,8 @@ describe("activation — one transaction", () => {
     // Dirtied ack caches: activation must NULL all four columns on both rows.
     h.sql.exec("UPDATE players SET last_seq = 7, last_ack_seq = 7, last_ack_json = '{}', last_ack_payload_hash = 'h'").toArray();
     // Both ready under the SAME selection — the activating commit.
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     // The rounds row exists under the attempt id, with its seed + boundaries.
     const rounds = h.sql
       .exec<{ round_id: string; start_at_ms: number; chart_end_ms: number; round_seed: Uint8Array }>(
@@ -360,8 +363,8 @@ describe("activation — one transaction", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     for (const ws of [host, guest]) {
       const fr = frames(ws);
       const startIdx = fr.findIndex((m) => m.type === "start_at");
@@ -391,9 +394,9 @@ describe("activation — one transaction", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     const afterHostReady = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     const afterActivation = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
     expect(afterActivation).toBe(afterHostReady + 1); // each commit bumps the revision once
     const revs = stateFrames(host).map((s) => s.revision);
@@ -417,8 +420,8 @@ describe("round_seed BLOB → wire hex round-trip (T8 fix r1)", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     // The BLOB column holds the FULL digest — every hex pair of the 64-char
     // round seed, not a truncated first half.
     const row = h.sql.exec<{ round_id: string; round_seed: Uint8Array }>("SELECT round_id, round_seed FROM rounds").one();

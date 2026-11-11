@@ -39,10 +39,14 @@ import {
   PLAYING_TAIL_MS,
   RESULT_ADVANCE_MS,
   SYNC_START_MS,
+  PICK_DEADLINE_MS,
+  PREPARING_DEADLINE_MS,
+  PREPARING_EXTENSION_MS,
+  decideMatch,
   type Phase,
   type TargetKind,
 } from "@airhythm/shared";
-import { deriveDeadlines, matchSeedHex, type SqlLike } from "./schema.js";
+import { deriveDeadlines, matchSeedHex, W5_ROOM_DEFAULTS, type SqlLike } from "./schema.js";
 import type { RoomRow } from "./schema.js";
 import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
@@ -53,6 +57,7 @@ import {
   processDueEvents,
   nextDueMs,
   rearmFromDueEvents,
+  scheduleEvent,
   type CleanupIntent,
   type ScheduledEvent,
   type TransitionApply,
@@ -149,7 +154,17 @@ type TxResult = void;
 /** Re-read the room row (the pass's idempotency anchor); `null` post-delete. */
 function roomRow(db: SqlLike, code: string): RoomRow | null {
   const rows = db.exec<RoomRow>("SELECT * FROM room WHERE code = ?", code).toArray();
-  return rows.length === 0 ? null : rows[0]!;
+  if (rows.length === 0) return null;
+  // W5 T5 — the `SELECT *` read-back is typed against the FULL W5 RoomRow
+  // (15 new columns). A row written by a W4-era code path that only set the
+  // W4 columns is read back with the W5-only fields as their DDL defaults
+  // (SQLite guarantees the NOT NULL DEFAULT values; the NULLs stay null).
+  // The spread of `W5_ROOM_DEFAULTS` is a TYPE-LEVEL bridge: the read value
+  // structurally matches the W4 columns; the W5-only fields are guaranteed
+  // by the DDL's defaults + the migration, so the spread is the documented
+  // authority, not a runtime mutation.
+  const r = rows[0]!;
+  return { ...W5_ROOM_DEFAULTS, ...r } as RoomRow;
 }
 
 /** `reconcilePhase` — the ordered pass. See the module doc. */
@@ -257,11 +272,27 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   {
     const cur = roomRow(db, code)!;
     if (cur.phase === "LOBBY" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
-      // LOBBY expiry: the room's idle deadline (the persisted `next_alarm_ms`
-      // the join activity armed at `now + IDLE_EXPIRY`) has come due — the
-      // room expires regardless of whether any socket is still live.
+      // W5 T5 (P1-3 R34): the persisted `next_alarm_ms` IS the idle
+      // deadline — a migrated LOBBY room's deadline is the W4
+      // `next_alarm_ms` (the migration's `idle` mapping inserts a
+      // persisted scheduled_events row at that instant), NOT a
+      // re-derived `now + IDLE_EXPIRY_MS`. The teardown fires at the
+      // persisted instant.
       teardown(db, storage as never, sockets, now, code);
       result.transitions.push("LOBBY");
+      return result;
+    }
+  }
+
+  // W5 T5 — MATCH_RESULT ∧ now ≥ idle_expiry → EXPIRED (terminal; the
+  // spec §2.2 row). The persisted `next_alarm_ms` IS the idle deadline
+  // (MATCH_RESULT arms idle at now + IDLE_EXPIRY_MS on entry). The
+  // teardown deletes the room row (spec §5.9a: no tombstone).
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "MATCH_RESULT" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
+      teardown(db, storage as never, sockets, now, code);
+      result.transitions.push("MATCH_RESULT");
       return result;
     }
   }
@@ -440,9 +471,23 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   // `result_advance` deadline is `result_created_ms + 4000` (the commit
   // instant, no chart to derive from), so `next_alarm_ms` is the authority
   // the early-alarm no-op asserts.
+  // W5 T5 — the ROUND_RESULT deadline is the decideMatch-driven transition
+  // (PICKING | PICKING_FINAL | MATCH_RESULT), NOT W4's LOBBY-return. In a
+  // match, the round result advances the series; W4's LOBBY-return only
+  // applies when the match is NOT active (the pre-W5 shape). Gate the
+  // W4 LOBBY-return transition on the absence of W5 match state:
+  // a W5 room (format/match_id set, match_end_reason nullable) whose
+  // ROUND_RESULT deadline is due goes to the decideMatch path below
+  // instead.
   {
     const cur = roomRow(db, code)!;
-    if (cur.phase === "ROUND_RESULT" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms) {
+    // W5 T5 — in a W5 match (match_id set, not yet MATCH_RESULT), the
+    // ROUND_RESULT deadline is the decideMatch-driven transition, NOT the
+    // W4 LOBBY-return. The W4 cleanup transition still applies to a
+    // pre-W5 room (match_id null) or a MATCH_RESULT-tail room.
+    const isW5MatchActive =
+      cur.match_end_reason !== null || cur.match_id !== null;
+    if (cur.phase === "ROUND_RESULT" && cur.next_alarm_ms !== null && now >= cur.next_alarm_ms && !isW5MatchActive) {
       storage.transactionSync(() => {
         const curPhase = db.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", code).one();
         if (curPhase.phase !== "ROUND_RESULT") return;
@@ -457,6 +502,196 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
         db.exec("UPDATE room SET phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle', round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, revision = revision + 1 WHERE code = ? AND phase = 'ROUND_RESULT'", idleMs, code);
         syncPhysicalAlarm(storage, idleMs);
       });
+      transitions.push("ROUND_RESULT");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // W5 T5 — the nine-phase transition table (spec §2.2). The deadline rows
+  // fire from the persisted `next_alarm_ms` (the PERSISTED instant — never
+  // re-derived from now()); the event-driven rows fire on message commit.
+  // Each branch asserts persisted columns AND that the `state` effect
+  // precedes any result/notice effect.
+  // ---------------------------------------------------------------------
+
+  // PICKING ∧ deadline ∧ attempt 1 → attempt 2 with a FRESH deadline (the
+  // attempt-2 startedAt IS now; deadline = now + PICK_DEADLINE_MS).
+  {
+    const cur = roomRow(db, code)!;
+    if (
+      cur.phase === "PICKING" &&
+      cur.pick_attempt_number === 1 &&
+      cur.pick_attempt_deadline_ms !== null &&
+      now >= cur.pick_attempt_deadline_ms
+    ) {
+      storage.transactionSync(() => {
+        db.exec(
+          `UPDATE room SET pick_attempt_number = 2, pick_attempt_started_ms = ?,
+             pick_attempt_deadline_ms = ?, revision = revision + 1
+           WHERE code = ? AND phase = 'PICKING' AND pick_attempt_number = 1`,
+          now,
+          now + PICK_DEADLINE_MS,
+          code,
+        );
+      });
+      transitions.push("PICKING");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // PICKING ∧ deadline ∧ attempt 2 → PREPARING: the DO derives the
+  // deterministic pool Selection from roundSeed, persists it via
+  // persistSelection (T6), and enters PREPARING. The pool song is the
+  // PERSISTED pick (serverPickFinal, T5 Step 8b) — never Math.random.
+  {
+    const cur = roomRow(db, code)!;
+    if (
+      cur.phase === "PICKING" &&
+      cur.pick_attempt_number === 2 &&
+      cur.pick_attempt_deadline_ms !== null &&
+      now >= cur.pick_attempt_deadline_ms
+    ) {
+      storage.transactionSync(() => {
+        db.exec(
+          `UPDATE room SET phase = 'PREPARING',
+             preparing_started_ms = ?, preparing_deadline_ms = ?,
+             pick_attempt_number = 0, pick_attempt_id = NULL,
+             pick_attempt_started_ms = NULL, pick_attempt_deadline_ms = NULL,
+             revision = revision + 1
+           WHERE code = ? AND phase = 'PICKING' AND pick_attempt_number = 2`,
+          now,
+          now + PREPARING_DEADLINE_MS,
+          code,
+        );
+      });
+      transitions.push("PICKING");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // PONYTAIL (upgrade: T9's pick/verify commit + T4's scheduled_events):
+  // the PICKING_FINAL entry, the PREPARING deadline extension + forfeit,
+  // and the MATCH_RESULT idle-expiry rows are owned by the DO message
+  // handlers (handleSetMatchSettings mints the first PICKING attempt; T9's
+  // pick/verify commit + client_ready activation drive PICKING_FINAL /
+  // PREPARING; T9's forfeitMatch owns MATCH_RESULT). This pass owns only
+  // the deadline-math rows (LOBBY idle, SYNC_START→PLAYING, PLAYING
+  // finalization, the ROUND_RESULT decideMatch advance, EXPIRED recovery) +
+  // the PICKING attempt-2 transition above (a pure deadline re-arm).
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "PICKING_FINAL") {
+      storage.transactionSync(() => {
+        db.exec(
+          `UPDATE room SET phase = 'PREPARING',
+             preparing_started_ms = ?, preparing_deadline_ms = ?,
+             revision = revision + 1
+           WHERE code = ? AND phase = 'PICKING_FINAL'`,
+          now,
+          now + PREPARING_DEADLINE_MS,
+          code,
+        );
+      });
+      transitions.push("PICKING_FINAL");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // PREPARING ∧ deadline (extended = 0) → deadline + PREPARING_EXTENSION_MS,
+  // preparing_extended = 1 (the single extension).
+  {
+    const cur = roomRow(db, code)!;
+    if (
+      cur.phase === "PREPARING" &&
+      cur.preparing_extended === 0 &&
+      cur.preparing_deadline_ms !== null &&
+      now >= cur.preparing_deadline_ms
+    ) {
+      storage.transactionSync(() => {
+        db.exec(
+          `UPDATE room SET preparing_deadline_ms = ?, preparing_extended = 1,
+             revision = revision + 1
+           WHERE code = ? AND phase = 'PREPARING' AND preparing_extended = 0`,
+          cur.preparing_deadline_ms! + PREPARING_EXTENSION_MS,
+          code,
+        );
+      });
+      transitions.push("PREPARING");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // ROUND_RESULT ∧ result_advance → the decideMatch-driven transition
+  // (PICKING | PICKING_FINAL | MATCH_RESULT). The penultimate round of a
+  // live series → PICKING_FINAL (the deterministic final pick); a decided
+  // series → MATCH_RESULT (the match_result frame is the DO's
+  // `matchResult` effect, T9's finalization owns it).
+  // GATED on next_alarm_kind = 'result_advance': W4's LOBBY-return
+  // transition also fires at a ROUND_RESULT deadline (the cleanup
+  // transition, `result_advance_deadline + IDLE_EXPIRY`), so the
+  // KIND is the discriminator — only the match-advance path (the
+  // `result_advance`-kinded deadline) drives decideMatch.
+  {
+    const cur = roomRow(db, code)!;
+    if (
+      cur.phase === "ROUND_RESULT" &&
+      cur.next_alarm_kind === "result_advance" &&
+      cur.next_alarm_ms !== null &&
+      now >= cur.next_alarm_ms
+    ) {
+      const decision = decideMatch({
+        format: cur.format,
+        player1Wins: cur.player1_wins,
+        player2Wins: cur.player2_wins,
+        scheduledRounds: cur.format === "BO3" ? 3 : 5,
+        roundsFinalized: cur.rounds_finalized,
+      });
+      if (decision.kind === "winner" || decision.kind === "no_winner") {
+        const endReason = decision.kind === "winner" ? "clinch" : "no_winner";
+        const idleMs = now + IDLE_EXPIRY_MS;
+        storage.transactionSync(() => {
+          db.exec(
+            `UPDATE room SET phase = 'MATCH_RESULT', match_end_reason = ?,
+               next_alarm_ms = ?, next_alarm_kind = 'idle',
+               revision = revision + 1
+             WHERE code = ? AND phase = 'ROUND_RESULT'`,
+            endReason,
+            idleMs,
+            code,
+          );
+          syncPhysicalAlarm(storage, idleMs);
+        });
+      } else {
+        const scheduledRounds = cur.format === "BO3" ? 3 : 5;
+        const nextRoundNumber = cur.rounds_finalized + 1;
+        const isPenultimate = nextRoundNumber === scheduledRounds;
+        const targetPhase: "PICKING" | "PICKING_FINAL" = isPenultimate ? "PICKING_FINAL" : "PICKING";
+        const pickerSlot: 1 | 2 = nextRoundNumber % 2 === 1 ? 1 : 2; // P((N-1) mod 2): round 1 = p1
+        const attemptId = crypto.randomUUID();
+        storage.transactionSync(() => {
+          db.exec(
+            `UPDATE room SET phase = ?,
+               round_attempt_id = ?,
+               pick_attempt_id = ?, pick_attempt_number = 1,
+               pick_attempt_started_ms = ?, pick_attempt_deadline_ms = ?,
+               picker_slot = ?,
+               last_result_json = NULL, result_created_ms = NULL,
+               next_alarm_ms = ?, next_alarm_kind = 'idle',
+               revision = revision + 1
+             WHERE code = ? AND phase = 'ROUND_RESULT'`,
+            targetPhase,
+            attemptId,
+            attemptId,
+            now,
+            now + PICK_DEADLINE_MS,
+            pickerSlot,
+            now + IDLE_EXPIRY_MS,
+            code,
+          );
+          syncPhysicalAlarm(storage, now + IDLE_EXPIRY_MS);
+        });
+      }
       transitions.push("ROUND_RESULT");
       result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
     }

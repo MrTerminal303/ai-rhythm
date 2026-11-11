@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { MAX_BATCH_EVENTS } from "./constants.js";
+import { canonicalSelectionSchema, pickSelectionInputSchema, type Selection } from "./multiplayer/selection.js";
+
+export type { Selection };
 
 // ---------------------------------------------------------------------------
 // Closed error-code set (W4 T4). The guard classifies `unknown_type` against
@@ -21,7 +24,17 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export const FATAL_ERROR_CODES = ["hash_mismatch", "room_full"] as const satisfies readonly ErrorCode[];
 
-export type Phase = "LOBBY" | "SYNC_START" | "PLAYING" | "ROUND_RESULT" | "EXPIRED";
+export type Phase =
+  | "LOBBY"
+  | "PICKING"
+  | "PICKING_FINAL"
+  | "PREPARING"
+  | "SYNC_START"
+  | "PLAYING"
+  | "ROUND_RESULT"
+  | "MATCH_RESULT"
+  | "EXPIRED";
+export type MatchFormat = "BO3" | "BO5";
 export type TargetKind = "tap" | "head" | "tail";
 export type SlotName = "p1" | "p2";
 export type AlarmKind = "idle" | "sync_start" | "chart_end" | "result_advance" | "sweep";
@@ -39,9 +52,73 @@ const matchSeedSchema = z.string().regex(/^[0-9a-f]{32}$/);
 /** `roundSeed`: lowercase hex, 64 chars. */
 const roundSeedSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-const phaseSchema = z.enum(["LOBBY", "SYNC_START", "PLAYING", "ROUND_RESULT", "EXPIRED"]);
+const phaseSchema = z.enum([
+  "LOBBY",
+  "PICKING",
+  "PICKING_FINAL",
+  "PREPARING",
+  "SYNC_START",
+  "PLAYING",
+  "ROUND_RESULT",
+  "MATCH_RESULT",
+  "EXPIRED",
+]);
 const slotSchema = z.enum(["p1", "p2"]);
+// W5 T5 — `pickerSlot` is a DB integer slot (1|2), NOT a slot name ("p1"|"p2"):
+// it persists `room.picker_slot INTEGER CHECK (picker_slot IN (1,2))` on the
+// DO side and the snapshot re-serves it as the raw integer.
+const pickerSlotSchema = z.union([z.literal(1), z.literal(2)]);
 const deadlineKindSchema = z.enum(["idle", "sync_start", "chart_end", "result_advance", "sweep"]);
+
+// W5 T5 — P0-5: room-level `audioStatus` is RETIRED; readiness is per-player
+// (the `audio_readiness` table). `clientReadyCount` is 0|1|2, derived from
+// the row count — never a third value.
+const clientReadyCountSchema = z.union([z.literal(0), z.literal(1), z.literal(2)]);
+
+// W5 T5 — P1-2 R30: `match_result`'s endReason is the 5-value set. `clinch`
+// (a player reaches the required wins) and `no_winner` (all scheduled rounds
+// consumed, no winner) are the two terminal causes; `rounds_exhausted` is
+// REMOVED as a dead duplicate of `no_winner` (no code path produced it).
+// `forfeit` / `forfeit_double` / `host_left` are the mid-match terminations.
+const matchEndReasonSchema = z.enum(["clinch", "no_winner", "forfeit", "forfeit_double", "host_left"]);
+
+// P0-6-B — `forfeitedSlots` array on each match_result round entry:
+// [] = played round; ["p2"] = P1 solo-completed (P2 forfeited);
+// ["p1","p2"] = double-forfeit (no_winner + forfeit_double endReason).
+// The single `forfeitBy` field cannot express the last case.
+const roundResultPlayerSchema = z.strictObject({
+  playerId: z.string(),
+  score: z.number().int(),
+  accuracy: z.number().min(0).max(1),
+  maxCombo: z.number().int(),
+  judgements: z.strictObject({
+    perfect: z.number().int(),
+    great: z.number().int(),
+    good: z.number().int(),
+    miss: z.number().int(),
+  }),
+});
+
+export const matchResultSchema = z.strictObject({
+  type: z.literal("match_result"),
+  matchId: z.string(),
+  format: z.enum(["BO3", "BO5"]),
+  winner: z.union([slotSchema, z.null()]),
+  endReason: matchEndReasonSchema,
+  player1Wins: z.number().int(),
+  player2Wins: z.number().int(),
+  rounds: z.array(
+    z.strictObject({
+      roundId: z.string(),
+      songKey: z.string(),
+      winner: z.union([slotSchema, z.literal("draw")]),
+      forfeitedSlots: z.array(slotSchema),
+      players: z.array(roundResultPlayerSchema),
+    }),
+  ),
+});
+
+const matchIdSchema = z.string().length(32);
 
 const snapshotSchema = z.strictObject({
   revision: z.number(),
@@ -55,6 +132,20 @@ const snapshotSchema = z.strictObject({
     // `selectionId` is on `room`, NOT on `round`: it is `room.round_attempt_id`,
     // present in every phase (null when there is no selection).
     selectionId: z.string().nullable(),
+    // W5 T5 — the match-series fields (P0-5: `clientReadyCount` replaces the
+    // retired room-level audioStatus; P1-02: `matchResultJson` is the
+    // re-offered MATCH_RESULT payload; P1-1 R31: the full validated
+    // canonical Selection, persisted in round_selections).
+    format: z.enum(["BO3", "BO5"]),
+    matchId: matchIdSchema.nullable(),
+    player1Wins: z.number().int(),
+    player2Wins: z.number().int(),
+    matchEndReason: matchEndReasonSchema.nullable(),
+    clientReadyCount: clientReadyCountSchema,
+    matchResultJson: z.string().nullable(),
+    pickerSlot: pickerSlotSchema.nullable(),
+    pickDeadlineMs: z.number().nullable(),
+    selection: canonicalSelectionSchema.nullable(),
   }),
   // `round` appears only once activated; its `roundId` equals `room.selectionId`.
   round: z
@@ -115,6 +206,57 @@ const clientReadySchema = z.strictObject({
   selectionId: z.string(),
   songKey: z.string(),
   beatmapContentHash: z.string(),
+  audioContentHash: z.string(),
+});
+
+// W5 T5 — P1-7 (R8): the settings split into two distinct frames with
+// distinct authorization rules. `set_match_settings` is HOST ONLY (the host's
+// choice; written to the `room` row; any other sender is refused BEFORE the
+// state machine, no state change). `set_presentation_settings` is ANY
+// authenticated player, OWN ROW ONLY (the frame carries no slot field — the
+// DO always routes it to the SENDER's row; a cross-player write would
+// require forging the socket identity, which the auth layer already
+// prevents). The `poolId` + `format` fields are optional so a mid-series
+// host re-pick (or a presentation-only update) does not require a full
+// re-send of the match settings.
+const setMatchSettingsSchema = z.strictObject({
+  type: z.literal("set_match_settings"),
+  poolId: z.string().optional(),
+  format: z.enum(["BO3", "BO5"]).optional(),
+});
+
+// P1-7 (R8) — the per-player presentation snapshot. Each player writes to
+// their OWN `players.settings_snapshot_json` row; the structure is pinned
+// here so the DO's snapshot builder and the client's renderer read the same
+// shape (the per-player pane renders from its OWN row, never the
+// opponent's — T12 §3.3 / T16 P1-10 ownership rule).
+const setPresentationSettingsSchema = z.strictObject({
+  type: z.literal("set_presentation_settings"),
+  backgroundRule: z
+    .strictObject({ style: z.enum(["solid", "grid", "art"]), dim: z.number().min(0).max(100), motion: z.boolean() })
+    .optional(),
+  presentation: z
+    .strictObject({ graphicsTier: z.enum(["high", "low"]), effectsLevel: z.enum(["full", "reduced", "off"]) })
+    .optional(),
+});
+
+// W5 T5 — P1-5 R24: upload/download URL request frames (requestId
+// correlation; each request has a client-side timeout; errors return a
+// typed `audio_url_error` frame). P2-2 R25 — "timeout" is a CLIENT-LOCAL
+// outcome, NOT a DO frame. P2-5 R35 — the DO-side `audio_url_error`
+// `pool_audio_no_upload` code is the server-side backstop for a pool-audio
+// selection (a valid client's source-aware branch never requests a
+// download URL for pool audio).
+const requestUploadIntentSchema = z.strictObject({
+  type: z.literal("request_upload_intent"),
+  requestId: z.string(),
+  ext: z.enum(["mp3", "webm"]),
+});
+
+const requestDownloadUrlSchema = z.strictObject({
+  type: z.literal("request_download_url"),
+  requestId: z.string(),
+  selectionId: z.string(),
 });
 
 const judgeBatchEventSchema = z.strictObject({
@@ -139,8 +281,46 @@ const pingSchema = z.strictObject({
 export const clientMessageSchema = z.discriminatedUnion("type", [
   joinSchema,
   setSettingsSchema,
+  setMatchSettingsSchema,
+  setPresentationSettingsSchema,
   clientReadySchema,
   judgeBatchSchema,
+  // W5 T5 — the pick frame: the UNTRUSTED browser input validated against
+  // pickSelectionInputSchema (P1-4 R28), wrapped into the frame's shape.
+  // The transform produces `{ type: "pick", selection: <input> }`.
+  z.strictObject({
+    type: z.literal("pick"),
+    selection: pickSelectionInputSchema,
+  }),
+  z.strictObject({
+    type: z.literal("progress"),
+    stage: z.enum(["upload", "download", "decode"]),
+    pct: z.number().min(0).max(100),
+  }),
+  z.strictObject({
+    type: z.literal("visibility"),
+    episodeId: z.string(),
+    roundId: z.string(),
+    hidden: z.boolean(),
+  }),
+  z.strictObject({ type: z.literal("forfeit_match") }),
+  z.strictObject({ type: z.literal("leave_room") }),
+  z.strictObject({ type: z.literal("request_rematch") }),
+  z.strictObject({
+    type: z.literal("audio_acked"),
+    uploadId: z.string(),
+    claimedSha256: z.string(),
+    // P2-7 R24 — nested strict object: an unknown property INSIDE metadata
+    // is rejected, not just at the top level.
+    metadata: z.strictObject({
+      durationMs: z.number(),
+      codec: z.string(),
+      sampleRate: z.number(),
+      channels: z.number(),
+    }),
+  }),
+  requestUploadIntentSchema,
+  requestDownloadUrlSchema,
   pingSchema,
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
@@ -162,6 +342,10 @@ const stateSelfSchema = z.strictObject({
   playerId: z.string(),
   resumeToken: z.string(),
   expectedSeq: z.number(),
+  // W5 T5 — per-player hashes (never broadcast): null while the player is
+  // not yet ready for the current selection.
+  audioContentHash: z.string().nullable(),
+  beatmapContentHash: z.string().nullable(),
 });
 
 const startAtSchema = z.strictObject({
@@ -200,17 +384,35 @@ const oppMissSchema = z.strictObject({
   atMs: z.number(),
 });
 
-const roundResultPlayerSchema = z.strictObject({
-  playerId: z.string(),
-  score: z.number(),
-  accuracy: z.number(),
-  maxCombo: z.number(),
-  judgements: z.strictObject({
-    perfect: z.number(),
-    great: z.number(),
-    good: z.number(),
-    miss: z.number(),
-  }),
+// W5 T5 — P1-5 R24 + P2-2 R25 + P2-5 R35: the DO→client reply frames for
+// the audio-transfer protocol. `upload_intent` + `download_url` correlate by
+// requestId; `audio_url_error` carries the 5-value code set (P2-5 R35
+// added `pool_audio_no_upload` — a separate typed reason from the four
+// generic URL errors; "timeout" is a CLIENT-LOCAL outcome, NOT a DO frame).
+// `audio_verify_error` (P1-1 R31) is the SEPARATE verify-step failure,
+// correlated by uploadId.
+const uploadIntentSchema = z.strictObject({
+  type: z.literal("upload_intent"),
+  requestId: z.string(),
+  uploadId: z.string(),
+  signedUrl: z.string(),
+  objectKey: z.string(),
+  expiresAtMs: z.number(),
+});
+
+const downloadUrlSchema = z.strictObject({
+  type: z.literal("download_url"),
+  requestId: z.string(),
+  selectionId: z.string(),
+  signedUrl: z.string(),
+  expiresAtMs: z.number(),
+});
+
+const audioUrlErrorSchema = z.strictObject({
+  type: z.literal("audio_url_error"),
+  requestId: z.string(),
+  code: z.enum(["not_owner", "stale_selection", "expired", "server_error", "pool_audio_no_upload"]),
+  message: z.string(),
 });
 
 const roundResultSchema = z.strictObject({
@@ -235,6 +437,21 @@ const errorSchema = z.strictObject({
   roundId: z.string().optional(),
 });
 
+// W5 T5 — P1-1 R31: `audio_verify_error` (a SEPARATE server→client frame,
+// distinct from `audio_url_error`): the audio-verify step fails. Correlated
+// to the upload by `uploadId`, NOT a requestId — `audio_acked` is
+// fire-and-forget, so a verify failure CANNOT ride the `audio_url_error` +
+// requestId pending-map contract. The picker surfaces a RECOVERABLE error;
+// the room stays in PICKING.
+const audioVerifyErrorSchema = z.strictObject({
+  type: z.literal("audio_verify_error"),
+  uploadId: z.string(),
+  code: z.literal("server_error"),
+  message: z.string(),
+});
+
+export { roundResultPlayerSchema, snapshotSchema, stateSelfSchema, roundResultSchema };
+
 export const serverMessageSchema = z.discriminatedUnion("type", [
   stateSchema,
   stateSelfSchema,
@@ -243,6 +460,11 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   oppJudgeSchema,
   oppMissSchema,
   roundResultSchema,
+  matchResultSchema,
+  uploadIntentSchema,
+  downloadUrlSchema,
+  audioUrlErrorSchema,
+  audioVerifyErrorSchema,
   pongSchema,
   errorSchema,
 ]);

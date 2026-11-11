@@ -68,8 +68,8 @@ async function committedBatch(h: Harness, doer: RoomDO, seq: number, noteId: num
   await send(doer, host, { type: "set_settings", poolId: "short" });
   const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
   const slot = poolSlot("short")!;
-  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
   const evs = [{ noteId, kind: "tap", dt: 0 }];
   await send(doer, host, { type: "judge_batch", roundId: sel, seq, events: evs });

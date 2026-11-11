@@ -75,8 +75,8 @@ async function setup(
   const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
   const slot = poolSlot("short")!;
   if (phase !== "LOBBY") {
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     h.sql.exec("UPDATE room SET phase = ?", phase).toArray();
   }
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
@@ -147,6 +147,7 @@ describe("reconnect-seq — expectedSeq is the persisted next seq, and seq_gap a
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0".repeat(64),
+      audioContentHash: "0".repeat(64),
     });
     expect(h.sql.exec<{ round_attempt_id: string | null }>("SELECT round_attempt_id FROM room").one().round_attempt_id).toBeNull();
     // The next selection: a fresh attempt, never activated → seq 1.

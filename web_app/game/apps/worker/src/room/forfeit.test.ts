@@ -87,7 +87,7 @@ describe("forfeit case 1 — opponent matched: ONE persisted round_result", () =
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
     // The opponent confirmed the chart with the matching hash…
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     expect(h.sql.exec<{ ready: number }>("SELECT ready FROM players WHERE slot = 1").one().ready).toBe(1);
     // …then the mismatcher reports the WRONG hash.
     const revBefore = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
@@ -96,6 +96,7 @@ describe("forfeit case 1 — opponent matched: ONE persisted round_result", () =
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
+      audioContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
     });
     // ONE persisted round_result: the winner is the matched opponent (slot 1 →
     // "p1"); the mismatcher forfeits (slot 2 → "p2").
@@ -149,6 +150,7 @@ describe("forfeit case 2 — opponent joined but NOT matched: cancel, no round_r
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
+      audioContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
     });
     const row = h.sql.exec<{
       round_attempt_id: string | null;
@@ -200,6 +202,7 @@ describe("forfeit case 3 — no opponent at all: cancel, no round_result", () =>
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "2222222222222222222222222222222222222222222222222222222222222222",
+      audioContentHash: "2222222222222222222222222222222222222222222222222222222222222222",
     });
     const row = h.sql.exec<{ round_attempt_id: string | null; last_result_json: string | null; revision: number; phase: string }>(
       "SELECT round_attempt_id, last_result_json, revision, phase FROM room",

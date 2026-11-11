@@ -15,8 +15,9 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
+import { scheduleEvent } from "./room/scheduler.js";
 import { ensureSchema, matchSeedHex, mintMatchSeed, type RoomRow } from "./room/schema.js";
 import type { RoomState } from "./room/state.js";
 import {
@@ -348,6 +349,12 @@ export class RoomDO extends DurableObject<unknown> {
         case "set_settings":
           await this.handleSetSettings(socket, msg, rowAfter);
           return;
+        case "set_match_settings":
+          await this.handleSetMatchSettings(socket, msg, rowAfter);
+          return;
+        case "set_presentation_settings":
+          await this.handleSetPresentationSettings(socket, msg, rowAfter);
+          return;
         case "client_ready":
           await this.handleClientReady(socket, msg, rowAfter);
           return;
@@ -599,7 +606,7 @@ export class RoomDO extends DurableObject<unknown> {
     const room = this.roomRow();
     if (att === null || att.joined === false || room === null || att.playerId !== room.host_id) {
       socket.send(JSON.stringify({ type: "error", code: "not_host" }));
-      return; // no committed change, no revision, no broadcast
+      return;
     }
     const poolId = typeof msg.poolId === "string" ? msg.poolId : "";
     const slot = poolSlot(poolId);
@@ -614,24 +621,170 @@ export class RoomDO extends DurableObject<unknown> {
     const now = this.nowMs();
     this.state.storage.transactionSync(() => {
       const sql = this.sql();
-      // The selection + the minted identity + the cleared result, one commit:
-      sql.exec(
-        "UPDATE room SET selected_pool_id = ?, selected_content_hash = ?, round_attempt_id = ?, " +
-          "last_result_json = NULL, result_created_ms = NULL, " +
-          "revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
-        slot.id,
-        slot.contentHash,
-        attemptId,
-        now + IDLE_EXPIRY_MS,
-        this.code(),
-      );
+      // W5 T5 — a room already in a match phase (PICKING / PICKING_FINAL /
+      // PREPARING / SYNC_START / PLAYING / ROUND_RESULT / MATCH_RESULT)
+      // keeps its persisted match state: the host's re-selection writes the
+      // new pool id + the cleared retained result, but the match-series
+      // columns (format, match_id, wins, rounds_finalized, the pick +
+      // preparing state) are the active match's — they belong to the
+      // series, not the selection. Only a LOBBY room resets the match
+      // (a fresh match: match_id is minted on the first set_match_settings,
+      // T5 Step 7; here the W4 path mints a fresh room row, so a LOBBY
+      // set_settings resets the series counters).
+      const phase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
+      const isMatchPhase =
+        phase === "PICKING" || phase === "PICKING_FINAL" || phase === "PREPARING" ||
+        phase === "SYNC_START" || phase === "PLAYING" || phase === "ROUND_RESULT" || phase === "MATCH_RESULT";
+      if (isMatchPhase) {
+        // W5 match path: the new selection (attempt id + cleared result)
+        // within the active match; the match-series columns are untouched.
+        sql.exec(
+          "UPDATE room SET selected_pool_id = ?, selected_content_hash = ?, round_attempt_id = ?, " +
+            "last_result_json = NULL, result_created_ms = NULL, " +
+            "revision = revision + 1 WHERE code = ?",
+          slot.id,
+          slot.contentHash,
+          attemptId,
+          this.code(),
+        );
+      } else {
+        // W4 LOBBY path: the legacy reset (selection + cleared result + the
+        // idle re-arm); a fresh match minting happens in
+        // handleSetMatchSettings (W5), not here.
+        sql.exec(
+          "UPDATE room SET selected_pool_id = ?, selected_content_hash = ?, round_attempt_id = ?, " +
+            "last_result_json = NULL, result_created_ms = NULL, " +
+            "revision = revision + 1, next_alarm_ms = ?, next_alarm_kind = 'idle' WHERE code = ?",
+          slot.id,
+          slot.contentHash,
+          attemptId,
+          now + IDLE_EXPIRY_MS,
+          this.code(),
+        );
+      }
       // Reset BOTH players' ready flag + the round aggregates (score/combo/
       // max_combo/weights_sum): a new selection is a fresh round.
       sql.exec("UPDATE players SET ready = 0, score = 0, combo = 0, max_combo = 0, weights_sum = 0");
-      this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
+      if (!isMatchPhase) this.state.storage.setAlarm(now + IDLE_EXPIRY_MS);
     });
     // Commit before delivery: `state` carries THIS commit's revision.
     this.broadcastState();
+  }
+
+  /** `set_match_settings` (P1-7 R8) — HOST ONLY. The host's choice:
+   *  written to the `room` row. Any other sender → `not_host`-shaped
+   *  rejection BEFORE the state machine (no state change). In LOBBY, the
+   *  commit mints the FIRST PICKING attempt: `pick_attempt_number = 1`,
+   *  `picker_slot` = P((N-1) mod 2) → round 1 = p1, a FRESH
+   *  `pick_attempt_started_ms` = now_at_commit + `pick_attempt_deadline_ms`
+   *  = now_at_commit + PICK_DEADLINE_MS (spec §2.2 LOBBY → PICKING row). */
+  private async handleSetMatchSettings(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    const room = this.roomRow();
+    if (att === null || att.joined === false || room === null || att.playerId !== room.host_id) {
+      socket.send(JSON.stringify({ type: "error", code: "not_host" }));
+      return; // refused before the state machine: no state change, no revision
+    }
+    const format = msg.format === "BO3" || msg.format === "BO5" ? msg.format : undefined;
+    const poolId = typeof msg.poolId === "string" ? msg.poolId : undefined;
+    const now = this.nowMs();
+    const code = this.code();
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      sql.exec(
+        `UPDATE room SET format = ?,
+           revision = revision + 1
+         WHERE code = ?`,
+        format ?? "BO3",
+        code,
+      );
+      // In LOBBY: the set_match_settings commit is the LOBBY → PICKING
+      // transition (spec §2.2). Mint the FIRST pick attempt — P((N-1) mod
+      // 2) with N=1 gives the picker slot 1 (p1), the round-1 picker.
+      if (room.phase === "LOBBY") {
+        const attemptId = crypto.randomUUID();
+        sql.exec(
+          `UPDATE room SET
+             phase = 'PICKING',
+             round_attempt_id = ?,
+             pick_attempt_id = ?, pick_attempt_number = 1,
+             pick_attempt_started_ms = ?, pick_attempt_deadline_ms = ?,
+             picker_slot = 1,
+             next_alarm_ms = ?, next_alarm_kind = 'idle',
+             revision = revision + 1
+           WHERE code = ? AND phase = 'LOBBY'`,
+          attemptId,
+          attemptId,
+          now,
+          now + PICK_DEADLINE_MS,
+          now + IDLE_EXPIRY_MS,
+          code,
+        );
+        // The pick deadline + the idle fallback, persisted as scheduled_events
+        // rows (P1-1 R35: nextDueMs is the sole physical-alarm input).
+        scheduleEvent(sql, {
+          id: `pick-deadline-${attemptId}`,
+          kind: "state",
+          dueMs: now + PICK_DEADLINE_MS,
+          payload: { phase: "PICKING", deadlineMs: now + PICK_DEADLINE_MS },
+          nowMs: now,
+        });
+        scheduleEvent(sql, {
+          id: `idle-expiry-${code}-w5`,
+          kind: "state",
+          dueMs: now + IDLE_EXPIRY_MS,
+          payload: { phase: "LOBBY", deadlineMs: now + IDLE_EXPIRY_MS },
+          nowMs: now,
+        });
+      }
+    });
+    this.broadcastState();
+  }
+
+  /** `set_presentation_settings` (P1-7 R8) — ANY authenticated player,
+   *  OWN ROW ONLY. The frame carries no slot field: the DO routes it to
+   *  the SENDER's `players` row (a cross-player write would require
+   *  forging the socket identity, which the auth layer already prevents).
+   *  The snapshot is written to `settings_snapshot_json` (the match-start
+   *  settings snapshot, §3.3 + P1-2/P1-7, G1):
+   *  { backgroundRule: { style, dim, motion },
+   *    presentation: { graphicsTier, effectsLevel } } — written once per
+   *  activation, never mutated mid-match (this handler is the pre-match
+   *  write; the activation snapshot copies it into the row). */
+  private async handleSetPresentationSettings(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return; // provisional: no settings
+    const room = this.roomRow();
+    if (room === null) return;
+    // The DO routes the write to the SENDER's own row (P1-7 R8) — the
+    // sender's playerId, not a slot field on the frame.
+    const backgroundRule =
+      msg.backgroundRule !== undefined
+        ? JSON.stringify(msg.backgroundRule)
+        : null;
+    const presentation =
+      msg.presentation !== undefined ? JSON.stringify(msg.presentation) : null;
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      const snapshot = JSON.stringify({
+        backgroundRule,
+        presentation,
+      });
+      sql.exec(
+        `UPDATE players SET settings_snapshot_json = ?, revision = revision + 1
+         WHERE player_id = ?`,
+        snapshot,
+        att.playerId,
+      );
+    });
   }
 
   /** `client_ready` (spec §5.9a): the §5.4b selectionId guard, the hash

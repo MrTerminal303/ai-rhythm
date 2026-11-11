@@ -97,8 +97,8 @@ async function lobby(doer: RoomDO, h: Harness): Promise<{ host: TestSocket; gues
 async function playing(doer: RoomDO, h: Harness): Promise<{ host: TestSocket; guest: TestSocket; sel: string; startAt: number }> {
   const { host, guest, sel } = await lobby(doer, h);
   const slot = poolSlot("short")!;
-  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
-  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+  await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+  await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
   const pinnedStart = Date.now() - 60_000;
   h.sql.exec("UPDATE rounds SET start_at_ms = ?", pinnedStart).toArray();

@@ -85,12 +85,14 @@ describe("forfeit-transitions — a pre-start forfeit's deadline", () => {
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: slot.contentHash,
+      audioContentHash: slot.contentHash,
     });
     await send(doer, guest, {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
+      audioContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
     });
     // The forfeit: NO rounds row was ever written (the round never
     // activated) — the deadline is the COMMIT instant alone.
@@ -151,7 +153,7 @@ describe("forfeit-transitions — a pre-start forfeit's deadline", () => {
     await send(doer, host, { type: "set_settings", poolId: "short" });
     const sel1 = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
-    await send(doer, host, { type: "client_ready", selectionId: sel1, songKey: slot.songKey, beatmapContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel1, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     // The GUEST never confirms: the host's cancellation is §5.9a case 2/3
     // (the selection is invalidated; no round_result).
     await send(doer, guest, {
@@ -159,6 +161,7 @@ describe("forfeit-transitions — a pre-start forfeit's deadline", () => {
       selectionId: sel1,
       songKey: slot.songKey,
       beatmapContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
+      audioContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
     });
     // The GUEST mismatched while the HOST matched → §5.9a case 1: ONE
     // persisted round_result (the winner is the matched opponent), the

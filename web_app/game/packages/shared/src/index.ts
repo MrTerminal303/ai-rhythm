@@ -10,3 +10,5 @@ export * from "./protocol.js";
 export * from "./multiplayer/seed.js";
 export * from "./multiplayer/pool.js";
 export * from "./multiplayer/clock.js";
+export * from "./multiplayer/match.js";
+export * from "./multiplayer/selection.js";

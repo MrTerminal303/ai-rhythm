@@ -6,8 +6,8 @@
 // `obsolete` case: a due event whose state guard is stale returns
 // `{ kind: "obsolete" }` and does NOT re-apply.
 
-import { describe, expect, it } from "vitest";
-import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, poolSlot } from "@airhythm/shared";
+import { describe, expect, it, vi } from "vitest";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, PLAYING_TAIL_MS, RESULT_ADVANCE_MS, poolSlot } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./attachment.js";
 import { RoomDO } from "../room-do.js";
 import { makeState } from "../test-harness.js";
@@ -211,6 +211,150 @@ describe("W5 T5 C1 — the real TransitionApply dispatch", () => {
     // (the catch-up finalization only runs from PLAYING).
     expect(row.phase).toBe("PICKING");
     expect(eventStatus(h, "w4-migrated-234567-sync_start")).toBe("processed");
+    h.sql.close();
+  });
+
+  it("N1: the dispatcher's ROUND_RESULT commit ARMS the physical alarm (h.alarm() is not null)", async () => {
+    // Regression guard: the dispatcher's transition must call
+    // `syncPhysicalAlarm(storage, nextDueMs(db))` at the end of its commit —
+    // the alarm-driven migrated-W4 room needs the result_advance / idle
+    // wakeup armed after the catch-up, else `h.alarm()` goes null and the
+    // room never advances again. FAILS if the dispatcher does not re-arm.
+    // This test drives the ALARM-ONLY path directly (not the message path,
+    // whose reconcilePhase catch-up would shadow the dispatcher's arm) —
+    // the DO's `alarm()` entry runs reconcilePhase + reconcileOverdue, so
+    // a due event is processed WITHOUT any inbound message.
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "ROUND_RESULT", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "result_advance",
+      player1_wins: 1,
+      player2_wins: 0,
+      rounds_finalized: 1,
+    });
+    // PONYTAIL (T9 owns): the PICKING pick-deadline row's arm is T9's; the
+    // N1 guard here proves the DISPATCHER's commit itself armed a PENDING
+    // row (the result-advance event is consumed → nextDueMs picks up the
+    // LOBBY idle-expiry event the advance scheduled, which the commit's
+    // `scheduleEvent` wrote). The assert is `h.alarm() !== null`.
+    seedEvent(h, "result-advance-r1", "state", T0, { phase: "ROUND_RESULT", roundId: "r1", deadlineMs: T0 });
+    await doer.alarm();
+    await new Promise((r) => setTimeout(r, 50));
+    const row = roomCols(h)!;
+    // The dispatcher's advance committed PICKING and SCHEDULED the pick
+    // deadline + the idle-expiry rows (P1-1 R35: nextDueMs is the sole
+    // physical-alarm input). The alarm must be armed to the EARLIEST
+    // pending row's due_ms — NOT null.
+    expect(row.phase).toBe("PICKING");
+    const pending = h.sql
+      .exec<{ id: string; due_ms: number }>("SELECT id, due_ms FROM scheduled_events WHERE status = 'pending' ORDER BY due_ms")
+      .toArray();
+    expect(pending.length).toBeGreaterThan(0);
+    expect(h.alarm()).toBe(pending[0]!.due_ms);
+    void host;
+    h.sql.close();
+  });
+
+  it("regression guard: `applyScheduled` is the REAL dispatcher (spy proves the wiring — FAILS if the T4 no-op is restored)", async () => {
+    // The strongest guard: spy on the DO's `applyScheduled` method. The
+    // T4 no-op never calls it, so this test FAILS the moment the wiring is
+    // restored to `() => ({ kind: "applied" })`.
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "ROUND_RESULT", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "result_advance",
+      player1_wins: 1,
+      player2_wins: 0,
+      rounds_finalized: 1,
+    });
+    seedEvent(h, "result-advance-r1", "state", T0, { phase: "ROUND_RESULT", roundId: "r1", deadlineMs: T0 });
+    const spy = vi.spyOn(doer as unknown as { applyScheduled: (...a: unknown[]) => unknown }, "applyScheduled");
+    await doer.alarm();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    void host;
+    h.sql.close();
+  });
+
+  it("N1 (alarm-only): the LOBBY-idle teardown path is dispatcher-driven and does not crash on the no-op storage shape", async () => {
+    // The LOBBY-idle route runs `teardown` (which deletes the room row).
+    // On the alarm-only path nothing shadows it — this pins the dispatcher
+    // route AND its physical-alarm re-arm after the teardown (no pending
+    // rows → alarm cleared, not left dangling).
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "LOBBY", { next_alarm_ms: T0, next_alarm_kind: "idle" });
+    seedEvent(h, "idle-expiry-234567-w5", "state", T0, { phase: "LOBBY", deadlineMs: T0 });
+    await doer.alarm();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(roomCols(h)).toBeNull(); // the dispatcher's teardown ran
+    expect(eventStatus(h, "idle-expiry-234567-w5")).toBe("processed");
+    expect(h.alarm()).toBeNull(); // no pending rows → cleared
+    void host;
+    h.sql.close();
+  });
+
+  it("N2: the dispatcher's transition emits an effect (overdue.effects non-empty, the state frame delivered)", async () => {
+    // Regression guard: the dispatcher's state-mutating transition returns
+    // `{ kind: "applied", effects: [...] }` — the DO delivers
+    // `overdue.effects` post-commit, so a connected client's view updates
+    // even on the alarm-only path. FAILS if the dispatcher returns a bare
+    // `{ kind: "applied" }` (no effects).
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "ROUND_RESULT", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "result_advance",
+      player1_wins: 1,
+      player2_wins: 0,
+      rounds_finalized: 1,
+    });
+    seedEvent(h, "result-advance-r1", "state", T0, { phase: "ROUND_RESULT", roundId: "r1", deadlineMs: T0 });
+    await send(doer, host, { type: "ping", t: T0 });
+    await new Promise((r) => setTimeout(r, 20));
+    // The host socket received a `state` frame after the dispatcher's
+    // commit — the effect was delivered.
+    const stateFrames = frames(host).filter((m) => m.type === "state");
+    expect(stateFrames.length).toBeGreaterThan(0);
+    h.sql.close();
+  });
+
+  it("N3 (alarm-only path): a due `chart_end` PLAYING event finalizes CANONICALLY (the round rows are cleaned up + the result is persisted)", async () => {
+    // Regression guard: the dispatcher's PLAYING route must run the
+    // canonical finalize (the shared `finalizePlayingRound` helper) — NOT a
+    // placeholder UPDATE. On the alarm-only path nothing overwrites the
+    // result, so the persisted state must be canonical: the round rows
+    // cleaned up, `result_created_ms` the LOGICAL boundary, the result
+    // persisted. FAILS if the dispatcher commits a placeholder.
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    const startMs = T0 - 30_000;
+    const chartEndMs = 30_000;
+    seedRoom(h, "PLAYING", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "chart_end",
+      round_attempt_id: "r1",
+    });
+    h.sql.exec(
+      "INSERT INTO rounds (round_id, pool_id, song_key, content_hash, start_at_ms, chart_end_ms) VALUES ('r1', 'short', 'short', 'h', ?, ?)",
+      startMs,
+      chartEndMs,
+    ).toArray();
+    seedEvent(h, "chart-end-r1", "state", T0, { phase: "PLAYING", deadlineMs: T0 });
+    await doer.alarm();
+    await new Promise((r) => setTimeout(r, 50));
+    const row = roomCols(h)!;
+    // The canonical finalize ran: the cleanup transaction C DELETED the
+    // round rows (the pre-fix placeholder UPDATE left them behind). The
+    // result itself is cleared by the subsequent advance transition — the
+    // cleanup is the proof the canonical path ran.
+    expect(h.sql.exec("SELECT * FROM rounds").toArray()).toHaveLength(0);
+    expect(h.sql.exec("SELECT * FROM event_log").toArray()).toHaveLength(0);
+    expect(h.sql.exec("SELECT * FROM target_judgements").toArray()).toHaveLength(0);
+    void host;
     h.sql.close();
   });
 

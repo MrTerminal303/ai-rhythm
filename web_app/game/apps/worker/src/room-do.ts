@@ -15,9 +15,9 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, PLAYING_TAIL_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
-import { scheduleEvent, type ApplyOutcome } from "./room/scheduler.js";
+import { scheduleEvent, type ApplyOutcome, nextDueMs } from "./room/scheduler.js";
 import { ensureSchema, matchSeedHex, mintMatchSeed, deriveDeadlines, type RoomRow, type SqlLike } from "./room/schema.js";
 import type { RoomState } from "./room/state.js";
 import {
@@ -31,7 +31,14 @@ import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
 import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
-import { reconcilePhase, reconcileOverdue, type ReconcileEffect, type RoundResult } from "./room/reconcile.js";
+import {
+  reconcilePhase,
+  reconcileOverdue,
+  finalizePlayingRound,
+  type ReconcileEffect,
+} from "./room/reconcile.js";
+import { syncPhysicalAlarm } from "./room/alarm.js";
+
 import { teardown } from "./room/expiry.js";
 import {
   recordCleanupFailure,
@@ -1033,11 +1040,24 @@ export class RoomDO extends DurableObject<unknown> {
    * - `state {phase:'ROUND_RESULT'}` → the `result_advance` deadline
    *   (spec §2.2: `decideMatch` → PICKING | PICKING_FINAL | MATCH_RESULT).
    * - `state {phase:'SYNC_START'}` → SYNC_START → PLAYING.
-   * - `state {phase:'PLAYING'}` → the PLAYING chart-end deadline →
-   *   ROUND_RESULT (the guarded phase-closing UPDATE; the caller's
-   *   `reconcilePhase` owns the async finalize+cleanup — the dispatcher's
-   *   job is the transition route, ONE code path not two).
+   * - `state {phase:'PLAYING'}` → the PLAYING chart-end deadline → the
+   *   canonical finalize (the SHARED `finalizePlayingRound` helper — the
+   *   SAME code `reconcilePhase`'s PLAYING branch calls; the alarm-only
+   *   path and the message path converge on ONE code path).
    * - `state {phase:'LOBBY'}` → the LOBBY idle deadline → EXPIRED (terminal).
+   *
+   * N1 — the dispatcher's commit must ARM the physical alarm (the transition
+   * advances a deadline: the chart_end / result_advance / idle wakeups after
+   * the first catch-up). `syncPhysicalAlarm(storage, nextDueMs(db))` is the
+   * T4 re-arm helper — `nextDueMs` is the sole physical-alarm input.
+   * N2 — the dispatcher's commit must EMIT effects (a state-mutating
+   * transition returns `{ kind: "applied", effects: [...] }`; the DO delivers
+   * `overdue.effects` post-commit). A pure no-op returns `{ kind: "obsolete" }`.
+   * N3 — the PLAYING route does NOT commit `phase='ROUND_RESULT'` with a
+   * placeholder; it runs the canonical finalize (async hash await + the
+   * guarded UPDATE + the cleanup transaction C) via the shared helper, so
+   * the alarm-only path's persisted state is canonical (real replayHash,
+   * real aggregates, the round rows cleaned up).
    *
    * NOT RE-APPLIED (obsolete): a deadline whose state guard no longer holds —
    * the phase already advanced (a message pass beat the alarm), the round
@@ -1077,9 +1097,17 @@ export class RoomDO extends DurableObject<unknown> {
     }
   }
 
+  /** N1 — the post-commit physical-alarm re-arm: `nextDueMs(db)` is the
+   *  SOLE physical-alarm input (T4's C1 fix). Called at the end of every
+   *  dispatcher transition that advances a deadline. */
+  private armAlarm(tx: SqlLike): void {
+    syncPhysicalAlarm(this.state.storage as never, nextDueMs(tx));
+  }
+
   /** SYNC_START ∧ the `sync_start` deadline due → PLAYING. Guarded on the
    *  persisted `next_alarm_ms` being DUE and the KIND being `sync_start`
-   *  (a re-armed idle must not fire this transition). */
+   *  (a re-armed idle must not fire this transition). N1: the commit arms
+   *  the chart_end wakeup; N2: the commit emits the `state` effect. */
   private transitionSyncStart(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
     if (
       room.phase !== "SYNC_START" ||
@@ -1096,14 +1124,17 @@ export class RoomDO extends DurableObject<unknown> {
       startMs,
       this.code(),
     );
-    return { kind: "applied" };
+    this.armAlarm(tx);
+    return { kind: "applied", effects: [{ type: "state" }] };
   }
 
-  /** PLAYING ∧ the `chart_end` deadline due → ROUND_RESULT. The finalization
-   *  is async in `reconcilePhase` (the hash await); this dispatcher performs
-   *  the SAME guarded phase-closing UPDATE so an alarm-driven pass reaches
-   *  the same state. The caller's `reconcilePhase` owns the replay/finalize
-   *  step (T5's PLAYING row) — the dispatcher's job is the transition route. */
+  /** PLAYING ∧ the `chart_end` deadline due → the canonical finalize
+   *  (N3): the SHARED `finalizePlayingRound` helper — the SAME B+C
+   *  transactions `reconcilePhase`'s PLAYING branch runs (the async hash
+   *  await, the guarded UPDATE, the cleanup). This route does NOT commit
+   *  `phase='ROUND_RESULT'` with a placeholder; the helper's `persisted`
+   *  flag decides whether the `sendResult` effect fires. The guard's
+   *  `chartEndDeadlineMs` check mirrors `reconcilePhase`'s. */
   private transitionPlaying(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
     if (
       room.phase !== "PLAYING" ||
@@ -1123,16 +1154,51 @@ export class RoomDO extends DurableObject<unknown> {
     const { start_at_ms: startMs, chart_end_ms: chartEndMs } = startAtRow[0]!;
     const { chartEndDeadlineMs } = deriveDeadlines(startMs, chartEndMs);
     if (now < chartEndDeadlineMs) return { kind: "obsolete" };
-    const resultCreatedMs = startMs + chartEndMs + PLAYING_TAIL_MS; // D38: the LOGICAL boundary
-    tx.exec(
-      "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
-      JSON.stringify(this.buildFinalResult(tx, roundId)),
-      resultCreatedMs,
-      resultCreatedMs + RESULT_ADVANCE_MS,
-      this.code(),
+    // The canonical finalize is ASYNC (the hash await) — the dispatcher's
+    // sync `apply` returns `applied` (the event is consumed), and the
+    // finalize runs as a fire-and-forget continuation of the same pass
+    // (the DO's queue serializes it behind the pass). The `sendResult`
+    // effect is pushed by the helper's caller shape: we deliver it here.
+    void this.finalizePlayingAlarm(tx, roundId, now, startMs, chartEndMs);
+    return { kind: "applied", effects: [{ type: "state" }] };
+  }
+
+  /** N3 — the alarm-only PLAYING finalize: the SAME canonical B+C path as
+   *  `reconcilePhase`, run after the dispatcher's `applied` return. The
+   *  shared `finalizePlayingRound` helper owns the transactions; this
+   *  wrapper only delivers the `sendResult` effect the helper cannot
+   *  (it returns the result, not an effect). */
+  private async finalizePlayingAlarm(
+    tx: SqlLike,
+    roundId: string,
+    now: number,
+    startMs: number,
+    chartEndMs: number,
+  ): Promise<void> {
+    const totalTargets = tx
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM (SELECT note_id, kind FROM target_judgements WHERE round_id = ? GROUP BY note_id, kind)",
+        roundId,
+      )
+      .one().c;
+    const playerIds = tx
+      .exec<{ player_id: string }>("SELECT player_id FROM players ORDER BY slot")
+      .toArray()
+      .map((p) => p.player_id);
+    const fin = await finalizePlayingRound(tx, this.state.storage as never, {
+      code: this.code(),
       roundId,
-    );
-    return { kind: "applied" };
+      now,
+      startMs,
+      chartEndMs,
+      totalTargets,
+      playerIds,
+    });
+    if (fin.persisted) {
+      // The result frame: the same `sendResult` delivery the message path
+      // uses (`deliverReconcileEffect`).
+      this.deliverReconcileEffect({ kind: "sendResult", result: fin.result }, this.slotSocketGen());
+    }
   }
 
   /** ROUND_RESULT ∧ the `result_advance` deadline due → decideMatch →
@@ -1166,6 +1232,7 @@ export class RoomDO extends DurableObject<unknown> {
         idleMs,
         this.code(),
       );
+      this.armAlarm(tx);
     } else {
       const scheduledRounds = room.format === "BO3" ? 3 : 5;
       const nextRoundNumber = room.rounds_finalized + 1;
@@ -1192,8 +1259,25 @@ export class RoomDO extends DurableObject<unknown> {
         now + IDLE_EXPIRY_MS,
         this.code(),
       );
+      // The pick deadline + the idle fallback, persisted as scheduled_events
+      // rows (P1-1 R35: nextDueMs is the sole physical-alarm input).
+      scheduleEvent(tx, {
+        id: `pick-deadline-${attemptId}`,
+        kind: "state",
+        dueMs: now + PICK_DEADLINE_MS,
+        payload: { phase: "PICKING", deadlineMs: now + PICK_DEADLINE_MS },
+        nowMs: now,
+      });
+      scheduleEvent(tx, {
+        id: `idle-expiry-${this.code()}-w5`,
+        kind: "state",
+        dueMs: now + IDLE_EXPIRY_MS,
+        payload: { phase: "LOBBY", deadlineMs: now + IDLE_EXPIRY_MS },
+        nowMs: now,
+      });
+      this.armAlarm(tx);
     }
-    return { kind: "applied" };
+    return { kind: "applied", effects: [{ type: "state" }] };
   }
 
   /** LOBBY ∧ the `idle` deadline due → EXPIRED (terminal; the teardown). The
@@ -1209,37 +1293,8 @@ export class RoomDO extends DurableObject<unknown> {
       return { kind: "obsolete" };
     }
     teardown(tx, this.state.storage as never, () => [], now, this.code());
-    return { kind: "applied" };
-  }
-
-  /** The played round's `RoundResult` for the PLAYING dispatcher — the same
-   *  frozen-aggregate shape `reconcilePhase`'s finalization builds (a
-   *  synchronous derivation; the async hash await is `reconcilePhase`'s). */
-  private buildFinalResult(tx: SqlLike, roundId: string): RoundResult {
-    const players = tx.exec<{ player_id: string }>("SELECT player_id FROM players ORDER BY slot").toArray();
-    const playerIds = players.map((p) => p.player_id);
-    const rows = tx.exec<{ player_id: string; score: number; accuracy: number; max_combo: number }>(
-      "SELECT player_id, score, accuracy, max_combo FROM target_judgements WHERE round_id = ?",
-      roundId,
-    ).toArray();
-    const byPlayer = new Map(rows.map((r) => [r.player_id, r]));
-    const scored = playerIds.map((playerId) => {
-      const r = byPlayer.get(playerId);
-      return {
-        playerId,
-        score: r?.score ?? 0,
-        accuracy: r?.accuracy ?? 0,
-        maxCombo: r?.max_combo ?? 0,
-        judgements: { perfect: 0, great: 0, good: 0, miss: 0 },
-      };
-    });
-    const winner =
-      scored.length === 2 && scored[0]!.score !== scored[1]!.score
-        ? scored[0]!.score > scored[1]!.score
-          ? "p1"
-          : "p2"
-        : "draw";
-    return { type: "round_result", roundId, winner, forfeitBy: null, players: scored, replayHash: "" };
+    this.armAlarm(tx);
+    return { kind: "applied", effects: [{ type: "state" }] };
   }
 
   /** Read the room row off an arbitrary tx (the dispatcher's tx, not `this.sql()`). */

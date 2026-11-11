@@ -357,91 +357,26 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
             totalTargets = distinct.c;
           });
           // --- AWAIT the replay hash OUTSIDE any transaction (the race
-          // window the guards below close).
-          const hash = await replayHash(db, roundId);
-          const aggregates = replayDecisions(db, roundId, totalTargets);
+          // window the guards below close). T5 fix round 2 (N3): the B+C
+          // canonical finalize is the SHARED `finalizePlayingRound` helper
+          // (the dispatcher's alarm-only path calls the SAME code — DRY).
           const players = db.exec<{ player_id: string }>("SELECT player_id FROM players ORDER BY slot").toArray();
-          let persistedResult = buildPlayedResult(roundId, aggregates, players.map((p) => p.player_id), hash);
-          const resultCreatedMs = startMs + chartEndMs + PLAYING_TAIL_MS; // D38: the LOGICAL boundary
-          // --- TRANSACTION B: the guarded UPDATE + the log-order
-          // re-check (the "exactly one result" rule; bounded retry, max
-          // 2).
-          let persisted = false;
-          for (let attempt = 0; attempt < 2 && !persisted; attempt++) {
-            const logOrderBefore = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
-            const outcome = storage.transactionSync(() => {
-              const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
-              if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
-              const logOrderAfter = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
-              if (logOrderBefore !== logOrderAfter) return "slipped" as const; // a batch committed during the hash await: recompute once
-              db.exec(
-                "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
-                JSON.stringify(persistedResult),
-                resultCreatedMs,
-                resultCreatedMs + RESULT_ADVANCE_MS,
-                code,
-                roundId,
-              );
-              return "ok" as const;
-            });
-            if (outcome === "stale") break; // another path finalized: its result stands
-            if (outcome === "slipped") {
-              // A batch slipped in: the log moved → recompute the hash +
-              // aggregates once, then re-run B.
-              const freshHash = await replayHash(db, roundId);
-              const freshAggregates = replayDecisions(db, roundId, totalTargets);
-              const result2 = buildPlayedResult(roundId, freshAggregates, players.map((p) => p.player_id), freshHash);
-                persistedResult = result2;
-              const retry = storage.transactionSync(() => {
-                const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
-                if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
-                db.exec(
-                  "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
-                  JSON.stringify(result2),
-                  resultCreatedMs,
-                  resultCreatedMs + RESULT_ADVANCE_MS,
-                  code,
-                  roundId,
-                );
-                return "ok" as const;
-              });
-              if (retry === "ok") {
-                result.effects.push({ kind: "sendResult", result: result2 });
-                persisted = true;
-                break;
-              }
-              break; // give up: the persisted result stands
-            }
-            // --- TRANSACTION C: the cleanup (AFTER B commits). One
-            // transaction: children first (the round-scoped rows), then the
-            // round-scoped columns. A CATCH-UP (now already past the
-            // result-advance idle deadline) folds the LOBBY transition
-            // into this commit (D38's one-pass reachability); a pass
-            // whose clock is inside the advance window leaves phase
-            // ROUND_RESULT, and the ROUND_RESULT transition (its own
-            // result_advance deadline) lands in a LATER pass.
-            const idleMs = resultCreatedMs + RESULT_ADVANCE_MS + IDLE_EXPIRY_MS;
-            storage.transactionSync(() => {
-              db.exec("DELETE FROM event_log WHERE round_id = ?", roundId);
-              db.exec("DELETE FROM target_judgements WHERE round_id = ?", roundId);
-              db.exec("DELETE FROM chart_targets WHERE round_id = ?", roundId);
-              db.exec("DELETE FROM rounds WHERE round_id = ?", roundId);
-              if (now >= idleMs) {
-                db.exec(
-                  "UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, " +
-                    "phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle', revision = revision + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
-                  idleMs,
-                  code,
-                );
-                transitions.push("ROUND_RESULT");
-                syncPhysicalAlarm(storage, idleMs);
-              } else {
-                db.exec("UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL WHERE code = ?", code);
-                syncPhysicalAlarm(storage, resultCreatedMs + RESULT_ADVANCE_MS);
-              }
-            });
-            persisted = true;
-            result.effects.push({ kind: "sendResult", result: persistedResult });
+          const fin = await finalizePlayingRound(db, storage, {
+            code,
+            roundId,
+            now,
+            startMs,
+            chartEndMs,
+            totalTargets,
+            playerIds: players.map((p) => p.player_id),
+          });
+          if (fin.persisted) {
+            result.effects.push({ kind: "sendResult", result: fin.result });
+            // T5: the cleanup's phase update may have folded the LOBBY
+            // transition into C (a catch-up past the advance window);
+            // record it so the caller's effects list is complete.
+            const afterCleanup = roomRow(db, code);
+            if (afterCleanup !== null && afterCleanup.phase === "LOBBY") transitions.push("ROUND_RESULT");
           }
           transitions.push("PLAYING");
           // The swept targets' `oppMiss` effects: ONE per swept target, the
@@ -819,11 +754,119 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
   };
 }
 
+/** T5 fix round 2 (N3) — the SHARED canonical PLAYING-finalize step:
+ *  transaction B (the guarded `UPDATE room SET phase='ROUND_RESULT'` with
+ *  the log-order re-check, bounded retry max 2) + transaction C (the
+ *  cleanup AFTER B commits: the round-scoped rows + columns, the LOBBY
+ *  fold when the clock is past the advance window) + the physical-alarm
+ *  re-arm inside C. Both the message path (`reconcilePhase`'s PLAYING
+ *  branch) and the dispatcher's alarm-only path call THIS — one code
+ *  path, not two (DRY). Returns `{ persisted, result }` — `persisted`
+ *  is false when a concurrent writer already finalized (the "stale"
+ *  guard) and the persisted result stands; the CALLER owns the
+ *  `sendResult` effect push (only on `persisted`).
+ *
+ *  The async hash await lives OUTSIDE any `transactionSync` (the race
+ *  the B re-checks close): a batch that slips in during the await moves
+ *  `MAX(log_order)` → B returns "slipped" → recompute ONCE, re-run B.
+ */
+export async function finalizePlayingRound(
+  db: SqlLike,
+  storage: ReconcileDeps["storage"],
+  a: {
+    code: string;
+    roundId: string;
+    now: number;
+    startMs: number;
+    chartEndMs: number;
+    totalTargets: number;
+    playerIds: string[];
+  },
+): Promise<{ persisted: boolean; result: RoundResult }> {
+  const { code, roundId, now, startMs, chartEndMs, totalTargets, playerIds } = a;
+  const resultCreatedMs = startMs + chartEndMs + PLAYING_TAIL_MS; // D38: the LOGICAL boundary
+  let persistedResult = buildPlayedResult(
+    roundId,
+    replayDecisions(db, roundId, totalTargets),
+    playerIds,
+    await replayHash(db, roundId),
+  );
+  let persisted = false;
+  for (let attempt = 0; attempt < 2 && !persisted; attempt++) {
+    const logOrderBefore = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
+    const outcome = storage.transactionSync(() => {
+      const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
+      if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
+      const logOrderAfter = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
+      if (logOrderBefore !== logOrderAfter) return "slipped" as const;
+      db.exec(
+        "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
+        JSON.stringify(persistedResult),
+        resultCreatedMs,
+        resultCreatedMs + RESULT_ADVANCE_MS,
+        code,
+        roundId,
+      );
+      return "ok" as const;
+    });
+    if (outcome === "stale") return { persisted: false, result: persistedResult };
+    if (outcome === "slipped") {
+      const freshHash = await replayHash(db, roundId);
+      persistedResult = buildPlayedResult(roundId, replayDecisions(db, roundId, totalTargets), playerIds, freshHash);
+      const retry = storage.transactionSync(() => {
+        const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
+        if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
+        db.exec(
+          "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
+          JSON.stringify(persistedResult),
+          resultCreatedMs,
+          resultCreatedMs + RESULT_ADVANCE_MS,
+          code,
+          roundId,
+        );
+        return "ok" as const;
+      });
+      if (retry !== "ok") return { persisted: false, result: persistedResult };
+      persisted = true;
+      break;
+    }
+    persisted = true;
+  }
+  if (!persisted) return { persisted: false, result: persistedResult };
+  // --- TRANSACTION C: the cleanup (AFTER B commits). One transaction:
+  // children first (the round-scoped rows), then the round-scoped columns.
+  // A CATCH-UP (now already past the result-advance idle deadline) folds
+  // the LOBBY transition into this commit (D38's one-pass reachability);
+  // a pass whose clock is inside the advance window leaves phase
+  // ROUND_RESULT, and the ROUND_RESULT transition (its own result_advance
+  // deadline) lands in a LATER pass.
+  const idleMs = resultCreatedMs + RESULT_ADVANCE_MS + IDLE_EXPIRY_MS;
+  storage.transactionSync(() => {
+    db.exec("DELETE FROM event_log WHERE round_id = ?", roundId);
+    db.exec("DELETE FROM target_judgements WHERE round_id = ?", roundId);
+    db.exec("DELETE FROM chart_targets WHERE round_id = ?", roundId);
+    db.exec("DELETE FROM rounds WHERE round_id = ?", roundId);
+    if (now >= idleMs) {
+      db.exec(
+        "UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL, " +
+          "phase = 'LOBBY', next_alarm_ms = ?, next_alarm_kind = 'idle', revision = revision + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
+        idleMs,
+        code,
+      );
+      syncPhysicalAlarm(storage, idleMs);
+    } else {
+      db.exec("UPDATE room SET round_attempt_id = NULL, selected_pool_id = NULL, selected_content_hash = NULL WHERE code = ?", code);
+      syncPhysicalAlarm(storage, resultCreatedMs + RESULT_ADVANCE_MS);
+    }
+  });
+  return { persisted: true, result: persistedResult };
+}
+
 /** Build the played round's `RoundResult` from the frozen aggregates + the
  *  replay hash. The winner is the higher score (a `draw` when equal —
  *  `forfeitBy` null); the pre-start forfeit's result is built by the
  *  CALLER (it has no aggregates to derive from). */
-function buildPlayedResult(
+export function buildPlayedResult(
   roundId: string,
   aggregates: Record<string, { score: number; accuracy: number; maxCombo: number; judgements: Record<string, number> }>,
   playerIds: string[],

@@ -49,9 +49,10 @@ export interface ScheduledEvent {
   attemptCount: number;
 }
 
-/** The `state`/`forfeit` transition signature T5 injects (the T4 stub
- *  returns `{ kind: "applied" }`; T5 binds the real one — the signature
- *  is fixed so T5 does not restructure this file). */
+/** The `state`/`forfeit` transition signature the dispatcher injects. T4
+ *  stubbed it with a no-op `() => ({ kind: "applied" })`; W5 T5 bound the
+ *  REAL `RoomDO.applyScheduled(tx, e, now)` — the dispatcher routes the
+ *  event's `kind` + payload to the spec §2.2 transition table. */
 export type TransitionApply = (tx: SqlLike, e: ScheduledEvent) => ApplyOutcome;
 
 // 3 elements: one backoff value per scheduled retry (retry #1 → 5 s,

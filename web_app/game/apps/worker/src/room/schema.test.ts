@@ -1007,3 +1007,165 @@ describe("W5 T5 — the W4→W5 migration (P0-1 R11 + P0-2 R29 + P0-1 R31 + P1-3
     f.sql.close();
   });
 });
+
+// ---------------------------------------------------------------------------
+// W5 T6 — the audio_intents DDL (P1-2 R21 four-state contract + P1-4 R24/R25
+// all-or-nothing verified_* CHECK + P1-1 R39 partial unique index).
+// ---------------------------------------------------------------------------
+
+describe("W5 T6 — audio_intents (the P1-2 R21 four-state lifecycle)", () => {
+  const MATCH = "00".repeat(16);
+  const SHA_OK = "ab".repeat(32);
+  const FULL = {
+    sha256: SHA_OK,
+    durationMs: 120_000,
+    codec: "mp3",
+    sampleRate: 44100,
+    channels: 2,
+  };
+
+  function insIntent(h: ReturnType<typeof makeState>, o: {
+    uploadId: string;
+    status: string;
+    roundId?: string;
+    sha256?: string | null;
+    durationMs?: number | null;
+    codec?: string | null;
+    sampleRate?: number | null;
+    channels?: number | null;
+  }): void {
+    h.sql.exec(
+      `INSERT INTO audio_intents
+         (upload_id, room_id, match_id, round_id, player_id, object_key, status, created_ms, expires_ms,
+          verified_sha256, verified_duration_ms, verified_codec, verified_sample_rate, verified_channels)
+       VALUES (?, 'AB12CD', ?, ?, 'p1', 'k', ?, 0, 86_400_000, ?, ?, ?, ?, ?)`,
+      o.uploadId,
+      MATCH,
+      o.roundId ?? "r1",
+      o.status,
+      o.sha256 ?? null,
+      o.durationMs ?? null,
+      o.codec ?? null,
+      o.sampleRate ?? null,
+      o.channels ?? null,
+    );
+  }
+
+  it("an 'open' row MUST have all five verified_* NULL; 'verified'/'committed' MUST have all five populated (P1-4 R25 all-or-nothing CHECK)", () => {
+    const h = makeState();
+    insIntent(h, { uploadId: "u-open", status: "open" });
+    // open + any populated verified column → REJECTED:
+    expect(() =>
+      insIntent(h, { uploadId: "u-open-partial", status: "open", ...FULL }),
+    ).toThrow(/CHECK|constraint/i);
+    // verified + all five populated → accepted:
+    insIntent(h, { uploadId: "u-verified", status: "verified", ...FULL });
+    // verified + partial metadata → REJECTED:
+    expect(() =>
+      insIntent(h, { uploadId: "u-verified-partial", status: "verified", sha256: SHA_OK, durationMs: 120_000 }),
+    ).toThrow(/CHECK|constraint/i);
+    // committed + all five populated → accepted:
+    insIntent(h, { uploadId: "u-committed", status: "committed", ...FULL });
+    // orphaned + all NULL → accepted; orphaned + all populated → accepted:
+    insIntent(h, { uploadId: "u-orphan-none", status: "orphaned" });
+    insIntent(h, { uploadId: "u-orphan-full", status: "orphaned", ...FULL });
+    h.sql.close();
+  });
+
+  it("the verified_* value CHECKs (P2-6 R28): 64-char lowercase hex sha256; duration in (0, 360000]; codec in {mp3,ogg,webm-audio}; sampleRate in {44100,48000,96000}; channels in {1,2,6}", () => {
+    const h = makeState();
+    // Valid 64-char hex accepted:
+    insIntent(h, { uploadId: "v-ok", status: "verified", ...FULL });
+    const insFull = (id: string, o: { sha256?: string; durationMs?: number; codec?: string; sampleRate?: number; channels?: number }) =>
+      h.sql.exec(
+        `INSERT INTO audio_intents
+           (upload_id, room_id, match_id, round_id, player_id, object_key, status, created_ms, expires_ms,
+            verified_sha256, verified_duration_ms, verified_codec, verified_sample_rate, verified_channels)
+         VALUES (?, 'AB12CD', ?, 'r1', 'p1', 'k', 'verified', 0, 86_400_000, ?, ?, ?, ?, ?)`,
+        id, MATCH,
+        o.sha256 ?? SHA_OK,
+        o.durationMs ?? 120_000,
+        o.codec ?? "mp3",
+        o.sampleRate ?? 44100,
+        o.channels ?? 2,
+      );
+    // 64 lowercase 'g' rejected (not hex):
+    expect(() => insFull("v-g", { sha256: "g".repeat(64) })).toThrow(/CHECK|constraint/i);
+    // Uppercase hex rejected:
+    expect(() => insFull("v-upper", { sha256: "AB".repeat(32) })).toThrow(/CHECK|constraint/i);
+    // 63/65 chars rejected:
+    for (const len of [63, 65]) {
+      expect(() => insFull(`v-len-${len}`, { sha256: "ab".repeat(len) })).toThrow(/CHECK|constraint/i);
+    }
+    // duration out of range rejected:
+    for (const dur of [0, 360_001]) {
+      expect(() => insFull(`v-dur-${dur}`, { durationMs: dur })).toThrow(/CHECK|constraint/i);
+    }
+    // codec / sampleRate / channels out-of-set rejected:
+    expect(() => insFull("v-codec", { codec: "wav" })).toThrow(/CHECK|constraint/i);
+    expect(() => insFull("v-sr", { sampleRate: 22050 })).toThrow(/CHECK|constraint/i);
+    expect(() => insFull("v-ch", { channels: 4 })).toThrow(/CHECK|constraint/i);
+    h.sql.close();
+  });
+
+  it("the status CHECK is the P1-2 R21 four-value set: a fifth state ('uploaded') is rejected", () => {
+    const h = makeState();
+    for (const s of ["open", "orphaned"]) {
+      insIntent(h, { uploadId: `s-${s}`, status: s });
+    }
+    for (const s of ["verified", "committed"]) {
+      insIntent(h, { uploadId: `s-${s}`, status: s, ...FULL });
+    }
+    // The error message for an out-of-set status names the status CHECK
+    // itself (the all-or-nothing table CHECK only fires for VALID status
+    // values; an unknown status tripped the column-level CHECK first):
+    // The insert with status='uploaded' + all verified_* NULL:
+    //   - column CHECK (status IN four-value set) → fails
+    //   - all-or-nothing table CHECK → all three branches evaluate false
+    // SQLite reports the failing constraint; a bare `.toThrow()` proves
+    // the insert is REFUSED (the P1-2 R21 four-state contract — a fifth
+    // state is not representable). The loop below is the regression
+    // guard: all four valid states still parse.
+    expect(() =>
+      h.sql.exec(
+        `INSERT INTO audio_intents
+           (upload_id, room_id, match_id, round_id, player_id, object_key, status, created_ms, expires_ms)
+         VALUES ('s-uploaded', 'AB12CD', ?, 'r1', 'p1', 'k', 'uploaded', 0, 86_400_000)`,
+        MATCH,
+      ),
+    ).toThrow();
+    h.sql.close();
+  });
+
+  it("P1-1 R39 — the PARTIAL unique index: at most one open intent per (room, match, player); verified/committed/orphaned rows coexist freely", () => {
+    const h = makeState();
+    insIntent(h, { uploadId: "p-open-1", status: "open" });
+    // A SECOND open row for the same (room, match, player) → REJECTED:
+    expect(() => insIntent(h, { uploadId: "p-open-2", status: "open" })).toThrow(/UNIQUE/i);
+    // Verified/committed/orphaned rows coexist with the open row:
+    insIntent(h, { uploadId: "p-verified", status: "verified", ...FULL });
+    insIntent(h, { uploadId: "p-committed", status: "committed", ...FULL });
+    insIntent(h, { uploadId: "p-orphaned", status: "orphaned" });
+    // A different round's verified row does NOT occupy the open slot:
+    h.sql.exec(
+      `INSERT INTO audio_intents
+         (upload_id, room_id, match_id, round_id, player_id, object_key, status, created_ms, expires_ms,
+          verified_sha256, verified_duration_ms, verified_codec, verified_sample_rate, verified_channels)
+       VALUES ('p-verified-r2', 'AB12CD', ?, 'r2', 'p1', 'k', 'verified', 0, 86_400_000, ?, 120000, 'mp3', 44100, 2)`,
+      MATCH,
+      SHA_OK,
+    );
+    h.sql.close();
+  });
+
+  it("audio_intents_one_open_per_player + audio_intents_round indexes are present on the created schema", () => {
+    const h = makeState();
+    const idx = h.sql
+      .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('audio_intents_one_open_per_player', 'audio_intents_round')")
+      .toArray()
+      .map((r) => r.name)
+      .sort();
+    expect(idx).toEqual(["audio_intents_one_open_per_player", "audio_intents_round"]);
+    h.sql.close();
+  });
+});

@@ -17,6 +17,12 @@ export interface ActivationPlan {
   poolId: PoolId;
   songKey: string;
   contentHash: string;
+  /** W5 T6 — the P0-5 dual-hash gate's second axis: the audio content
+   *  hash (the §5.4b guard on the audio asset, distinct from the
+   *  beatmap/content hash when the two are sourced differently — e.g.
+   *  an upload selection where the audio hash is the verified upload
+   *  hash, not the pool manifest hash). */
+  audioContentHash: string;
   startAtMs: number;
   chartEndMs: number;
   /** The wire form of the round seed: the pinned 64-char lowercase hex. */
@@ -60,6 +66,11 @@ export async function planActivation(a: PlanActivationArgs): Promise<ActivationP
     poolId: slot.id,
     songKey: slot.songKey,
     contentHash: recomputed,
+    // W5 T6 — the pool audio's bundled-manifest content hash (the P0-5
+    // dual-hash gate's second axis for pool audio; an upload selection's
+    // audio hash is the verified upload hash, resolved from the DO's own
+    // audio_intents row — NEVER the pool manifest hash).
+    audioContentHash: slot.audioContentHash,
     startAtMs: a.nowMs + SYNC_START_MS,
     chartEndMs: slot.chartEndMs,
     roundSeed,

@@ -92,6 +92,7 @@ export interface PoolImportSelection {
   audioContentHash: string;
   beatmapSource: "import";
   beatmapInline: string;
+  beatmapMetadata: BeatmapMetadata;
   beatmapContentHash: string;
 }
 
@@ -118,6 +119,7 @@ export interface UploadImportSelection {
   audioMetadata: { durationMs: number; codec: string; sampleRate: number; channels: number };
   beatmapSource: "import";
   beatmapInline: string;
+  beatmapMetadata: BeatmapMetadata;
   beatmapContentHash: string;
 }
 
@@ -138,58 +140,112 @@ const audioMetadataSchema = z.strictObject({
   channels: z.number(),
 });
 
+const beatmapMetadataSchema = z.strictObject({
+  difficulty: z.string(),
+  durationMs: z.number(),
+  noteCount: z.number(),
+});
+
+const hashSchema = z.string().regex(/^[0-9a-f]{64}$/); // P2-4 R30: lowercase hex SHA-256
+
+/** The canonical Selection's metadata shapes, re-exported for the DO +
+ *  clients (P2-7 R24 — z.strictObject nested). */
+export type AudioMetadata = z.infer<typeof audioMetadataSchema>;
+export type BeatmapMetadata = z.infer<typeof beatmapMetadataSchema>;
+
 const poolPoolCanonicalSchema = z.strictObject({
-  selectionId: z.string(),
+  selectionId: z.string().min(1),
   audioSource: z.literal("pool"),
-  poolAudioKey: z.string(),
-  audioContentHash: z.string(),
+  poolAudioKey: z.string().min(1),
+  audioContentHash: hashSchema,
   beatmapSource: z.literal("pool"),
-  poolBeatmapKey: z.string(),
-  beatmapContentHash: z.string(),
+  poolBeatmapKey: z.string().min(1),
+  beatmapContentHash: hashSchema,
 });
 
 const poolImportCanonicalSchema = z.strictObject({
-  selectionId: z.string(),
+  selectionId: z.string().min(1),
   audioSource: z.literal("pool"),
-  poolAudioKey: z.string(),
-  audioContentHash: z.string(),
+  poolAudioKey: z.string().min(1),
+  audioContentHash: hashSchema,
   beatmapSource: z.literal("import"),
-  beatmapInline: z.string(),
-  beatmapContentHash: z.string(),
+  beatmapInline: z.string().min(1),
+  beatmapMetadata: beatmapMetadataSchema,
+  beatmapContentHash: hashSchema,
 });
 
 const uploadPoolCanonicalSchema = z.strictObject({
-  selectionId: z.string(),
+  selectionId: z.string().min(1),
   audioSource: z.literal("upload"),
-  uploadId: z.string(),
-  audioObjectKey: z.string(),
-  audioContentHash: z.string(),
+  uploadId: z.string().min(1),
+  audioObjectKey: z.string().min(1),
+  audioContentHash: hashSchema,
   audioMetadata: audioMetadataSchema,
   beatmapSource: z.literal("pool"),
-  poolBeatmapKey: z.string(),
-  beatmapContentHash: z.string(),
+  poolBeatmapKey: z.string().min(1),
+  beatmapContentHash: hashSchema,
 });
 
 const uploadImportCanonicalSchema = z.strictObject({
-  selectionId: z.string(),
+  selectionId: z.string().min(1),
   audioSource: z.literal("upload"),
-  uploadId: z.string(),
-  audioObjectKey: z.string(),
-  audioContentHash: z.string(),
+  uploadId: z.string().min(1),
+  audioObjectKey: z.string().min(1),
+  audioContentHash: hashSchema,
   audioMetadata: audioMetadataSchema,
   beatmapSource: z.literal("import"),
-  beatmapInline: z.string(),
-  beatmapContentHash: z.string(),
+  beatmapInline: z.string().min(1),
+  beatmapMetadata: beatmapMetadataSchema,
+  beatmapContentHash: hashSchema,
 });
 
-export const canonicalSelectionSchema = z.discriminatedUnion("beatmapSource", [
-  z.discriminatedUnion("audioSource", [poolPoolCanonicalSchema, uploadPoolCanonicalSchema]),
-  z.discriminatedUnion("audioSource", [poolImportCanonicalSchema, uploadImportCanonicalSchema]),
+export const canonicalSelectionSchema = z.union([
+  poolPoolCanonicalSchema,
+  poolImportCanonicalSchema,
+  uploadPoolCanonicalSchema,
+  uploadImportCanonicalSchema,
 ]);
 
 /** The upload audio's Supabase object path (T6's persistSelection writes it
- *  from the DO's own audio_intents row — never a client string, P2-4 R26).
- *  T6 fills the upload-facing helpers; this task defines the shape only. */
-export const audioObjectKey = (uploadId: string): string => `dualbeat/${uploadId}`;
+ *  from the DO's own audio_intents row — never a client string, P2-4 R26). */
+export function audioObjectKey(a: {
+  roomId: string;
+  matchId: string;
+  roundId: string;
+  uploadId: string;
+  ext: string;
+}): string {
+  return `temp-audio/${a.roomId}/${a.matchId}/${a.roundId}/${a.uploadId}/audio.${a.ext}`;
+}
+
+/** The Selection's stable identity key: the selectionId. */
+export function selectionKeyOf(s: Selection): string {
+  return s.selectionId;
+}
+
+/** W5 T6 (P2-8 R24 / P2-1 R25) — the `beatmapInline` byte cap, measured in
+ *  UTF-8 BYTES (TextEncoder), never the JS string `.length`: a multi-byte
+ *  string whose char count is under the cap can still exceed it. The DO
+ *  measures BEFORE JSON.parse or hashing — an oversized payload is rejected
+ *  whole, never truncated. Throws on overflow (reject the pick). */
+export function beatmapInlineUtf8Bytes(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
+/** W5 T6 — the post-cap structural checks on a canonical beatmap (P2-8 R24:
+ *  run AFTER the byte pre-filter). Throws when violated. */
+const MAX_NOTES = 10_000; // P2-8 R24 — mirrors packages/beatmap-formats's osu-import bound
+export function validateImportedBeatmap(inline: string): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(inline);
+  } catch {
+    throw new Error("invalid_beatmap_json");
+  }
+  const notes = Array.isArray((parsed as { notes?: unknown }).notes) ? (parsed as { notes: unknown[] }).notes : [];
+  if (notes.length > MAX_NOTES) throw new Error(`beatmap too many notes (limit ${MAX_NOTES})`);
+  const timing = Array.isArray((parsed as { timing?: unknown }).timing) ? (parsed as { timing: unknown[] }).timing : [];
+  if (timing.length > MAX_NOTES) throw new Error(`beatmap too many timing points (limit ${MAX_NOTES})`);
+}
 
 export { MAX_BEATMAP_INLINE_BYTES };

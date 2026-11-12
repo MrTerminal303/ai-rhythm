@@ -259,6 +259,11 @@ describe("planActivation — target math and the recomputed-hash guard", () => {
       expect(plan.roundId).toBe("attempt");
       expect(plan.roundSeed).toMatch(/^[0-9a-f]{64}$/);
       expect(plan.contentHash).toBe(s.contentHash); // the pool's build-time guard
+      // W5 T6 — ActivationPlan gains `audioContentHash`: the P0-5 dual-hash
+      // gate's second axis. For a pool selection it is the bundled manifest's
+      // audio hash (distinct from `contentHash` = the beatmap hash when the
+      // manifest exposes two independent hashes).
+      expect(plan.audioContentHash).toBe(s.audioContentHash);
     }
   });
 

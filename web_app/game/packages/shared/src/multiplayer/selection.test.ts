@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   audioObjectKey,
+  beatmapInlineUtf8Bytes,
   canonicalSelectionSchema,
   pickSelectionInputSchema,
   type PickSelectionInput,
@@ -75,12 +76,12 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     const cases: Array<Record<string, unknown>> = [
       { ...poolPoolPick, selectionId: "forged-id" },
       { ...poolPoolPick, audioContentHash: "00".repeat(32) },
-      { ...poolPoolPick, audioObjectKey: "dualbeat/forged" },
+      { ...poolPoolPick, audioObjectKey: "temp-audio/forged" },
       { ...poolPoolPick, audioMetadata: { durationMs: 1 } },
       {
         ...poolPoolPick,
         beatmapSource: "import",
-        beatmapInline: "{}",
+        beatmapInline: JSON.stringify({ keys: 4, notes: [] }),
         beatmapMetadata: { forged: true },
       },
     ];
@@ -146,7 +147,7 @@ describe("canonicalSelectionSchema (the DO-created canonical Selection)", () => 
     selectionId: "sel-2",
     audioSource: "upload",
     uploadId: "u1",
-    audioObjectKey: "dualbeat/u1",
+    audioObjectKey: "temp-audio/u1",
     audioContentHash: "00".repeat(32),
     audioMetadata: { durationMs: 20000, codec: "vorbis", sampleRate: 44100, channels: 2 },
     beatmapSource: "pool",
@@ -158,11 +159,12 @@ describe("canonicalSelectionSchema (the DO-created canonical Selection)", () => 
     selectionId: "sel-3",
     audioSource: "upload",
     uploadId: "u1",
-    audioObjectKey: "dualbeat/u1",
+    audioObjectKey: "temp-audio/u1",
     audioContentHash: "00".repeat(32),
     audioMetadata: { durationMs: 20000, codec: "vorbis", sampleRate: 44100, channels: 2 },
     beatmapSource: "import",
     beatmapInline: JSON.stringify({ keys: 4, notes: [] }),
+    beatmapMetadata: { difficulty: "normal", durationMs: 1000, noteCount: 12 },
     beatmapContentHash: "00".repeat(32),
   };
 
@@ -175,7 +177,8 @@ describe("canonicalSelectionSchema (the DO-created canonical Selection)", () => 
         poolAudioKey: POOL,
         audioContentHash: "00".repeat(32),
         beatmapSource: "import",
-        beatmapInline: "{}",
+        beatmapInline: JSON.stringify({ keys: 4, notes: [] }),
+        beatmapMetadata: { difficulty: "normal", durationMs: 1000, noteCount: 12 },
         beatmapContentHash: "00".repeat(32),
       },
       canonicalUploadPool,
@@ -207,11 +210,54 @@ describe("canonicalSelectionSchema (the DO-created canonical Selection)", () => 
 });
 
 describe("audioObjectKey", () => {
-  it("is a deterministic per-upload Supabase path (T6's persistSelection writes it)", () => {
-    const key = audioObjectKey("u1");
-    expect(key).toContain("u1");
-    // The key is a pure function of the uploadId:
-    expect(audioObjectKey("u1")).toBe(key);
-    expect(audioObjectKey("u2")).not.toBe(key);
+  it("matches the spec's key shape exactly (P1-1 R8 §2.3 step 1: temp-audio/AB12CD/m1/r1/u1/audio.mp3)", () => {
+    expect(
+      audioObjectKey({ roomId: "AB12CD", matchId: "m1", roundId: "r1", uploadId: "u1", ext: "mp3" }),
+    ).toBe("temp-audio/AB12CD/m1/r1/u1/audio.mp3");
+  });
+
+  it("is a pure function of the five ids (deterministic; no clock, no random)", () => {
+    const a = { roomId: "R", matchId: "M", roundId: "RD", uploadId: "U", ext: "webm" };
+    const key = audioObjectKey(a);
+    expect(audioObjectKey(a)).toBe(key);
+    expect(audioObjectKey({ ...a, uploadId: "U2" })).not.toBe(key);
+  });
+});
+
+describe("MAX_BEATMAP_INLINE_BYTES boundary (P2-8 R24 + P2-1 R25)", () => {
+  const enc = new TextEncoder();
+
+  it("case 1: exactly MAX_BEATMAP_INLINE_BYTES UTF-8 bytes is ACCEPTED", () => {
+    const s = "a".repeat(MAX_BEATMAP_INLINE_BYTES); // 1 byte/char
+    expect(enc.encode(s).length).toBe(MAX_BEATMAP_INLINE_BYTES);
+    expect(beatmapInlineUtf8Bytes(s) <= MAX_BEATMAP_INLINE_BYTES).toBe(true);
+  });
+
+  it("case 2: MAX_BEATMAP_INLINE_BYTES + 1 UTF-8 byte is REJECTED", () => {
+    const s = "a".repeat(MAX_BEATMAP_INLINE_BYTES + 1);
+    expect(beatmapInlineUtf8Bytes(s) > MAX_BEATMAP_INLINE_BYTES).toBe(true);
+  });
+
+  it("case 3: multi-byte UTF-8 chars — JS .length under the cap but UTF-8 bytes over it is REJECTED (bytes, not chars)", () => {
+    // '€' is U+20AC → 3 bytes in UTF-8. A char count well under the cap
+    // whose encoded byte length exceeds it:
+    const chars = Math.ceil(MAX_BEATMAP_INLINE_BYTES / 3) + 1;
+    const s = "€".repeat(chars);
+    expect(s.length < MAX_BEATMAP_INLINE_BYTES).toBe(true); // char count under
+    expect(beatmapInlineUtf8Bytes(s)).toBe(chars * 3); // 3 bytes per char
+    expect(beatmapInlineUtf8Bytes(s) > MAX_BEATMAP_INLINE_BYTES).toBe(true);
+  });
+
+  it("case 4: the rejection is a byte pre-filter — it decides BEFORE JSON.parse / hashing", () => {
+    // An oversized payload whose JSON content would be valid: the DO's
+    // pre-filter (this helper) rejects on the encoded byte length alone,
+    // so the parse/hash step is never reached. Probe with a string that
+    // fails ONLY on the cap (not on JSON shape):
+    const s = '"a"'.repeat(Math.ceil(MAX_BEATMAP_INLINE_BYTES / 2) + 1);
+    expect(beatmapInlineUtf8Bytes(s) > MAX_BEATMAP_INLINE_BYTES).toBe(true);
+    // …and the same-length valid JSON would be byte-accepted:
+    const ok = "x".repeat(MAX_BEATMAP_INLINE_BYTES);
+    expect(beatmapInlineUtf8Bytes(ok)).toBe(MAX_BEATMAP_INLINE_BYTES);
+    expect(beatmapInlineUtf8Bytes(ok) <= MAX_BEATMAP_INLINE_BYTES).toBe(true);
   });
 });

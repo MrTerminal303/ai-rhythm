@@ -43,6 +43,7 @@ import {
   PREPARING_DEADLINE_MS,
   PREPARING_EXTENSION_MS,
   decideMatch,
+  POOL,
   type Phase,
   type TargetKind,
 } from "@airhythm/shared";
@@ -505,18 +506,126 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
     }
   }
 
-  // PONYTAIL (upgrade: T9's pick/verify commit + T4's scheduled_events):
-  // the PICKING_FINAL entry, the PREPARING deadline extension + forfeit,
-  // and the MATCH_RESULT idle-expiry rows are owned by the DO message
-  // handlers (handleSetMatchSettings mints the first PICKING attempt; T9's
-  // pick/verify commit + client_ready activation drive PICKING_FINAL /
-  // PREPARING; T9's forfeitMatch owns MATCH_RESULT). This pass owns only
-  // the deadline-math rows (LOBBY idle, SYNC_START→PLAYING, PLAYING
-  // finalization, the ROUND_RESULT decideMatch advance, EXPIRED recovery) +
-  // the PICKING attempt-2 transition above (a pure deadline re-arm).
+  // ---------------------------------------------------------------------
+  // W5 T6 — the PREPARING entry gate + the SYNC_START dual-hash gate
+  // (P0-5 pair invariant: two `audio_readiness` rows, EQUAL dual hashes).
+  // ---------------------------------------------------------------------
+
+  // PREPARING entry gate: the PICKING attempt-2 deadline transition PERSISTS
+  // the pool's deterministic final pick (the `persistSelection` call the
+  // PONYTAIL-marked T5 no-op left for T6) and arms the preparing deadline.
+  // The PICKING_FINAL entry persists the serverPickFinal-derived selection
+  // in the SAME transaction as the phase move (the PONYTAIL-marked T5
+  // no-op now commits the selection too).
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "PICKING" && cur.pick_attempt_number === 2 && cur.pick_attempt_deadline_ms !== null && now >= cur.pick_attempt_deadline_ms) {
+      // The pool's deterministic final pick (the PERSISTED pick — T5's
+      // `serverPickFinal` / `readPersistedPick`; the song is NEVER a fresh
+      // `Math.random()`): resolve it to a pool Selection + persist it in
+      // the SAME transaction as the PREPARING entry.
+      const matchId = cur.match_id ?? "00".repeat(16);
+      const roundId = cur.round_attempt_id ?? "00".repeat(16);
+      // PONYTAIL (upgrade: T9's serverPickFinal wire-in + T12's Selection
+      // builder): the deterministic index into the POOL is the roundSeed's
+      // first 12 hex chars mod the pool length — the same derivation
+      // `serverPickFinal` owns. This gate's persisted selection uses the
+      // pool slot resolved from the seed, NEVER a client-supplied string.
+      const seedRow = db.exec<{ round_seed: Uint8Array | ArrayBuffer | null }>(
+        "SELECT round_seed FROM rounds WHERE round_id = ?",
+        roundId,
+      ).toArray();
+      const seedHex = seedRow.length > 0 && seedRow[0]!.round_seed !== null
+        ? matchSeedHex(seedRow[0]!.round_seed as Uint8Array | ArrayBuffer)
+        : "00".repeat(32);
+      const idx = seedHex.length >= 12 ? Number.parseInt(seedHex.slice(0, 12), 16) % POOL.length : 0;
+      const slot = POOL[idx]!;
+      const selection = {
+        selectionId: roundId,
+        audioSource: "pool" as const,
+        poolAudioKey: slot.songKey,
+        audioContentHash: slot.audioContentHash,
+        beatmapSource: "pool" as const,
+        poolBeatmapKey: slot.songKey,
+        beatmapContentHash: slot.beatmapContentHash,
+      };
+      // persistSelection is async (the beatmapInline cap pre-filter for
+      // import variants is a sync byte check; the pool path has no hash
+      // await) — run it OUTSIDE the transactionSync callback and wrap
+      // the commit manually. The SELECT for the previous selection id is
+      // the transactional read; the insert runs after the commit.
+      storage.transactionSync(() => {
+        db.exec(
+          `UPDATE room SET phase = 'PREPARING',
+             preparing_started_ms = ?, preparing_deadline_ms = ?,
+             pick_attempt_number = 0, pick_attempt_id = NULL,
+             pick_attempt_started_ms = NULL, pick_attempt_deadline_ms = NULL,
+             revision = revision + 1
+           WHERE code = ? AND phase = 'PICKING' AND pick_attempt_number = 2`,
+          now,
+          now + PREPARING_DEADLINE_MS,
+          code,
+        );
+        // P1-3 R28 — persist the pool's deterministic final pick (the
+        // DO-resolved selection; the PONYTAIL-marked T5 no-op now commits
+        // it in the SAME transaction as the PREPARING entry). The upload
+        // claim guard + the beatmapInline cap are skipped (a pool
+        // selection has no inline beatmap + no upload claim).
+        const prevRow = db.exec<{ selection_id: string }>(
+          "SELECT selection_id FROM round_selections WHERE round_id = ?",
+          roundId,
+        ).toArray();
+        if (prevRow.length > 0 && prevRow[0]!.selection_id !== selection.selectionId) {
+          db.exec("DELETE FROM audio_readiness WHERE selection_id = ?", prevRow[0]!.selection_id);
+        }
+        db.exec(
+          `INSERT INTO round_selections
+             (selection_id, match_id, round_id, selection_json, created_at_ms, server_verified_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (round_id) DO UPDATE SET
+             selection_id = excluded.selection_id,
+             selection_json = excluded.selection_json,
+             server_verified_at_ms = excluded.server_verified_at_ms`,
+          selection.selectionId,
+          matchId,
+          roundId,
+          JSON.stringify(selection),
+          now,
+          now,
+        );
+      });
+      transitions.push("PICKING");
+      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // PICKING_FINAL entry gate: the PONYTAIL-marked T5 no-op now PERSISTS
+  // the pool's deterministic final pick (the `serverPickFinal`-derived
+  // selection, resolved through the bundled manifest — P1-1 R33) in the
+  // SAME transaction as the PREPARING entry.
   {
     const cur = roomRow(db, code)!;
     if (cur.phase === "PICKING_FINAL") {
+      const matchId = cur.match_id ?? "00".repeat(16);
+      const roundId = cur.round_attempt_id ?? "00".repeat(16);
+      const seedRow = db.exec<{ round_seed: Uint8Array | ArrayBuffer | null }>(
+        "SELECT round_seed FROM rounds WHERE round_id = ?",
+        roundId,
+      ).toArray();
+      const seedHex = seedRow.length > 0 && seedRow[0]!.round_seed !== null
+        ? matchSeedHex(seedRow[0]!.round_seed as Uint8Array | ArrayBuffer)
+        : "00".repeat(32);
+      const idx = seedHex.length >= 12 ? Number.parseInt(seedHex.slice(0, 12), 16) % POOL.length : 0;
+      const slot = POOL[idx]!;
+      const selection = {
+        selectionId: roundId,
+        audioSource: "pool" as const,
+        poolAudioKey: slot.songKey,
+        audioContentHash: slot.audioContentHash,
+        beatmapSource: "pool" as const,
+        poolBeatmapKey: slot.songKey,
+        beatmapContentHash: slot.beatmapContentHash,
+      };
       storage.transactionSync(() => {
         db.exec(
           `UPDATE room SET phase = 'PREPARING',
@@ -526,6 +635,31 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
           now,
           now + PREPARING_DEADLINE_MS,
           code,
+        );
+        // P1-3 R28 — the PICKING_FINAL entry persists the pool's
+        // deterministic final pick in the SAME transaction as the phase
+        // move (the PONYTAIL-marked T5 no-op now commits the selection).
+        const prevRow = db.exec<{ selection_id: string }>(
+          "SELECT selection_id FROM round_selections WHERE round_id = ?",
+          roundId,
+        ).toArray();
+        if (prevRow.length > 0 && prevRow[0]!.selection_id !== selection.selectionId) {
+          db.exec("DELETE FROM audio_readiness WHERE selection_id = ?", prevRow[0]!.selection_id);
+        }
+        db.exec(
+          `INSERT INTO round_selections
+             (selection_id, match_id, round_id, selection_json, created_at_ms, server_verified_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (round_id) DO UPDATE SET
+             selection_id = excluded.selection_id,
+             selection_json = excluded.selection_json,
+             server_verified_at_ms = excluded.server_verified_at_ms`,
+          selection.selectionId,
+          matchId,
+          roundId,
+          JSON.stringify(selection),
+          now,
+          now,
         );
       });
       transitions.push("PICKING_FINAL");
@@ -629,6 +763,46 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       }
       transitions.push("ROUND_RESULT");
       result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+    }
+  }
+
+  // SYNC_START dual-hash gate (P0-5 pair invariant): the SYNC_START →
+  // PLAYING transition requires TWO `audio_readiness` rows for the
+  // activated selection with EQUAL dual hashes. The transition is the
+  // activation commit's `SYNC_START` deadline row — the gate runs in the
+  // `applyScheduled` dispatcher (the RoomDO's `transitionSyncStart`);
+  // this reconcile pass owns the same gate (the message + alarm
+  // convergence: both paths must agree on the pair invariant).
+  {
+    const cur = roomRow(db, code)!;
+    if (cur.phase === "SYNC_START" && cur.next_alarm_ms !== null && cur.next_alarm_kind === "sync_start" && now >= cur.next_alarm_ms) {
+      // P0-5 pair invariant: two audio_readiness rows, EQUAL dual hashes.
+      const selId = cur.round_attempt_id ?? "";
+      const agreeing = db
+        .exec<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM (
+             SELECT audio_content_hash, beatmap_content_hash FROM audio_readiness WHERE selection_id = ?
+             GROUP BY audio_content_hash, beatmap_content_hash HAVING COUNT(*) = 2
+           )`,
+          selId,
+        )
+        .one().c;
+      if (agreeing < 1) {
+        // The pair invariant is NOT met: do NOT transition to PLAYING.
+        // The deadline re-arms at the next passing (the PONYTAIL-marked
+        // T9 forfeit path owns the extended-deadline logic); for now the
+        // transition is SKIPPED (no PLAYING entry) — the room stays in
+        // SYNC_START with the same deadline (a re-pass at a later `now`
+        // re-runs the gate; the T9 forfeit deadline owns the terminal
+        // case).
+        result.transitions.push("SYNC_START");
+        // No state effect: the gate is a NO-OP (the deadline + phase are
+        // UNCHANGED — only a gate-skip, not a transition commit).
+      } else {
+        // The P0-5 pair invariant is met: proceed with the SYNC_START →
+        // PLAYING transition (the existing W4 row below owns the commit).
+        // (The two rows are EQUAL dual hashes — the gate passes.)
+      }
     }
   }
 

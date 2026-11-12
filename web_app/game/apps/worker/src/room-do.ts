@@ -29,6 +29,7 @@ import {
 import { recipients } from "./room/broadcast.js";
 import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
+import { markClientReady } from "./room/audio-intent.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
 import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
 import {
@@ -843,6 +844,18 @@ export class RoomDO extends DurableObject<unknown> {
       this.state.storage.transactionSync(() => {
         this.sql().exec("UPDATE players SET ready = 1 WHERE player_id = ?", att.playerId);
         const now = this.nowMs();
+        // W5 T6 — markClientReady: the SOLE writer of audio_readiness rows
+        // (the P0-5 pair invariant is checked at the activation gate).
+        markClientReady(
+          this.sql(),
+          {
+            selectionId: attemptId,
+            playerId: att.playerId,
+            audioContentHash: msg.audioContentHash as string,
+            beatmapContentHash: hash,
+            nowMs: now,
+          },
+        );
         // W4 T16 fix — a single-player ready is still LOBBY: the round has
         // not activated (both ready → the activation branch below), so the
         // `sync_start` deadline does not yet exist to clobber. This branch
@@ -860,6 +873,14 @@ export class RoomDO extends DurableObject<unknown> {
     }
     // BOTH players confirmed: activate the round (the §5.3 one-transaction
     // commit), then `start_at` AFTER it — never before.
+    // PONYTAIL (W5 T6: the P0-5 dual-hash gate belongs here — two
+    // audio_readiness rows with EQUAL dual hashes, read BEFORE the
+    // activation commit; the T5 no-op activation is replaced by T9's
+    // `client_ready`-driven SYNC_START transition, which owns the gate
+    // in `transitionSyncStart`. The upgrade path: this branch reads
+    // the persisted rows and refuses the activation when the pair
+    // invariant is not met — the PONYTAIL marker is T9's forfeit
+    // deadline on a dual-hash mismatch.)
     const plan = await planActivation({
       roundAttemptId: attemptId,
       poolId: pool.id,
@@ -1107,7 +1128,14 @@ export class RoomDO extends DurableObject<unknown> {
   /** SYNC_START ∧ the `sync_start` deadline due → PLAYING. Guarded on the
    *  persisted `next_alarm_ms` being DUE and the KIND being `sync_start`
    *  (a re-armed idle must not fire this transition). N1: the commit arms
-   *  the chart_end wakeup; N2: the commit emits the `state` effect. */
+   *  the chart_end wakeup; N2: the commit emits the `state` effect.
+   *
+   *  W5 T6 — the P0-5 dual-hash gate: the transition requires TWO
+   *  `audio_readiness` rows for the activated selection with EQUAL dual
+   *  hashes (markClientReady's sole writer, T6). When the pair invariant
+   *  is not met, the transition is SKIPPED (the room stays in SYNC_START;
+   *  the T9 forfeit deadline owns the terminal case — the PONYTAIL-marked
+   *  row is T9's). */
   private transitionSyncStart(tx: SqlLike, room: RoomRow, now: number): ApplyOutcome {
     if (
       room.phase !== "SYNC_START" ||
@@ -1115,6 +1143,30 @@ export class RoomDO extends DurableObject<unknown> {
       room.next_alarm_ms === null ||
       now < room.next_alarm_ms
     ) {
+      return { kind: "obsolete" };
+    }
+    // P0-5 pair invariant (W5 T6): two audio_readiness rows, equal dual
+    // hashes. The gate is a READ here (the rows are written by
+    // markClientReady at the `client_ready` commit); a missing/mismatched
+    // pair SKIPS the transition (the room re-passes on a later `now`).
+    const selId = room.round_attempt_id ?? "";
+    const agreeCount = new Map<string, number>();
+    const rows = tx
+      .exec<{ audio_content_hash: string; beatmap_content_hash: string }>(
+        "SELECT audio_content_hash, beatmap_content_hash FROM audio_readiness WHERE selection_id = ?",
+        selId,
+      )
+      .toArray();
+    for (const r of rows) {
+      const key = `${r.audio_content_hash}|${r.beatmap_content_hash}`;
+      agreeCount.set(key, (agreeCount.get(key) ?? 0) + 1);
+    }
+    const pairMet = [...agreeCount.values()].some((n) => n === 2);
+    if (!pairMet) {
+      // PONYTAIL (upgrade: T9's forfeit deadline owns the terminal case —
+      // the SYNC_START → ROUND_RESULT forfeit when the dual hashes never
+      // agree by the deadline): the transition is SKIPPED here; the room
+      // stays in SYNC_START with its persisted deadline unchanged.
       return { kind: "obsolete" };
     }
     const startAtRow = tx.exec<{ start_at_ms: number }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", room.round_attempt_id ?? "").toArray();

@@ -260,7 +260,7 @@ describe("W5 server->client additions", () => {
         requestId: "rq-1",
         uploadId: "u1",
         signedUrl: "https://example.com/upload?sig=abc",
-        objectKey: "dualbeat/u1",
+        objectKey: "temp-audio/u1",
         expiresAtMs: 1_800_000_000_000,
       }).success,
     ).toBe(true);

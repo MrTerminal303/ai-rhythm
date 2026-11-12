@@ -141,6 +141,51 @@ const ROUND_SELECTIONS_DDL = `CREATE TABLE IF NOT EXISTS round_selections (
 const ROUND_SELECTIONS_INDEX = `CREATE UNIQUE INDEX IF NOT EXISTS round_selections_round
   ON round_selections(round_id)`;
 
+// W5 T6 — the audio_intents table (the P1-2 R21 four-state lifecycle:
+// 'open' → 'verified' → 'committed' | 'orphaned'). The verified_* columns
+// carry P1-4 R24/R25's all-or-nothing CHECK (a verified/committed row MUST
+// have all five values; an open row MUST have none; orphaned may have
+// either all or none). The `audio_intents_one_open_per_player` partial
+// unique index enforces the "at most one open intent per (room, match,
+// player)" slot limit while verified/committed/orphaned rows coexist.
+const AUDIO_INTENTS_DDL = `CREATE TABLE IF NOT EXISTS audio_intents (
+  upload_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, match_id TEXT NOT NULL,
+  round_id TEXT NOT NULL, player_id TEXT NOT NULL, object_key TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','verified','orphaned','committed')),
+  created_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL,
+  verified_sha256 TEXT NULL
+    CHECK (
+      verified_sha256 IS NULL OR (
+        length(verified_sha256) = 64
+        AND verified_sha256 = lower(verified_sha256)
+        AND verified_sha256 NOT GLOB '*[^0-9a-f]*'
+      )
+    ),
+  verified_duration_ms INTEGER NULL
+    CHECK (verified_duration_ms > 0 AND verified_duration_ms <= 360_000),
+  verified_codec TEXT NULL
+    CHECK (verified_codec IN ('mp3','ogg','webm-audio')),
+  verified_sample_rate INTEGER NULL
+    CHECK (verified_sample_rate IN (44100, 48000, 96000)),
+  verified_channels INTEGER NULL
+    CHECK (verified_channels IN (1, 2, 6)),
+  CHECK (
+    (status = 'open'    AND verified_sha256 IS NULL AND verified_duration_ms IS NULL AND verified_codec IS NULL AND verified_sample_rate IS NULL AND verified_channels IS NULL)
+    OR (status IN ('verified','committed') AND verified_sha256 IS NOT NULL AND verified_duration_ms IS NOT NULL AND verified_codec IS NOT NULL AND verified_sample_rate IS NOT NULL AND verified_channels IS NOT NULL)
+    OR (status = 'orphaned' AND (
+        (verified_sha256 IS NULL AND verified_duration_ms IS NULL AND verified_codec IS NULL AND verified_sample_rate IS NULL AND verified_channels IS NULL)
+        OR (verified_sha256 IS NOT NULL AND verified_duration_ms IS NOT NULL AND verified_codec IS NOT NULL AND verified_sample_rate IS NOT NULL AND verified_channels IS NOT NULL)))
+  )
+) STRICT`;
+
+const AUDIO_INTENTS_ROUND_INDEX = `CREATE INDEX IF NOT EXISTS audio_intents_round ON audio_intents(round_id, status)`;
+
+// P1-1 R39 — PARTIAL unique index: the "at most one open intent per
+// (room, match, player)" slot limit; verified/committed/orphaned rows
+// coexist freely.
+const AUDIO_INTENTS_OPEN_INDEX = `CREATE UNIQUE INDEX IF NOT EXISTS audio_intents_one_open_per_player
+  ON audio_intents(room_id, match_id, player_id) WHERE status = 'open'`;
+
 // The W4 DDL (as shipped in the W4 T6 schema — `user_version` is NEVER
 // stamped by W4, so a deployed W4 DO database is always at version 0). The
 // room table carries the W4 5-value phase CHECK.
@@ -255,6 +300,9 @@ export const DDL: readonly string[] = [
   VISIBILITY_EPISODES_DDL,
   ROUND_SELECTIONS_DDL,
   ROUND_SELECTIONS_INDEX,
+  AUDIO_INTENTS_DDL,
+  AUDIO_INTENTS_ROUND_INDEX,
+  AUDIO_INTENTS_OPEN_INDEX,
 ];
 
 /** The W4 room DDL (the rebuild source for the migration — the W4 5-value
@@ -274,6 +322,9 @@ export const W5_FRESH_ADDITIONS: readonly string[] = [
   VISIBILITY_EPISODES_DDL,
   ROUND_SELECTIONS_DDL,
   ROUND_SELECTIONS_INDEX,
+  AUDIO_INTENTS_DDL,
+  AUDIO_INTENTS_ROUND_INDEX,
+  AUDIO_INTENTS_OPEN_INDEX,
 ];
 
 export const SCHEDULED_EVENTS_DDL_EXPORT = SCHEDULED_EVENTS_DDL;
@@ -282,6 +333,9 @@ export const AUDIO_READINESS_DDL_EXPORT = AUDIO_READINESS_DDL;
 export const VISIBILITY_EPISODES_DDL_EXPORT = VISIBILITY_EPISODES_DDL;
 export const ROUND_SELECTIONS_DDL_EXPORT = ROUND_SELECTIONS_DDL;
 export const ROUND_SELECTIONS_INDEX_EXPORT = ROUND_SELECTIONS_INDEX;
+export const AUDIO_INTENTS_DDL_EXPORT = AUDIO_INTENTS_DDL;
+export const AUDIO_INTENTS_ROUND_INDEX_EXPORT = AUDIO_INTENTS_ROUND_INDEX;
+export const AUDIO_INTENTS_OPEN_INDEX_EXPORT = AUDIO_INTENTS_OPEN_INDEX;
 
 // ---------------------------------------------------------------------------
 // The W4→W5 migration (P0-1 — driven by DETECTED SCHEMA STATE, never an

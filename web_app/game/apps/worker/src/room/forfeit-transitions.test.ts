@@ -87,13 +87,19 @@ describe("forfeit-transitions — a pre-start forfeit's deadline", () => {
       beatmapContentHash: slot.contentHash,
       audioContentHash: slot.contentHash,
     });
-    await send(doer, guest, {
+    // I4 (W5 T6): the FIRST mismatch re-sends the authoritative content; a
+    // SECOND mismatch from the SAME player is the forfeit trigger.
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
       audioContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
-    });
+    };
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     // The forfeit: NO rounds row was ever written (the round never
     // activated) — the deadline is the COMMIT instant alone.
     const row = h.sql.exec<{ phase: string; result_created_ms: number; next_alarm_ms: number; next_alarm_kind: string }>(
@@ -156,13 +162,19 @@ describe("forfeit-transitions — a pre-start forfeit's deadline", () => {
     await send(doer, host, { type: "client_ready", selectionId: sel1, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     // The GUEST never confirms: the host's cancellation is §5.9a case 2/3
     // (the selection is invalidated; no round_result).
-    await send(doer, guest, {
+    // I4 (W5 T6): the FIRST mismatch re-sends the authoritative content; a
+    // SECOND mismatch from the SAME player is the forfeit trigger.
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel1,
       songKey: slot.songKey,
       beatmapContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
       audioContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
-    });
+    };
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     // The GUEST mismatched while the HOST matched → §5.9a case 1: ONE
     // persisted round_result (the winner is the matched opponent), the
     // selection CLEARED with the result's retention… the re-match path is

@@ -10,7 +10,7 @@
 // pre-filter. The four required boundary cases are pinned here.
 
 import { describe, expect, it } from "vitest";
-import { MAX_BEATMAP_INLINE_BYTES, beatmapInlineUtf8Bytes } from "@airhythm/shared";
+import { MAX_BEATMAP_INLINE_BYTES, beatmapInlineUtf8Bytes, POOL } from "@airhythm/shared";
 import type { Selection } from "@airhythm/shared";
 import { makeState } from "../test-harness.js";
 import {
@@ -29,18 +29,20 @@ import { scheduleEvent } from "./scheduler.js";
 type Harness = ReturnType<typeof makeState>;
 
 function selPoolPool(): Selection {
+  const slot = POOL[0]!;
   return {
     selectionId: "sel-pp",
     audioSource: "pool",
-    poolAudioKey: "file:w4-short",
-    audioContentHash: "aa".repeat(32),
+    poolAudioKey: slot.songKey,
+    audioContentHash: slot.audioContentHash,
     beatmapSource: "pool",
-    poolBeatmapKey: "file:w4-short",
-    beatmapContentHash: "bb".repeat(32),
+    poolBeatmapKey: slot.songKey,
+    beatmapContentHash: slot.beatmapContentHash,
   };
 }
 
 function selUploadPool(): Selection {
+  const slot = POOL[0]!;
   return {
     selectionId: "sel-up",
     audioSource: "upload",
@@ -49,8 +51,8 @@ function selUploadPool(): Selection {
     audioContentHash: "cc".repeat(32),
     audioMetadata: { durationMs: 1000, codec: "mp3", sampleRate: 44100, channels: 1 },
     beatmapSource: "pool",
-    poolBeatmapKey: "file:w4-short",
-    beatmapContentHash: "bb".repeat(32),
+    poolBeatmapKey: slot.songKey,
+    beatmapContentHash: slot.beatmapContentHash,
   };
 }
 

@@ -218,11 +218,6 @@ export function audioObjectKey(a: {
   return `temp-audio/${a.roomId}/${a.matchId}/${a.roundId}/${a.uploadId}/audio.${a.ext}`;
 }
 
-/** The Selection's stable identity key: the selectionId. */
-export function selectionKeyOf(s: Selection): string {
-  return s.selectionId;
-}
-
 /** W5 T6 (P2-8 R24 / P2-1 R25) — the `beatmapInline` byte cap, measured in
  *  UTF-8 BYTES (TextEncoder), never the JS string `.length`: a multi-byte
  *  string whose char count is under the cap can still exceed it. The DO
@@ -233,8 +228,13 @@ export function beatmapInlineUtf8Bytes(s: string): number {
 }
 
 /** W5 T6 — the post-cap structural checks on a canonical beatmap (P2-8 R24:
- *  run AFTER the byte pre-filter). Throws when violated. */
-const MAX_NOTES = 10_000; // P2-8 R24 — mirrors packages/beatmap-formats's osu-import bound
+ *  run AFTER the byte pre-filter). Throws when violated.
+ *  P2-8 R24 — mirrors packages/beatmap-formats's osu-import MAX_NOTES /
+ *  MAX_TIMING_POINTS bounds. This is the SINGLE source of the structural
+ *  check (the DO's pre-parse structural stage; the byte cap above is the
+ *  pre-filter). */
+const MAX_NOTES = 10_000;
+const MAX_TIMING_POINTS = 10_000;
 export function validateImportedBeatmap(inline: string): void {
   let parsed: unknown;
   try {
@@ -245,7 +245,7 @@ export function validateImportedBeatmap(inline: string): void {
   const notes = Array.isArray((parsed as { notes?: unknown }).notes) ? (parsed as { notes: unknown[] }).notes : [];
   if (notes.length > MAX_NOTES) throw new Error(`beatmap too many notes (limit ${MAX_NOTES})`);
   const timing = Array.isArray((parsed as { timing?: unknown }).timing) ? (parsed as { timing: unknown[] }).timing : [];
-  if (timing.length > MAX_NOTES) throw new Error(`beatmap too many timing points (limit ${MAX_NOTES})`);
+  if (timing.length > MAX_TIMING_POINTS) throw new Error(`beatmap too many timing points (limit ${MAX_TIMING_POINTS})`);
 }
 
 export { MAX_BEATMAP_INLINE_BYTES };

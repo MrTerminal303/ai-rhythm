@@ -6,6 +6,7 @@
 // `idFromName()`); the harness fills it via `makeState({ code })`. The DO's
 // routes are the REWRITTEN paths the Worker forwards: POST /create, GET /ws.
 import { describe, expect, it } from "vitest";
+import { poolSlot } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./room/attachment.js";
 import { RoomDO } from "./room-do.js";
 import { makeState } from "./test-harness.js";
@@ -417,6 +418,74 @@ describe("W5 T4 — the restart path (Step 7)", () => {
     expect(r.status).toBe("pending");
     expect(r.due_ms).toBeGreaterThanOrEqual(Date.now() - 1000);
     void doer;
+    h.sql.close();
+  });
+});
+
+// I4 — hash-mismatch re-send / second-mismatch forfeit detection path
+// (G0(a) companion; the terminal ROUND_RESULT commit is T9's, but the
+// detection lives here). Drives the real join → set_settings →
+// client_ready flow so the room's `generation` + `selected_content_hash`
+// are set (the §5.9a mismatch predicate needs them).
+describe("W5 T6 — hash-mismatch detection (I4)", () => {
+  async function seedRoomWithSelection(): Promise<{ h: Harness; doer: RoomDO; host: TestSocket; guest: TestSocket; sel: string; slot: { songKey: string; contentHash: string } }> {
+    const { h, doer } = await create();
+    const host = openSocket(h, doer);
+    const guest = openSocket(h, doer);
+    await send(doer, host, { type: "join", displayName: "Host" });
+    await send(doer, guest, { type: "join", displayName: "Guest" });
+    await send(doer, host, { type: "set_settings", poolId: "short" });
+    const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+    const slot = poolSlot("short")!;
+    return { h, doer, host, guest, sel, slot };
+  }
+
+  it("a FIRST hash mismatch from a player re-sends the authoritative content (no error frame, no close)", async () => {
+    const { h, doer, host, guest, sel, slot } = await seedRoomWithSelection();
+    // guest's FIRST mismatch (wrong beatmapContentHash):
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: "00".repeat(32),
+      audioContentHash: slot.contentHash,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const framesGuest = frames(guest);
+    // First mismatch → the authoritative content is re-sent (a `state`
+    // frame to the recipients); NO error frame + NO close on the first
+    // mismatch:
+    expect(framesGuest.some((f) => f.type === "state")).toBe(true);
+    expect(framesGuest.some((f) => f.type === "error")).toBe(false);
+    expect(guest.closed).toBe(false);
+    h.sql.close();
+  });
+
+  it("a SECOND mismatch from the SAME player triggers the forfeit path (T9's commit)", async () => {
+    const { h, doer, host, guest, sel, slot } = await seedRoomWithSelection();
+    // First mismatch → re-send (no error):
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: "00".repeat(32),
+      audioContentHash: slot.contentHash,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // Second mismatch from the SAME player → the forfeit path:
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: "00".repeat(32),
+      audioContentHash: slot.contentHash,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const framesGuest = frames(guest);
+    // The second mismatch carries the error frame (the §5.9a forfeit path):
+    expect(framesGuest.some((f) => f.type === "error" && f.code === "hash_mismatch")).toBe(true);
+    // The socket is closed on the second mismatch:
+    expect(guest.closed).toBe(true);
     h.sql.close();
   });
 });

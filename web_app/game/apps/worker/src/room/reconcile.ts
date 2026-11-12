@@ -48,6 +48,7 @@ import {
   type TargetKind,
 } from "@airhythm/shared";
 import { deriveDeadlines, matchSeedHex, W5_ROOM_DEFAULTS, type SqlLike } from "./schema.js";
+import { findPoolSlot, serverPickFinal } from "./match-flow.js";
 import type { RoomRow } from "./schema.js";
 import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
@@ -307,9 +308,28 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   {
     const cur = roomRow(db, code)!;
     if (cur.phase === "SYNC_START" && cur.next_alarm_ms !== null && cur.next_alarm_kind === "sync_start" && now >= cur.next_alarm_ms) {
-      const startAtRow = db.exec<{ start_at_ms: number }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", cur.round_attempt_id ?? "").toArray();
+      const selId = cur.round_attempt_id ?? "";
+      const startAtRow = db.exec<{ start_at_ms: number }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", selId).toArray();
       const startMs = startAtRow.length > 0 ? startAtRow[0]!.start_at_ms : cur.next_alarm_ms!;
       storage.transactionSync(() => {
+        // G0(a) — P0-5 pair invariant: the SYNC_START → PLAYING transition
+        // requires TWO `audio_readiness` rows for the activated selection
+        // with EQUAL `audio_content_hash` + `beatmap_content_hash`. The gate
+        // reads INSIDE the same transaction as the phase UPDATE, so the
+        // check and the commit are atomic (no TOCTOU between the read and
+        // the phase move). A missing/mismatched pair → NO phase move: the
+        // room stays in SYNC_START with its persisted deadline unchanged
+        // (the T9 forfeit deadline owns the terminal case — PONYTAIL-marked).
+        const agree = db
+          .exec<{ c: number }>(
+            `SELECT COUNT(*) AS c FROM (
+               SELECT audio_content_hash, beatmap_content_hash FROM audio_readiness WHERE selection_id = ?
+               GROUP BY audio_content_hash, beatmap_content_hash HAVING COUNT(*) = 2
+             )`,
+            selId,
+          )
+          .one().c;
+        if (agree < 1) return; // the gate FAILS → no phase move
         db.exec(
           "UPDATE room SET phase = 'PLAYING', next_alarm_ms = ?, next_alarm_kind = 'chart_end', revision = revision + 1 WHERE code = ? AND phase = 'SYNC_START'",
           startMs,
@@ -528,18 +548,22 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
       // PONYTAIL (upgrade: T9's serverPickFinal wire-in + T12's Selection
       // builder): the deterministic index into the POOL is the roundSeed's
-      // first 12 hex chars mod the pool length — the same derivation
-      // `serverPickFinal` owns. This gate's persisted selection uses the
-      // pool slot resolved from the seed, NEVER a client-supplied string.
-      const seedRow = db.exec<{ round_seed: Uint8Array | ArrayBuffer | null }>(
-        "SELECT round_seed FROM rounds WHERE round_id = ?",
-        roundId,
-      ).toArray();
-      const seedHex = seedRow.length > 0 && seedRow[0]!.round_seed !== null
-        ? matchSeedHex(seedRow[0]!.round_seed as Uint8Array | ArrayBuffer)
-        : "00".repeat(32);
-      const idx = seedHex.length >= 12 ? Number.parseInt(seedHex.slice(0, 12), 16) % POOL.length : 0;
-      const slot = POOL[idx]!;
+      // M4 — call `match-flow.ts`'s export (the ONLY owner of the pick math);
+      // the index math is NOT inlined here.
+      const pick = await serverPickFinal({
+        matchSeedHex: matchSeedHex(cur.match_seed),
+        roundNumber: 1,
+        alreadyPlayedSongKeys: [],
+        pool: POOL,
+      });
+      const slot = findPoolSlot(pick.songKey);
+      if (slot === undefined) {
+        // An unknown pool key is REJECTED (P1-1 R33): the pick is not
+        // persisted, the room stays in PICKING.
+        transitions.push("PICKING");
+        result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+        return result;
+      }
       const selection = {
         selectionId: roundId,
         audioSource: "pool" as const,
@@ -608,15 +632,22 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
     if (cur.phase === "PICKING_FINAL") {
       const matchId = cur.match_id ?? "00".repeat(16);
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
-      const seedRow = db.exec<{ round_seed: Uint8Array | ArrayBuffer | null }>(
-        "SELECT round_seed FROM rounds WHERE round_id = ?",
-        roundId,
-      ).toArray();
-      const seedHex = seedRow.length > 0 && seedRow[0]!.round_seed !== null
-        ? matchSeedHex(seedRow[0]!.round_seed as Uint8Array | ArrayBuffer)
-        : "00".repeat(32);
-      const idx = seedHex.length >= 12 ? Number.parseInt(seedHex.slice(0, 12), 16) % POOL.length : 0;
-      const slot = POOL[idx]!;
+      // M4 — call `match-flow.ts`'s export (the ONLY owner of the pick math);
+      // the index math is NOT inlined here.
+      const pick = await serverPickFinal({
+        matchSeedHex: matchSeedHex(cur.match_seed),
+        roundNumber: 1,
+        alreadyPlayedSongKeys: [],
+        pool: POOL,
+      });
+      const slot = findPoolSlot(pick.songKey);
+      if (slot === undefined) {
+        // An unknown pool key is REJECTED (P1-1 R33): the pick is not
+        // persisted, the room stays in PICKING_FINAL.
+        transitions.push("PICKING_FINAL");
+        result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
+        return result;
+      }
       const selection = {
         selectionId: roundId,
         audioSource: "pool" as const,
@@ -763,46 +794,6 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       }
       transitions.push("ROUND_RESULT");
       result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
-    }
-  }
-
-  // SYNC_START dual-hash gate (P0-5 pair invariant): the SYNC_START →
-  // PLAYING transition requires TWO `audio_readiness` rows for the
-  // activated selection with EQUAL dual hashes. The transition is the
-  // activation commit's `SYNC_START` deadline row — the gate runs in the
-  // `applyScheduled` dispatcher (the RoomDO's `transitionSyncStart`);
-  // this reconcile pass owns the same gate (the message + alarm
-  // convergence: both paths must agree on the pair invariant).
-  {
-    const cur = roomRow(db, code)!;
-    if (cur.phase === "SYNC_START" && cur.next_alarm_ms !== null && cur.next_alarm_kind === "sync_start" && now >= cur.next_alarm_ms) {
-      // P0-5 pair invariant: two audio_readiness rows, EQUAL dual hashes.
-      const selId = cur.round_attempt_id ?? "";
-      const agreeing = db
-        .exec<{ c: number }>(
-          `SELECT COUNT(*) AS c FROM (
-             SELECT audio_content_hash, beatmap_content_hash FROM audio_readiness WHERE selection_id = ?
-             GROUP BY audio_content_hash, beatmap_content_hash HAVING COUNT(*) = 2
-           )`,
-          selId,
-        )
-        .one().c;
-      if (agreeing < 1) {
-        // The pair invariant is NOT met: do NOT transition to PLAYING.
-        // The deadline re-arms at the next passing (the PONYTAIL-marked
-        // T9 forfeit path owns the extended-deadline logic); for now the
-        // transition is SKIPPED (no PLAYING entry) — the room stays in
-        // SYNC_START with the same deadline (a re-pass at a later `now`
-        // re-runs the gate; the T9 forfeit deadline owns the terminal
-        // case).
-        result.transitions.push("SYNC_START");
-        // No state effect: the gate is a NO-OP (the deadline + phase are
-        // UNCHANGED — only a gate-skip, not a transition commit).
-      } else {
-        // The P0-5 pair invariant is met: proceed with the SYNC_START →
-        // PLAYING transition (the existing W4 row below owns the commit).
-        // (The two rows are EQUAL dual hashes — the gate passes.)
-      }
     }
   }
 

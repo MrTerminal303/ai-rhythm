@@ -116,6 +116,12 @@ export class RoomDO extends DurableObject<unknown> {
    *  a session-scoped bound; the entry drops on close. */
   private readonly rejections = new Map<string, number>();
 
+  /** I4 — the hash-mismatch detection: the player ids that have hit a
+   *  `client_ready` hash mismatch (the FIRST mismatch re-sends the
+   *  authoritative content; a SECOND from the same player is the forfeit
+   *  trigger). Per-DO-instance (the DO is the session boundary). */
+  private readonly hashMismatchSeen = new Set<string>();
+
   /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
   private rejectFrame(socket: FakeSocketLike, code: "bad_batch" | "unknown_type"): void {
     const n = (this.rejections.get(socket.id) ?? 0) + 1;
@@ -824,8 +830,26 @@ export class RoomDO extends DurableObject<unknown> {
     }
     const pool = poolSlot(room.selected_pool_id ?? "");
     if (pool === undefined || songKey !== pool.songKey || room.selected_content_hash === null || hash !== room.selected_content_hash) {
-      // Hash mismatch: the §5.9a three-case table.
-      await this.handleHashMismatch(att, room);
+      // I4 — the hash-mismatch detection: the FIRST mismatch from a player
+      // is recorded (the DO re-sends the authoritative content via the
+      // §5.9a state frame); a SECOND mismatch from the SAME player is the
+      // forfeit trigger. The terminal ROUND_RESULT forfeit commit is
+      // PONYTAIL-marked as T9's — this detection is T6's.
+      const first = !this.hashMismatchSeen.has(att.playerId);
+      this.hashMismatchSeen.add(att.playerId);
+      if (!first) {
+        // Second mismatch from the SAME player → the forfeit path (the
+        // §5.9a case-1 table: the opponent already matched → the
+        // mismatcher forfeits). The commit is T9's; the DETECTION is here.
+        await this.handleHashMismatch(att, room);
+        return;
+      }
+      // First mismatch: re-send the authoritative content once. The
+      // `state` frame (the authoritative snapshot) is re-broadcast; the
+      // client re-parses the pool entry + retries. The error frame + close
+      // are NOT sent on the first mismatch (the client gets a chance to
+      // correct itself).
+      this.broadcastState();
       return;
     }
     // Idempotent repeat: the same player's ready for the same round re-broadcasts

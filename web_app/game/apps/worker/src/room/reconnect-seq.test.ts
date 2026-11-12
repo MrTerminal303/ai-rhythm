@@ -142,13 +142,17 @@ describe("reconnect-seq — expectedSeq is the persisted next seq, and seq_gap a
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
     // Case 3 (no opponent matched): the host's own wrong hash cancels.
-    await send(doer, host, {
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0".repeat(64),
       audioContentHash: "0".repeat(64),
-    });
+    };
+    await send(doer, host, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, host, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     expect(h.sql.exec<{ round_attempt_id: string | null }>("SELECT round_attempt_id FROM room").one().round_attempt_id).toBeNull();
     // The next selection: a fresh attempt, never activated → seq 1.
     await send(doer, host, { type: "set_settings", poolId: "short" });

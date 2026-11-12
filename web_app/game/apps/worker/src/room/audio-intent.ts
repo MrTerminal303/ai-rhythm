@@ -16,36 +16,12 @@ import {
   MAX_BEATMAP_INLINE_BYTES,
   audioObjectKey,
   beatmapInlineUtf8Bytes,
+  findPoolSlotBySongKey,
+  validateImportedBeatmap,
   type Selection,
 } from "@airhythm/shared";
 import { scheduleEvent } from "./scheduler.js";
 import type { SqlLike } from "./schema.js";
-
-/** P2-8 R24 — the POST-byte-cap structural check on an imported beatmap
- *  (run AFTER `beatmapInlineUtf8Bytes`'s pre-filter): the notes / timing
- *  point bound (P0-2: mirrors packages/beatmap-formats's osu-import MAX_
- *  NOTES / MAX_TIMING_POINTS — module-private there; the DO's own inline
- *  structural check lives here, NOT in the T12 import pipeline). The cap
- *  rejection (below) and this structural rejection are DISTINCT stages. */
-const MAX_NOTES = 10_000;
-const MAX_TIMING_POINTS = 10_000;
-
-/** P2-8 R24 — the POST-byte-cap structural check on an imported beatmap
- *  (run AFTER `beatmapInlineUtf8Bytes`'s pre-filter): the notes / timing
- *  point bound. A parse failure is a structural rejection — distinct from
- *  the cap rejection. Throws when violated. */
-export function validateImportedBeatmap(inline: string): void {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(inline);
-  } catch {
-    throw new Error("invalid_beatmap_json");
-  }
-  const notes = Array.isArray((parsed as { notes?: unknown }).notes) ? (parsed as { notes: unknown[] }).notes : [];
-  if (notes.length > MAX_NOTES) throw new Error(`beatmap too many notes (limit ${MAX_NOTES})`);
-  const timing = Array.isArray((parsed as { timing?: unknown }).timing) ? (parsed as { timing: unknown[] }).timing : [];
-  if (timing.length > MAX_TIMING_POINTS) throw new Error(`beatmap too many timing points (limit ${MAX_TIMING_POINTS})`);
-}
 
 /** P1-2 R21 — the four-state lifecycle (the pre-R21 'uploaded' state +
  *  `markUploaded` are REMOVED: `uploaded` was written and read in the SAME
@@ -78,10 +54,6 @@ const AUDIO_MAX_OPEN_INTENTS = 1;
 // P1-2 R25 — the intent's TTL: 24 h from creation (the abandoned-object
 // retention; T10's nightly sweep is the primary cleanup trigger).
 const AUDIO_RETENTION_ABANDONED_MS = 24 * 3_600_000;
-
-function nowMs(): number {
-  return Date.now();
-}
 
 /** Read an intent row by uploadId; `null` when absent. */
 export function getAudioIntent(tx: SqlLike, uploadId: string): AudioIntent | null {
@@ -372,6 +344,30 @@ export async function persistSelection(
     }
   }
 
+  // I1 — pool-manifest negatives (P1-1 R24 + P1-1 R33): the DO validates the
+  // selected pool keys + hashes against the AUTHORITATIVE bundled pool
+  // manifest before persisting. An unknown key → REJECTED; a hash that differs
+  // from the manifest → REJECTED (a client-supplied hash is NEVER trusted —
+  // the manifest is the authority).
+  if (sel.audioSource === "pool" && sel.poolAudioKey) {
+    const slot = findPoolSlotBySongKey(sel.poolAudioKey);
+    if (slot === undefined) {
+      throw new Error(`unknown pool audio key '${sel.poolAudioKey}' (the bundled manifest is the authority, P1-1 R33)`);
+    }
+    if (sel.audioContentHash !== slot.audioContentHash) {
+      throw new Error(`pool audio hash mismatch for '${sel.poolAudioKey}' (the manifest hash is the authority)`);
+    }
+  }
+  if (sel.beatmapSource === "pool" && sel.poolBeatmapKey) {
+    const slot = findPoolSlotBySongKey(sel.poolBeatmapKey);
+    if (slot === undefined) {
+      throw new Error(`unknown pool beatmap key '${sel.poolBeatmapKey}' (the bundled manifest is the authority, P1-1 R33)`);
+    }
+    if (sel.beatmapContentHash !== slot.beatmapContentHash) {
+      throw new Error(`pool beatmap hash mismatch for '${sel.poolBeatmapKey}' (the manifest hash is the authority)`);
+    }
+  }
+
   // P2-8 R24 + P2-1 R25 — the beatmapInline byte cap is a UTF-8 byte
   // pre-filter BEFORE any parse/hash. The rejection error names the
   // `MAX_BEATMAP_INLINE_BYTES` cap so a caller (or test) can prove the CAP
@@ -436,21 +432,6 @@ export function getRoundSelection(tx: SqlLike, roundId: string): Selection | nul
     .toArray();
   if (rows.length === 0) return null;
   return JSON.parse(rows[0]!.selection_json) as Selection;
-}
-
-// ---------------------------------------------------------------------------
-// P2-8 R24 + P2-1 R25 — the beatmapInline byte cap + the DO-side pre-parse
-// validation. The DO measures the UTF-8 byte length of `beatmapInline`
-// BEFORE JSON.parse or hashing; oversize → reject the pick, no
-// truncation. The structural checks (notes / timing points) run AFTER
-// the byte pre-filter.
-// ---------------------------------------------------------------------------
-
-/** The beatmapInline byte cap, measured in UTF-8 bytes (TextEncoder), NOT
- *  the JS string `.length`. The pre-parse pre-filter: `oversize` when
- *  `encodedLength > MAX_BEATMAP_INLINE_BYTES`. */
-export function beatmapInlineByteLength(s: string): number {
-  return beatmapInlineUtf8Bytes(s);
 }
 
 export { MAX_BEATMAP_INLINE_BYTES };

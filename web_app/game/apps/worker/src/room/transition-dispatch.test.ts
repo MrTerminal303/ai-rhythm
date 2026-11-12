@@ -200,6 +200,19 @@ describe("W5 T5 C1 — the real TransitionApply dispatch", () => {
       T0,
     ).toArray();
     seedEvent(h, "w4-migrated-234567-sync_start", "state", T0, { phase: "SYNC_START", deadlineMs: T0 });
+    // W5 T6 — the P0-5 pair invariant (G0(a)): the SYNC_START → PLAYING
+    // transition requires TWO `audio_readiness` rows with EQUAL dual
+    // hashes. Seed the agreeing pair so the gate passes:
+    h.sql.exec(
+      "INSERT INTO audio_readiness (selection_id, player_id, audio_content_hash, beatmap_content_hash, ready_at_ms) VALUES ('r1', 'p1', ?, ?, 0)",
+      "aa".repeat(32),
+      "bb".repeat(32),
+    ).toArray();
+    h.sql.exec(
+      "INSERT INTO audio_readiness (selection_id, player_id, audio_content_hash, beatmap_content_hash, ready_at_ms) VALUES ('r1', 'p2', ?, ?, 0)",
+      "aa".repeat(32),
+      "bb".repeat(32),
+    ).toArray();
     await send(doer, host, { type: "ping", t: T0 });
     await new Promise((r) => setTimeout(r, 20));
     const row = roomCols(h)!;
@@ -211,6 +224,64 @@ describe("W5 T5 C1 — the real TransitionApply dispatch", () => {
     // (the catch-up finalization only runs from PLAYING).
     expect(row.phase).toBe("PICKING");
     expect(eventStatus(h, "w4-migrated-234567-sync_start")).toBe("processed");
+    h.sql.close();
+  });
+
+  it("W5 T6 — a due `sync_start` with DISAGREEING audio_readiness rows does NOT advance to PLAYING (the P0-5 gate holds)", async () => {
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "SYNC_START", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "sync_start",
+      round_attempt_id: "r1",
+    });
+    h.sql.exec(
+      "INSERT INTO rounds (round_id, pool_id, song_key, content_hash, start_at_ms, chart_end_ms) VALUES ('r1', 'short', 'short', 'h', ?, 30000)",
+      T0,
+    ).toArray();
+    // Two rows, DISAGREEING audio hashes → the pair invariant is NOT met:
+    h.sql.exec(
+      "INSERT INTO audio_readiness (selection_id, player_id, audio_content_hash, beatmap_content_hash, ready_at_ms) VALUES ('r1', 'p1', ?, ?, 0)",
+      "aa".repeat(32),
+      "bb".repeat(32),
+    ).toArray();
+    h.sql.exec(
+      "INSERT INTO audio_readiness (selection_id, player_id, audio_content_hash, beatmap_content_hash, ready_at_ms) VALUES ('r1', 'p2', ?, ?, 0)",
+      "cc".repeat(32),
+      "bb".repeat(32),
+    ).toArray();
+    seedEvent(h, "w4-migrated-234567-sync_start", "state", T0, { phase: "SYNC_START", deadlineMs: T0 });
+    await send(doer, host, { type: "ping", t: T0 });
+    await new Promise((r) => setTimeout(r, 20));
+    const row = roomCols(h)!;
+    // The gate FAILS → the room stays in SYNC_START:
+    expect(row.phase).toBe("SYNC_START");
+    h.sql.close();
+  });
+
+  it("W5 T6 — a due `sync_start` with only ONE audio_readiness row does NOT advance to PLAYING (the P0-5 gate requires the pair)", async () => {
+    const { h, doer, host } = await createWithHost();
+    const T0 = Date.now() - 60_000;
+    seedRoom(h, "SYNC_START", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "sync_start",
+      round_attempt_id: "r1",
+    });
+    h.sql.exec(
+      "INSERT INTO rounds (round_id, pool_id, song_key, content_hash, start_at_ms, chart_end_ms) VALUES ('r1', 'short', 'short', 'h', ?, 30000)",
+      T0,
+    ).toArray();
+    // One ready row only → the pair invariant is NOT met:
+    h.sql.exec(
+      "INSERT INTO audio_readiness (selection_id, player_id, audio_content_hash, beatmap_content_hash, ready_at_ms) VALUES ('r1', 'p1', ?, ?, 0)",
+      "aa".repeat(32),
+      "bb".repeat(32),
+    ).toArray();
+    seedEvent(h, "w4-migrated-234567-sync_start", "state", T0, { phase: "SYNC_START", deadlineMs: T0 });
+    await send(doer, host, { type: "ping", t: T0 });
+    await new Promise((r) => setTimeout(r, 20));
+    const row = roomCols(h)!;
+    expect(row.phase).toBe("SYNC_START");
     h.sql.close();
   });
 

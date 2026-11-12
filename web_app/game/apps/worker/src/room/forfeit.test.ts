@@ -87,17 +87,21 @@ describe("forfeit case 1 — opponent matched: ONE persisted round_result", () =
     const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
     const slot = poolSlot("short")!;
     // The opponent confirmed the chart with the matching hash…
-    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
+    await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash, audioContentHash: slot.audioContentHash });
     expect(h.sql.exec<{ ready: number }>("SELECT ready FROM players WHERE slot = 1").one().ready).toBe(1);
     // …then the mismatcher reports the WRONG hash.
     const revBefore = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
-    await send(doer, guest, {
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
       audioContentHash: "0000000000000000000000000000000000000000000000000000000000000000",
-    });
+    };
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     // ONE persisted round_result: the winner is the matched opponent (slot 1 →
     // "p1"); the mismatcher forfeits (slot 2 → "p2").
     const row = h.sql.exec<{ last_result_json: string; result_created_ms: number; phase: string; revision: number }>(
@@ -145,13 +149,17 @@ describe("forfeit case 2 — opponent joined but NOT matched: cancel, no round_r
     const revBefore = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
     // The selection exists but NEITHER player confirmed the chart: the
     // mismatcher's wrong hash is the §5.9a case-2 trigger — cancel.
-    await send(doer, guest, {
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
       audioContentHash: "1111111111111111111111111111111111111111111111111111111111111111",
-    });
+    };
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, guest, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     const row = h.sql.exec<{
       round_attempt_id: string | null;
       selected_pool_id: string | null;
@@ -197,13 +205,17 @@ describe("forfeit case 3 — no opponent at all: cancel, no round_result", () =>
     const slot = poolSlot("short")!;
     const revBefore = h.sql.exec<{ revision: number }>("SELECT revision FROM room").one().revision;
     // No opponent joined: the hash mismatch has nobody to forfeit to.
-    await send(doer, host, {
+    const wrongHash = {
       type: "client_ready",
       selectionId: sel,
       songKey: slot.songKey,
       beatmapContentHash: "2222222222222222222222222222222222222222222222222222222222222222",
       audioContentHash: "2222222222222222222222222222222222222222222222222222222222222222",
-    });
+    };
+    await send(doer, host, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
+    await send(doer, host, wrongHash);
+    await new Promise((r) => setTimeout(r, 20));
     const row = h.sql.exec<{ round_attempt_id: string | null; last_result_json: string | null; revision: number; phase: string }>(
       "SELECT round_attempt_id, last_result_json, revision, phase FROM room",
     ).one();

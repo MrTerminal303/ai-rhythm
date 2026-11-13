@@ -315,3 +315,148 @@ describe("W5 T5 — the nine-phase transition table (spec §2.2)", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// I3 (W5 T6) — the PREPARING-entry gate wiring: `preparingGateMet`
+// (audio-intent.ts) must gate BOTH PREPARING-entry blocks in reconcile.ts
+// (the PICKING attempt-2 deadline + the PICKING_FINAL entry). The gate
+// passes for a POOL selection (the bundled manifest is the audio authority,
+// no `audio_intents` row exists for pool audio) and FAILS for an UPLOAD
+// selection whose `audio_intents` row is still `'open'` (not `'verified'`).
+// The tests here pin the LIVE path: the room stays in its current phase
+// while the gate fails, and enters PREPARING when it passes.
+// ---------------------------------------------------------------------------
+describe("I3 (W5 T6) — the PREPARING-entry gate wiring (live path)", () => {
+  it("PICKING attempt-2 deadline: a POOL selection PASSES the gate (manifest is the authority) → the room enters PREPARING", async () => {
+    const h = w5State();
+    const T0 = 10_000_000;
+    seedRoom(h, "PICKING", {
+      pick_attempt_number: 2,
+      pick_attempt_deadline_ms: T0,
+      picker_slot: 1,
+    });
+    const r = await reconcilePhase(w5Deps(h, T0));
+    const row = roomCols(h)!;
+    // The pool selection the gate sees ALWAYS passes (audioSource 'pool' →
+    // the bundled manifest is the authority, no audio_intents row exists).
+    expect(row.phase).toBe("PREPARING");
+    expect(r.transitions).toContain("PICKING");
+    h.sql.close();
+  });
+
+  it("PICKING_FINAL entry: a POOL selection PASSES the gate → the room enters PREPARING", async () => {
+    const h = w5State();
+    const T0 = 11_000_000;
+    seedRoom(h, "PICKING_FINAL");
+    const r = await reconcilePhase(w5Deps(h, T0));
+    const row = roomCols(h)!;
+    expect(row.phase).toBe("PREPARING");
+    expect(r.transitions).toContain("PICKING_FINAL");
+    h.sql.close();
+  });
+
+  it("an UPLOAD selection whose `audio_intents` row is still 'open' FAILS the gate → the room does NOT enter PREPARING", async () => {
+    const h = w5State();
+    const T0 = 12_000_000;
+    seedRoom(h, "PICKING", {
+      pick_attempt_number: 2,
+      pick_attempt_deadline_ms: T0,
+      picker_slot: 1,
+    });
+    // Mint an 'open' upload intent for the round + persist an UPLOAD
+    // selection for it (the shape T9's `pickSelection` wire-in would write
+    // when the picker chose upload audio):
+    const { openIntent, persistSelection } = await import("./audio-intent.js");
+    const { POOL } = await import("@airhythm/shared");
+    h.state.storage.transactionSync(() => {
+      const intent = openIntent(h.sql as never, {
+        roomId: "AB12CD",
+        matchId: "00".repeat(16),
+        roundId: "r-open",
+        playerId: "p1",
+        ext: "mp3",
+        nowMs: T0,
+      });
+      persistSelection(h.sql as never, {
+        matchId: "00".repeat(16),
+        roundId: "r-open",
+        selection: {
+          selectionId: "r-open",
+          audioSource: "upload",
+          uploadId: intent.uploadId,
+          audioObjectKey: "temp-audio/AB12CD/00000000000000000000000000000000/r-open/u1/audio.mp3",
+          audioContentHash: "cc".repeat(32),
+          audioMetadata: { durationMs: 1000, codec: "mp3", sampleRate: 44100, channels: 1 },
+          beatmapSource: "pool",
+          poolBeatmapKey: POOL[0]!.songKey,
+          beatmapContentHash: POOL[0]!.beatmapContentHash,
+        },
+        nowMs: T0,
+      });
+    });
+    // The room's round_attempt_id points at this upload selection:
+    h.sql.exec("UPDATE room SET round_attempt_id = 'r-open' WHERE code = '234567'");
+    const r = await reconcilePhase(w5Deps(h, T0));
+    const row = roomCols(h)!;
+    // The gate FAILS (the intent is 'open', not 'verified'): no phase move.
+    expect(row.phase).toBe("PICKING");
+    expect(r.transitions).not.toContain("PICKING");
+    h.sql.close();
+  });
+
+  it("an UPLOAD selection whose `audio_intents` row is 'verified' PASSES the gate → the room enters PREPARING", async () => {
+    const h = w5State();
+    const T0 = 13_000_000;
+    seedRoom(h, "PICKING", {
+      pick_attempt_number: 2,
+      pick_attempt_deadline_ms: T0,
+      picker_slot: 1,
+    });
+    const { openIntent, persistSelection, markVerified } = await import("./audio-intent.js");
+    const { POOL } = await import("@airhythm/shared");
+    h.state.storage.transactionSync(() => {
+      const intent = openIntent(h.sql as never, {
+        roomId: "AB12CD",
+        matchId: "00".repeat(16),
+        roundId: "r-verified",
+        playerId: "p1",
+        ext: "mp3",
+        nowMs: T0,
+      });
+      markVerified(
+        h.sql as never,
+        intent.uploadId,
+        {
+          sha256: "cc".repeat(32),
+          durationMs: 1000,
+          codec: "mp3",
+          sampleRate: 44100,
+          channels: 1,
+        },
+        T0,
+      );
+      persistSelection(h.sql as never, {
+        matchId: "00".repeat(16),
+        roundId: "r-verified",
+        selection: {
+          selectionId: "r-verified",
+          audioSource: "upload",
+          uploadId: intent.uploadId,
+          audioObjectKey: "temp-audio/AB12CD/00000000000000000000000000000000/r-verified/u1/audio.mp3",
+          audioContentHash: "cc".repeat(32),
+          audioMetadata: { durationMs: 1000, codec: "mp3", sampleRate: 44100, channels: 1 },
+          beatmapSource: "pool",
+          poolBeatmapKey: POOL[0]!.songKey,
+          beatmapContentHash: POOL[0]!.beatmapContentHash,
+        },
+        nowMs: T0,
+      });
+    });
+    h.sql.exec("UPDATE room SET round_attempt_id = 'r-verified' WHERE code = '234567'");
+    const r = await reconcilePhase(w5Deps(h, T0));
+    const row = roomCols(h)!;
+    expect(row.phase).toBe("PREPARING");
+    expect(r.transitions).toContain("PICKING");
+    h.sql.close();
+  });
+});
+

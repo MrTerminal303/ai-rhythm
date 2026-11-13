@@ -49,6 +49,7 @@ import {
 } from "@airhythm/shared";
 import { deriveDeadlines, matchSeedHex, W5_ROOM_DEFAULTS, type SqlLike } from "./schema.js";
 import { findPoolSlot, serverPickFinal } from "./match-flow.js";
+import { preparingGateMet, getRoundSelection } from "./audio-intent.js";
 import type { RoomRow } from "./schema.js";
 import { syncPhysicalAlarm, rearmEarliest } from "./alarm.js";
 import { sweepDueTargets, type SweptTarget } from "./sweep.js";
@@ -533,6 +534,16 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       // as the PREPARING entry.
       const matchId = cur.match_id ?? "00".repeat(16);
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
+      // I3 (W5 T6) — PREPARING-entry gate source read: the round's SELECTED
+      // audio source + uploadId come from the PERSISTED round selection
+      // (P1-3 R28 — the snapshot + reconnect path's authority; a round with
+      // no selection yet holds a pool selection the gate always passes,
+      // since pool audio has no `audio_intents` row). The gate + the
+      // transition commit are the SAME pass (no TOCTOU).
+      const persisted = getRoundSelection(db, roundId);
+      const audioSource = persisted?.audioSource ?? "pool";
+      const gateUploadId =
+        audioSource === "upload" ? (persisted as { uploadId: string }).uploadId : "";
       const roundNumber = cur.rounds_finalized + 1;
       const playedRows = db
         .exec<{ song_key: string }>(
@@ -564,6 +575,21 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
         poolBeatmapKey: slot.songKey,
         beatmapContentHash: slot.beatmapContentHash,
       };
+      // PONYTAIL (upgrade: T9's `pickSelection` wire-in replaces this DO-
+      // derived pool selection with the picker's Selection): the PREPARING
+      // entry PERSISTS the pool's deterministic final pick. A pool
+      // selection always PASSES the PREPARING-entry gate (I3 — the bundled
+      // manifest is the audio authority; there is no `audio_intents` row
+      // for pool audio), so the gate check is structural here — the
+      // upload branch runs when T9 persists an upload Selection for the
+      // round. The gate read + the transition commit are the SAME pass,
+      // no TOCTOU.
+      if (!preparingGateMet(db, gateUploadId, audioSource)) {
+        // Gate FAILS (an unverified upload selection): no phase move, no
+        // re-arm — the persisted deadline stays DUE, so the NEXT pass
+        // re-derives the same deterministic pick + re-checks the gate.
+        return result;
+      }
       storage.transactionSync(() => {
         db.exec(
           `UPDATE room SET phase = 'PREPARING',
@@ -623,6 +649,16 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
     if (cur.phase === "PICKING_FINAL") {
       const matchId = cur.match_id ?? "00".repeat(16);
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
+      // I3 (W5 T6) — PREPARING-entry gate source read: the round's SELECTED
+      // audio source + uploadId come from the PERSISTED round selection
+      // (P1-3 R28 — the snapshot + reconnect path's authority; a round with
+      // no selection yet holds a pool selection the gate always passes,
+      // since pool audio has no `audio_intents` row). The gate + the
+      // transition commit are the SAME pass (no TOCTOU).
+      const persisted = getRoundSelection(db, roundId);
+      const audioSource = persisted?.audioSource ?? "pool";
+      const gateUploadId =
+        audioSource === "upload" ? (persisted as { uploadId: string }).uploadId : "";
       const roundNumber = cur.rounds_finalized + 1;
       const playedRows = db
         .exec<{ song_key: string }>(
@@ -656,6 +692,20 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
         poolBeatmapKey: slot.songKey,
         beatmapContentHash: slot.beatmapContentHash,
       };
+      // PONYTAIL (upgrade: T9's `pickSelection` wire-in replaces this DO-
+      // derived pool selection with the picker's Selection; the upload
+      // branch of the gate runs when T9 persists an upload selection):
+      // the gate read + the transition commit are the SAME pass (no
+      // TOCTOU). Pool audio ALWAYS passes I3 — the bundled manifest is
+      // the audio authority (there is no `audio_intents` row for pool
+      // audio); an upload audio passes only when `audio_intents.status`
+      // is `'verified'`.
+      if (!preparingGateMet(db, gateUploadId, audioSource)) {
+        // Gate FAILS (an unverified upload selection): no phase move, no
+        // re-arm — the persisted deadline stays DUE, so the NEXT pass
+        // re-derives the same deterministic pick + re-checks the gate.
+        return result;
+      }
       storage.transactionSync(() => {
         db.exec(
           `UPDATE room SET phase = 'PREPARING',

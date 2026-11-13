@@ -291,6 +291,10 @@ function SoloPlayPage() {
     const clock = clockRef.current;
     const engine = engineRef.current;
     if (!clock) return;
+    // I-1 (T7 fix round 2): context-lost does NOT pause the audio clock or pauseCtl;
+    // it only switches the phase and invalidates the pair-keeper. Input stays enabled
+    // and judgements remain server-authoritative; the round deadline is NOT extended.
+    const isContextLost = target === "context-lost";
     flushHeldLanesBeforePause({
       heldLanes: heldLanesRef.current,
       releaseAt: (lane) => {
@@ -300,10 +304,12 @@ function SoloPlayPage() {
       },
       pause: () => {
         pairKeeperRef.current?.invalidate(); // D21 round 5 P0-1: BEFORE clock.pause() — no stale pair survives suspend
-        clock.pause(); // T7: freezes chartTime/playbackPosition — never throws
-        const pausedAt = clock.chartTimeMs(); // frozen value, not a live reading
-        pauseCtlRef.current?.pause(pausedAt);
-        applyPhase(target);
+        if (!isContextLost) {
+          clock.pause(); // T7: freezes chartTime/playbackPosition — never throws
+          const pausedAt = clock.chartTimeMs(); // frozen value, not a live reading
+          pauseCtlRef.current?.pause(pausedAt);
+        }
+        applyPhase(target); // always transition to the target phase; clock is only paused for non-context-lost
       },
     });
   };
@@ -851,7 +857,7 @@ function SoloPlayPage() {
           if (buf.length > 200) buf.shift();
         };
         const onKey = (e: KeyboardEvent): void => {
-          if (phaseRef.current !== "playing") return; // paused/countdown: no judging (T10); chartTimeAt would throw
+          if (phaseRef.current !== "playing" && phaseRef.current !== "context-lost") return; // paused/countdown: no judging (T10); chartTimeAt would throw
           const handlerNow = performance.now();
           probeRef.pairUsed = null;
           const ref = {
@@ -871,7 +877,7 @@ function SoloPlayPage() {
           if (laneMap[e.key.toLowerCase()] !== undefined) perf.recordInputLatency(performance.now() - e.timeStamp);
         };
         const onKeyUp = (e: KeyboardEvent): void => {
-          if (phaseRef.current !== "playing") return;
+          if (phaseRef.current !== "playing" && phaseRef.current !== "context-lost") return;
           const lane = laneMap[e.key.toLowerCase()];
           if (lane !== undefined) heldLanesRef.current.delete(lane);
           rawRelease(e);
@@ -900,6 +906,9 @@ function SoloPlayPage() {
           lastRaf = rafMs;
           if (phaseRef.current !== "playing") {
             // paused/resume-countdown: skip update + render (HUD frozen), keep the loop alive (T10)
+            // context-lost: GL is gone — nothing to draw, but the loop stays alive so the resume
+            // path can reinstate rendering once the context is restored. Input judging is NOT
+            // gated here (onKey/onKeyUp accept "context-lost"); the audio clock keeps running (I-1).
             rafRef.current = requestAnimationFrame(frame);
             return;
           }

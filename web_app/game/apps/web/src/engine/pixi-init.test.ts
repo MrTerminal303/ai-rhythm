@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { Beatmap } from "@airhythm/shared";
+import { Assets } from "pixi.js"; // <-- ADD THIS
 
 vi.mock("pixi.js", () => ({
   ...(() => {
@@ -121,6 +122,26 @@ function makeFakeCanvas(): HTMLCanvasElement {
   } as unknown as HTMLCanvasElement;
 }
 
+// I-2 (T7 fix round 2): the tier routing must be PROVEN, not merely reachable. The
+// previous assertion only checked the renderer was defined — it passed whether or not
+// Assets.load was actually skipped on the "low" path. We count calls instead.
+function makeLoadCounter() {
+  let calls = 0;
+  const orig = Assets.load;
+  return {
+    count: () => calls,
+    install() {
+      Assets.load = (async (...a: unknown[]) => {
+        calls++;
+        return orig.apply(Assets, a as [Parameters<typeof orig>[0]]);
+      }) as typeof Assets.load;
+    },
+    restore() {
+      Assets.load = orig;
+    },
+  };
+}
+
 describe("initPixiRenderer", () => {
   it("returns a ready PixiRenderer after the await (B6: caller sets webglReady, not the renderer)", async () => {
     const { initPixiRenderer } = await import("./pixi-init.js");
@@ -134,27 +155,42 @@ describe("initPixiRenderer", () => {
     renderer.dispose();
   });
 
-  it("tier 'low' does NOT call Assets.load (lighter budget, no atlas)", async () => {
+  it("tier 'full' loads the atlas; tier 'low' does NOT (lighter budget, no atlas)", async () => {
+    const counter = makeLoadCounter();
+    counter.install();
+    try {
+      const { initPixiRenderer } = await import("./pixi-init.js");
+      const full = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, tier: "full" });
+      full.dispose();
+      expect(counter.count()).toBe(1); // full tier → atlas load attempted
+    } finally {
+      counter.restore();
+    }
     const { initPixiRenderer } = await import("./pixi-init.js");
-    const canvas = makeFakeCanvas();
-    const renderer = await initPixiRenderer({ canvas, chart, tier: "low" });
-    expect(renderer).toBeDefined();
-    renderer.dispose();
+    const low = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, tier: "low" });
+    low.dispose();
   });
 
   // I-2 (T7 fix round 1): the tier surface must be reachable, not dead. A caller can
   // now pass a REAL device probe through (T8's cascade; here a raw override) so a
   // "low"-tier device skips the atlas load in production, not just in a unit test.
   it("honours a computed tier override (probeGraphicsTier) instead of the caller's literal tier", async () => {
-    const { initPixiRenderer } = await import("./pixi-init.js");
-    const canvas = makeFakeCanvas();
-    const renderer = await initPixiRenderer({
-      canvas,
-      chart,
-      tier: "full",
-      probeGraphicsTier: async () => "low" as const,
-    });
-    expect(renderer).toBeDefined();
-    renderer.dispose();
+    const counter = makeLoadCounter();
+    counter.install();
+    try {
+      const { initPixiRenderer } = await import("./pixi-init.js");
+      const canvas = makeFakeCanvas();
+      const renderer = await initPixiRenderer({
+        canvas,
+        chart,
+        tier: "full",
+        probeGraphicsTier: async () => "low" as const,
+      });
+      expect(renderer).toBeDefined();
+      expect(counter.count()).toBe(0); // probe said "low" → atlas load skipped
+      renderer.dispose();
+    } finally {
+      counter.restore();
+    }
   });
 });

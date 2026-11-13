@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_BEATMAP_INLINE_BYTES, beatmapInlineUtf8Bytes, POOL } from "@airhythm/shared";
 import type { Selection } from "@airhythm/shared";
 import { makeState } from "../test-harness.js";
+import type { SqlLike } from "./schema.js";
 import {
   getAudioIntent,
   getRoundSelection,
@@ -22,9 +23,22 @@ import {
   openIntent,
   orphanIntent,
   persistSelection,
+  preparingGateMet,
   type AudioIntent,
 } from "./audio-intent.js";
 import { scheduleEvent } from "./scheduler.js";
+
+// The node:sqlite `DatabaseSync` via the same dynamic-import trick as the
+// harness (the worker tsconfig has no `@types/node`; the specifier is
+// built indirectly so `tsc` never resolves it).
+const SQLITE_MODULE = "node:" + "sqlite" as string;
+const { DatabaseSync } = (await import(SQLITE_MODULE)) as {
+  DatabaseSync: new (filename?: string) => {
+    exec(q: string): void;
+    prepare(q: string): { run(...b: unknown[]): void; all(...b: unknown[]): unknown };
+    close(): void;
+  };
+};
 
 type Harness = ReturnType<typeof makeState>;
 
@@ -600,6 +614,150 @@ describe("persistSelection — the round_selections UPSERT + restart byte-identi
     expect(structuralMsg).not.toMatch(/MAX_BEATMAP_INLINE_BYTES/);
     expect(structuralMsg).not.toBe(""); // a real rejection occurred
     h.sql.close();
+  });
+});
+
+/** I1 (W5 T6) — the DO's authoritative pool-manifest negatives: an UNKNOWN
+ *  pool key and a POOL HASH MISMATCH are both REJECTED by `persistSelection`
+ *  (the bundled manifest is the authority, P1-1 R33 — a client-supplied key
+ *  or hash is never trusted). These pair with the "pool persists the bundled
+ *  manifest hashes" positive test: that one proves a CORRECT selection is
+ *  accepted, these prove the two rejection paths exist and throw. */
+describe("persistSelection — pool-manifest negatives (I1)", () => {
+  const T0 = 1_000_000;
+
+  it("rejects an UNKNOWN pool audio key (no manifest slot → no persistence)", async () => {
+    const h = makeState();
+    const slot = POOL[0]!;
+    const sel: Selection = {
+      selectionId: "sel-unknown-audio",
+      audioSource: "pool",
+      poolAudioKey: "file:not-in-manifest",
+      audioContentHash: slot.audioContentHash,
+      beatmapSource: "pool",
+      poolBeatmapKey: slot.songKey,
+      beatmapContentHash: slot.beatmapContentHash,
+    };
+    await expect(persistSelection(h.sql, { matchId: "m1", roundId: "r-unk", selection: sel, nowMs: T0 })).rejects.toThrow(
+      /unknown pool audio key/,
+    );
+    // Nothing was persisted for the round (the throw precedes the UPSERT):
+    expect(getRoundSelection(h.sql, "r-unk")).toBeNull();
+    h.sql.close();
+  });
+
+  it("rejects a POOL AUDIO HASH MISMATCH (client hash ≠ the manifest hash)", async () => {
+    const h = makeState();
+    const slot = POOL[0]!;
+    const sel: Selection = {
+      selectionId: "sel-wrong-audio-hash",
+      audioSource: "pool",
+      poolAudioKey: slot.songKey,
+      audioContentHash: "f".repeat(64), // ≠ the manifest's audioContentHash
+      beatmapSource: "pool",
+      poolBeatmapKey: slot.songKey,
+      beatmapContentHash: slot.beatmapContentHash,
+    };
+    await expect(persistSelection(h.sql, { matchId: "m1", roundId: "r-a", selection: sel, nowMs: T0 })).rejects.toThrow(
+      /pool audio hash mismatch/,
+    );
+    expect(getRoundSelection(h.sql, "r-a")).toBeNull();
+    h.sql.close();
+  });
+
+  it("rejects an UNKNOWN pool beatmap key", async () => {
+    const h = makeState();
+    const slot = POOL[0]!;
+    const sel: Selection = {
+      selectionId: "sel-unknown-beatmap",
+      audioSource: "pool",
+      poolAudioKey: slot.songKey,
+      audioContentHash: slot.audioContentHash,
+      beatmapSource: "pool",
+      poolBeatmapKey: "file:not-in-manifest",
+      beatmapContentHash: slot.beatmapContentHash,
+    };
+    await expect(persistSelection(h.sql, { matchId: "m1", roundId: "r-ub", selection: sel, nowMs: T0 })).rejects.toThrow(
+      /unknown pool beatmap key/,
+    );
+    h.sql.close();
+  });
+
+  it("rejects a POOL BEATMAP HASH MISMATCH", async () => {
+    const h = makeState();
+    const slot = POOL[0]!;
+    const sel: Selection = {
+      selectionId: "sel-wrong-beatmap-hash",
+      audioSource: "pool",
+      poolAudioKey: slot.songKey,
+      audioContentHash: slot.audioContentHash,
+      beatmapSource: "pool",
+      poolBeatmapKey: slot.songKey,
+      beatmapContentHash: "e".repeat(64), // ≠ the manifest's beatmapContentHash
+    };
+    await expect(persistSelection(h.sql, { matchId: "m1", roundId: "r-b", selection: sel, nowMs: T0 })).rejects.toThrow(
+      /pool beatmap hash mismatch/,
+    );
+    h.sql.close();
+  });
+});
+
+/** I3 (W5 T6) — the PREPARING-entry gate (`preparingGateMet`): the round may
+ *  enter PREPARING only when the selected audio is server-verified.
+ *   - a POOL audio ALWAYS satisfies the gate (the manifest is the authority;
+ *     the pool never consults `audio_intents`);
+ *   - an UPLOAD audio satisfies it ONLY when the `audio_intents` row is
+ *     `'verified'` — an `'open'` intent has not uploaded + verified the
+ *     bytes, so the gate FAILS. */
+describe("preparingGateMet — the PREPARING-entry gate (I3)", () => {
+  function intentSql() {
+    const db = new DatabaseSync(":memory:");
+    db.exec(
+      `CREATE TABLE audio_intents (
+        upload_id        TEXT PRIMARY KEY,
+        match_id         TEXT NOT NULL,
+        player_id        TEXT NOT NULL,
+        status           TEXT NOT NULL CHECK (status IN ('open','verified','orphaned','committed')),
+        created_at_ms    INTEGER NOT NULL,
+        verified_sha256  TEXT NULL
+      ) STRICT`,
+    );
+    return {
+      // The `audio_intents`-only table the gate reads through a SqlLike view
+      // (the SELECT path); inserts ride the raw `db` (the test's seed).
+      sql: {
+        exec: (q: string, ...b: unknown[]) => {
+          const rows = db.prepare(q).all(...b) as Record<string, unknown>[];
+          return { one: () => rows[0]!, toArray: () => rows };
+        },
+      } as unknown as SqlLike,
+      db,
+    };
+  }
+
+  it("a POOL audio source ALWAYS satisfies the gate (the pool never consults audio_intents)", () => {
+    const { sql, db } = intentSql();
+    // No audio_intents row for a pool key at all:
+    expect(preparingGateMet(sql, "file:w4-short", "pool")).toBe(true);
+    db.close();
+  });
+
+  it("an 'open' UPLOAD intent does NOT satisfy the gate (bytes not yet verified)", () => {
+    const { sql, db } = intentSql();
+    db.prepare(
+      "INSERT INTO audio_intents (upload_id, match_id, player_id, status, created_at_ms) VALUES (?, ?, ?, 'open', 0)",
+    ).run("u-open", "m1", "p1");
+    expect(preparingGateMet(sql, "u-open", "upload")).toBe(false);
+    db.close();
+  });
+
+  it("a 'verified' UPLOAD intent DOES satisfy the gate", () => {
+    const { sql, db } = intentSql();
+    db.prepare(
+      "INSERT INTO audio_intents (upload_id, match_id, player_id, status, created_at_ms, verified_sha256) VALUES (?, ?, ?, 'verified', 0, ?)",
+    ).run("u-verified", "m1", "p1", "c".repeat(64));
+    expect(preparingGateMet(sql, "u-verified", "upload")).toBe(true);
+    db.close();
   });
 });
 

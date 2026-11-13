@@ -119,7 +119,10 @@ export class RoomDO extends DurableObject<unknown> {
   /** I4 — the hash-mismatch detection: the player ids that have hit a
    *  `client_ready` hash mismatch (the FIRST mismatch re-sends the
    *  authoritative content; a SECOND from the same player is the forfeit
-   *  trigger). Per-DO-instance (the DO is the session boundary). */
+   *  trigger). Per-DO-instance (the DO is the session boundary). The
+   *  `leaveRoom` / `finalizeMatch` paths clear it so a player who mismatched
+   *  in an EARLIER round is not treated as on their second strike in a
+   *  LATER round (the two-strike rule is per-round, not per-match). */
   private readonly hashMismatchSeen = new Set<string>();
 
   /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
@@ -708,6 +711,17 @@ export class RoomDO extends DurableObject<unknown> {
     const poolId = typeof msg.poolId === "string" ? msg.poolId : undefined;
     const now = this.nowMs();
     const code = this.code();
+    // I4 minor — clear the hash-mismatch strike set when a new round is
+    // minted (the two-strike rule is per-ROUND, not per-match: a player who
+    // mismatched in an earlier round must not be treated as on their second
+    // strike when the new round's `client_ready` arrives). The LOBBY →
+    // PICKING commit is the round-1 boundary; subsequent rounds are
+    // minted at the ROUND_RESULT → PICKING/PICKING_FINAL advance, which
+    // also calls this path via the `result_advance` scheduled event
+    // (T9's forfeit/deadline arm owns that advance; the set is cleared
+    // here for round 1 and by the `handleClose` path for any partial
+    // match that tears down before the next round's `client_ready`).
+    this.hashMismatchSeen.clear();
     this.state.storage.transactionSync(() => {
       const sql = this.sql();
       sql.exec(

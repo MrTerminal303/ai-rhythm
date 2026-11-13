@@ -500,6 +500,25 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   // deterministic pool Selection from roundSeed, persists it via
   // persistSelection (T6), and enters PREPARING. The pool song is the
   // PERSISTED pick (serverPickFinal, T5 Step 8b) — never Math.random.
+  //
+  // M4 — `roundNumber` is the current round's ordinal read from the PERSISTED
+  // `rounds_finalized` counter + 1 (the room's own series state, NOT the
+  // cleaned-up `rounds` table). `alreadyPlayedSongKeys` is the PERSISTED
+  // played set: the `rounds` table's `song_key` for the finalized rounds
+  // (rounds whose `start_at_ms` is non-null are the ACTIVATED ones; T9's
+  // finalize owns the win-bump + the `rounds`-table song-key retention —
+  // PONYTAIL: when T9 persists `rounds_finalized` per played round, the
+  // `alreadyPlayedSongKeys` read switches to `SELECT song_key FROM rounds`
+  // over the PERSISTED rows; until then the empty array is the documented
+  // oldest-repeats fallback, which `serverPickFinal` treats as
+  // "oldest-repeats over the full pool").
+  //
+  // The persistSelection call is OUTSIDE the `transactionSync` callback (the
+  // function is async); the SELECT for the previous selection id + the
+  // UPSERT run in the SAME transaction as the phase move so a crash leaves
+  // the selection + the phase consistent. The upload claim guard + the
+  // beatmapInline cap are skipped (a pool selection has no inline beatmap +
+  // no upload claim).
   {
     const cur = roomRow(db, code)!;
     if (
@@ -508,52 +527,24 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
       cur.pick_attempt_deadline_ms !== null &&
       now >= cur.pick_attempt_deadline_ms
     ) {
-      storage.transactionSync(() => {
-        db.exec(
-          `UPDATE room SET phase = 'PREPARING',
-             preparing_started_ms = ?, preparing_deadline_ms = ?,
-             pick_attempt_number = 0, pick_attempt_id = NULL,
-             pick_attempt_started_ms = NULL, pick_attempt_deadline_ms = NULL,
-             revision = revision + 1
-           WHERE code = ? AND phase = 'PICKING' AND pick_attempt_number = 2`,
-          now,
-          now + PREPARING_DEADLINE_MS,
-          code,
-        );
-      });
-      transitions.push("PICKING");
-      result.effects.push({ kind: "broadcastState", snapshot: snapshotOf(db, roomRow(db, code)!), revision: cur.revision + 1 });
-    }
-  }
-
-  // ---------------------------------------------------------------------
-  // W5 T6 — the PREPARING entry gate + the SYNC_START dual-hash gate
-  // (P0-5 pair invariant: two `audio_readiness` rows, EQUAL dual hashes).
-  // ---------------------------------------------------------------------
-
-  // PREPARING entry gate: the PICKING attempt-2 deadline transition PERSISTS
-  // the pool's deterministic final pick (the `persistSelection` call the
-  // PONYTAIL-marked T5 no-op left for T6) and arms the preparing deadline.
-  // The PICKING_FINAL entry persists the serverPickFinal-derived selection
-  // in the SAME transaction as the phase move (the PONYTAIL-marked T5
-  // no-op now commits the selection too).
-  {
-    const cur = roomRow(db, code)!;
-    if (cur.phase === "PICKING" && cur.pick_attempt_number === 2 && cur.pick_attempt_deadline_ms !== null && now >= cur.pick_attempt_deadline_ms) {
       // The pool's deterministic final pick (the PERSISTED pick — T5's
-      // `serverPickFinal` / `readPersistedPick`; the song is NEVER a fresh
-      // `Math.random()`): resolve it to a pool Selection + persist it in
-      // the SAME transaction as the PREPARING entry.
+      // `serverPickFinal`; the song is NEVER a fresh `Math.random()`):
+      // resolve it to a pool Selection + persist it in the SAME transaction
+      // as the PREPARING entry.
       const matchId = cur.match_id ?? "00".repeat(16);
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
-      // PONYTAIL (upgrade: T9's serverPickFinal wire-in + T12's Selection
-      // builder): the deterministic index into the POOL is the roundSeed's
-      // M4 — call `match-flow.ts`'s export (the ONLY owner of the pick math);
-      // the index math is NOT inlined here.
+      const roundNumber = cur.rounds_finalized + 1;
+      const playedRows = db
+        .exec<{ song_key: string }>(
+          "SELECT song_key FROM rounds WHERE round_id != ? AND start_at_ms IS NOT NULL",
+          roundId,
+        )
+        .toArray();
+      const alreadyPlayedSongKeys = playedRows.map((r) => r.song_key);
       const pick = await serverPickFinal({
         matchSeedHex: matchSeedHex(cur.match_seed),
-        roundNumber: 1,
-        alreadyPlayedSongKeys: [],
+        roundNumber,
+        alreadyPlayedSongKeys,
         pool: POOL,
       });
       const slot = findPoolSlot(pick.songKey);
@@ -573,11 +564,6 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
         poolBeatmapKey: slot.songKey,
         beatmapContentHash: slot.beatmapContentHash,
       };
-      // persistSelection is async (the beatmapInline cap pre-filter for
-      // import variants is a sync byte check; the pool path has no hash
-      // await) — run it OUTSIDE the transactionSync callback and wrap
-      // the commit manually. The SELECT for the previous selection id is
-      // the transactional read; the insert runs after the commit.
       storage.transactionSync(() => {
         db.exec(
           `UPDATE room SET phase = 'PREPARING',
@@ -592,9 +578,7 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
         );
         // P1-3 R28 — persist the pool's deterministic final pick (the
         // DO-resolved selection; the PONYTAIL-marked T5 no-op now commits
-        // it in the SAME transaction as the PREPARING entry). The upload
-        // claim guard + the beatmapInline cap are skipped (a pool
-        // selection has no inline beatmap + no upload claim).
+        // it in the SAME transaction as the PREPARING entry).
         const prevRow = db.exec<{ selection_id: string }>(
           "SELECT selection_id FROM round_selections WHERE round_id = ?",
           roundId,
@@ -627,17 +611,32 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   // the pool's deterministic final pick (the `serverPickFinal`-derived
   // selection, resolved through the bundled manifest — P1-1 R33) in the
   // SAME transaction as the PREPARING entry.
+  //
+  // M4 — `roundNumber` is the PERSISTED `rounds_finalized` + 1 (the current
+  // round's ordinal; the BO5 final round is round 5, the BO3 final is round
+  // 3 — NOT round 1). `alreadyPlayedSongKeys` is the PERSISTED played set
+  // (the `rounds` table's `song_key` for the finalized rounds — the rounds
+  // whose `start_at_ms` is non-null are ACTIVATED; the oldest-repeats rule
+  // uses these to exclude already-played songs from the final pick).
   {
     const cur = roomRow(db, code)!;
     if (cur.phase === "PICKING_FINAL") {
       const matchId = cur.match_id ?? "00".repeat(16);
       const roundId = cur.round_attempt_id ?? "00".repeat(16);
+      const roundNumber = cur.rounds_finalized + 1;
+      const playedRows = db
+        .exec<{ song_key: string }>(
+          "SELECT song_key FROM rounds WHERE round_id != ? AND start_at_ms IS NOT NULL",
+          roundId,
+        )
+        .toArray();
+      const alreadyPlayedSongKeys = playedRows.map((r) => r.song_key);
       // M4 — call `match-flow.ts`'s export (the ONLY owner of the pick math);
       // the index math is NOT inlined here.
       const pick = await serverPickFinal({
         matchSeedHex: matchSeedHex(cur.match_seed),
-        roundNumber: 1,
-        alreadyPlayedSongKeys: [],
+        roundNumber,
+        alreadyPlayedSongKeys,
         pool: POOL,
       });
       const slot = findPoolSlot(pick.songKey);

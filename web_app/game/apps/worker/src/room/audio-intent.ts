@@ -312,17 +312,6 @@ export async function persistSelection(
 ): Promise<void> {
   const sel = a.selection;
 
-  // P2-8 R24 + P2-1 R25 — the beatmapInline byte cap is a UTF-8 byte
-  // pre-filter BEFORE any parse/hash:
-  if (sel.beatmapSource === "import" && sel.beatmapInline) {
-    const bytes = beatmapInlineUtf8Bytes(sel.beatmapInline);
-    if (bytes > MAX_BEATMAP_INLINE_BYTES) {
-      throw new Error(
-        `beatmapInline exceeds MAX_BEATMAP_INLINE_BYTES (${bytes} > ${MAX_BEATMAP_INLINE_BYTES} UTF-8 bytes; the pre-parse cap, P2-8 R24 + P2-1 R25)`,
-      );
-    }
-  }
-
   // P1-2 R36 — CLEANUP CLAIM GUARD: a claimed upload (deletion_pending /
   // processed / terminal failed `audio-cleanup-<uploadId>` event) is
   // non-reusable. The check reads the `scheduled_events` original + its
@@ -435,3 +424,30 @@ export function getRoundSelection(tx: SqlLike, roundId: string): Selection | nul
 }
 
 export { MAX_BEATMAP_INLINE_BYTES };
+
+/** I3 (W5 T6) — the PREPARING-entry gate: the round may enter PREPARING only
+ *  when the round's SELECTED audio is server-verified, source-specific
+ *  (EVIDENCE.md (a) + spec §2.2):
+ *   - `audioSource === "pool"`   → the bundled pool manifest is the authority
+ *     (the pool slot's hashes are verified at `persistSelection` via
+ *     `findPoolSlotBySongKey`, I1); there is NEVER an `audio_intents` row for
+ *     pool audio, so the gate is ALWAYS met.
+ *   - `audioSource === "upload"`  → the `audio_intents` row MUST be
+ *     `status = 'verified'` (the `markVerified` open→verified transition,
+ *     P1-2 R21). An `'open'` intent has not uploaded + verified the bytes,
+ *     so the gate FAILS.
+ *  `uploadId` is the selection's `uploadId`; the pool source ignores it. */
+export function preparingGateMet(
+  tx: SqlLike,
+  uploadId: string,
+  audioSource: "pool" | "upload",
+): boolean {
+  if (audioSource === "pool") return true; // the manifest is the authority (I1)
+  const row = tx
+    .exec<{ status: string }>(
+      "SELECT status FROM audio_intents WHERE upload_id = ?",
+      uploadId,
+    )
+    .toArray();
+  return row.length > 0 && row[0]!.status === "verified";
+}

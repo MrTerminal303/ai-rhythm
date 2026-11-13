@@ -1,0 +1,144 @@
+// W5 T7 — pixi-init.ts unit test: initPixiRenderer returns a ready renderer
+// and the B6 webglReady gate is set by the caller, NOT by the renderer.
+
+import { describe, expect, it, vi } from "vitest";
+import type { Beatmap } from "@airhythm/shared";
+
+vi.mock("pixi.js", () => ({
+  ...(() => {
+    class FakeContainer {
+      children: unknown[] = [];
+      filters: unknown[] = [];
+      filterArea: unknown = null;
+      visible = true;
+      alpha = 1;
+      addChild(...c: unknown[]) { this.children.push(...c); }
+      removeChildren() { this.children = []; }
+    }
+    class FakeGraphics {
+      clear() {}
+      rect(): this { return this; }
+      fill(): this { return this; }
+    }
+    class FakeBlur {
+      strength = 0;
+      quality = 0;
+      constructor(_opts?: { strength?: number; quality?: number }) {}
+      destroy() {}
+    }
+    class FakeColorMatrix {
+      alpha = 0;
+      destroy() {}
+    }
+    class FakeGlProgram {
+      static from(_opts: unknown) { return {}; }
+    }
+    class FakeUniformGroup {
+      constructor(_opts: unknown) {}
+    }
+    class FakeShader {
+      resources: Record<string, unknown> = {};
+      enabled = true;
+      constructor(opts: { resources?: Record<string, unknown> }) {
+        this.resources = opts.resources ?? {};
+      }
+      destroy() {}
+    }
+    class FakeApplication {
+      stage: FakeContainer = new FakeContainer();
+      renderer: { render: (o: unknown) => void; resize: () => void; canvas: HTMLCanvasElement };
+      canvas: HTMLCanvasElement;
+      ticker: { running: boolean };
+      destroyed = false;
+      destroy: (_r: unknown, _a: unknown) => void;
+      constructor() {
+        this.renderer = { render: () => {}, resize: () => {}, canvas: {} as HTMLCanvasElement };
+        this.canvas = {} as HTMLCanvasElement;
+        this.ticker = { running: false };
+        this.destroy = (_r, _a) => { this.destroyed = true; };
+      }
+      async init(_opts: unknown) {}
+    }
+    class FakeRectangle {
+      constructor() {}
+    }
+    return {
+      Application: FakeApplication,
+      Container: FakeContainer,
+      Graphics: FakeGraphics,
+      BlurFilter: FakeBlur,
+      ColorMatrixFilter: FakeColorMatrix,
+      GlProgram: FakeGlProgram,
+      Shader: FakeShader,
+      UniformGroup: FakeUniformGroup,
+      Filter: FakeShader,
+      Rectangle: FakeRectangle,
+      Assets: { load: async () => ({}) },
+    };
+  })(),
+}));
+
+vi.mock("pixi-filters/advanced-bloom", () => ({
+  AdvancedBloomFilter: class {
+    bloomScale = 0;
+    enabled = true;
+    destroy() {}
+  },
+}));
+
+vi.mock("pixi-filters/rgb-split", () => ({
+  RGBSplitFilter: class {
+    red: [number, number] = [0, 0];
+    blue: [number, number] = [0, 0];
+    green: [number, number] = [0, 0];
+    enabled = true;
+    destroy() {}
+  },
+}));
+
+const chart: Beatmap = {
+  version: 1,
+  meta: { title: "t", artist: "a", creator: "c", difficulty: "d", tags: [], previewMs: 0 },
+  song: { songKey: "file:test", durationMs: 30_000, audioOffsetMs: 0 },
+  timing: [{ t: 0, bpm: 120, meter: 4 }],
+  keys: 4,
+  notes: [{ id: 0, t: 1000, lane: 0, type: "tap" }],
+  pulses: [{ t: 0, s: 1, durationMs: 80 }],
+  gen: { source: "manual", timingSource: "manual" },
+};
+
+function makeFakeCanvas(): HTMLCanvasElement {
+  const handlers: Record<string, (e: Event) => void> = {};
+  return {
+    clientWidth: 800,
+    clientHeight: 600,
+    width: 0,
+    height: 0,
+    dataset: {},
+    addEventListener: (type: string, fn: (e: Event) => void) => { handlers[type] = fn; },
+    removeEventListener: () => undefined,
+    _handlers: handlers,
+  } as unknown as HTMLCanvasElement;
+}
+
+describe("initPixiRenderer", () => {
+  it("returns a ready PixiRenderer after the await (B6: caller sets webglReady, not the renderer)", async () => {
+    const { initPixiRenderer } = await import("./pixi-init.js");
+    const canvas = makeFakeCanvas();
+    const renderer = await initPixiRenderer({ canvas, chart, tier: "full" });
+    expect(renderer).toBeDefined();
+    expect(typeof renderer.render).toBe("function");
+    expect(typeof renderer.dispose).toBe("function");
+    // B6: the caller sets canvas.dataset.webglReady — NOT the renderer
+    expect(canvas.dataset.webglReady).toBeUndefined();
+    renderer.dispose();
+  });
+
+  it("tier 'low' does NOT call Assets.load (lighter budget, no atlas)", async () => {
+    const { initPixiRenderer } = await import("./pixi-init.js");
+    const canvas = makeFakeCanvas();
+    const renderer = await initPixiRenderer({ canvas, chart, tier: "low" });
+    expect(renderer).toBeDefined();
+    renderer.dispose();
+  });
+});

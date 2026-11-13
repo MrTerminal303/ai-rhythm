@@ -21,8 +21,11 @@
     "@airhythm/chartgen": "workspace:*",
     "@airhythm/shared": "workspace:*",
     "@supabase/supabase-js": "2.118.0",
+    "motion": "14.12.0",
     "next": "16.3.8",
     "onnxruntime-web": "1.30.0",
+    "pixi-filters": "6.1.5",
+    "pixi.js": "8.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

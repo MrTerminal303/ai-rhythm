@@ -18,7 +18,9 @@ import { ResyncController } from "../../engine/resync.js";
 import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine/play-phase.js";
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
-import { WebGLRenderer, paneLayout } from "../../engine/renderer-webgl.js";
+import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-webgl.js";
+import { initPixiRenderer } from "../../engine/pixi-init.js";
+import { PixiRenderer } from "../../engine/renderer-pixi.js";
 import { OppFlash } from "../../engine/opp-flash.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
 import { resolveChartSource, resolveAudioSource, isSafeFixtureName, type AudioSource } from "../../chart-source.js";
@@ -161,7 +163,7 @@ function SoloPlayPage() {
   const phaseRef = useRef<PlayPhase>("idle");
   const phaseMachineRef = useRef<PlayPhaseMachine | null>(null);
   if (phaseMachineRef.current === null) phaseMachineRef.current = new PlayPhaseMachine();
-  const rendererRef = useRef<WebGLRenderer | null>(null);
+  const rendererRef = useRef<Renderer | null>(null);
   const chartRef = useRef<Beatmap | null>(null);
   const benchmarkRef = useRef(false);
   const perfRef = useRef<PerfMonitor | null>(null);
@@ -366,29 +368,46 @@ function SoloPlayPage() {
     // W3 T22 (B5): the renderer is constructed at mount (B6 requires webglReady before the
     // start click), so it takes the settings then; startGame re-applies the values it reads
     // so a settings edit between page load and the start click still lands this run.
-    const renderer = new WebGLRenderer(canvas, chart, {
-      scrollSpeed: getSetting("scrollSpeed"),
-      downscroll: getSetting("downscroll"),
-      onContextLost: () => {
-        // only a RUNNING game pauses; loss while paused/recovering/completed is renderer-internal
-        // (phaseMachineRef is read-only here — the machine owns transitions; enterPause guards)
-        if (phaseMachineRef.current!.current === "playing") enterPause("paused");
+    // W5 T7: the Pixi port is async (app.init is GL-backend work) — the renderer is a
+    // REF that startGame (the first click) guarantees is filled, since the B6 contract
+    // is "webglReady before any click", not "constructor at mount".
+    const rendererRefLocal: { current: Renderer | null } = { current: null };
+    void initPixiRenderer({
+      canvas,
+      chart,
+      tier: "full",
+      presentation: {
+        scrollSpeed: getSetting("scrollSpeed"),
+        downscroll: getSetting("downscroll"),
+        onContextLost: () => {
+          // only a RUNNING game pauses; loss while paused/recovering/completed is renderer-internal
+          // (phaseMachineRef is read-only here — the machine owns transitions; enterPause guards)
+          if (phaseMachineRef.current!.current === "playing") enterPause("paused");
+        },
+        // W5 T7 C: the restore re-init is renderer-internal (rearm re-uploads the
+        // atlas through its own Assets cache — no page-side re-fetch needed); the
+        // audio clock never stopped (C4), so no re-anchor.
       },
-      onContextRestored: () => { renderer.initAtlas().catch(() => {}); },
+    }).then((r) => {
+      rendererRefLocal.current = r;
+      rendererRef.current = r; // the shared ref the rest of the page reads through
+      canvas.dataset.webglReady = "true"; // the B6 e2e gate — set ONLY after init resolves
+      if (r instanceof PixiRenderer) {
+        // the __w2.atlas seam + appliedPresentation readback now come from the Pixi renderer
+      }
+    }).catch(() => {
+      // GL unavailable — the start gate stays disabled (the page's enable logic reads
+      // the same webglReady attribute, so nothing renders and no unhandled rejection)
+      console.error("[play] Pixi init failed — renderer unavailable");
     });
-    // signal ONLY after the renderer's constructor succeeded (it throws if WebGL2 is
-    // unavailable) — the B6 e2e waits on this attribute instead of calling getContext()
-    // itself, which would succeed even if the app never initialized the renderer
-    canvas.dataset.webglReady = "true";
-    // W2 T22: atlas load is opportunistic — kicked off AFTER readiness and never awaited
-    // (gameplay never blocks on assets, spec §6.4); rejection consumed so the permanent
-    // code-drawn fallback can't surface as an unhandled rejection in the B6 e2e
-    renderer.initAtlas().catch(() => {});
+    rendererRef.current = null; // overwritten by the .then above once init resolves
     // PerfMonitor created INSIDE the mount effect (stable for the effect's lifetime),
     // never at component scope — React re-renders driven by snapshot updates would
     // otherwise reset the metrics every frame (p95 would be garbage).
     const perf = new PerfMonitor();
-    rendererRef.current = renderer;
+    // W5 T7: the renderer ref is filled by the initPixiRenderer promise above
+    // (the constructor is sync; the GL backend is async — webglReady is set
+    // in the .then, NOT here, since the renderer is not usable until then).
     chartRef.current = chart;
     benchmarkRef.current = benchmark;
     perfRef.current = perf;
@@ -422,7 +441,7 @@ function SoloPlayPage() {
           return Math.sqrt(sum / buf.length);
         },
         // F11 (final review): the renderer's committed atlas outcome — see the type comment.
-        atlas: () => rendererRef.current?.atlasState ?? null,
+        atlas: () => (rendererRef.current as PixiRenderer | null)?.atlasState ?? null,
         phase: () => phaseRef.current,
         noteCount: () => chart.notes.length,
         ctxSnapshot: () => {
@@ -506,10 +525,15 @@ function SoloPlayPage() {
           cancelAnimationFrame(rafRef.current);
           perfReportRef.current?.("forced");
         },
-        appliedPresentation: () => renderer.appliedPresentation,
+        appliedPresentation: () => {
+          const r = rendererRefLocal.current;
+          if (r === null) return { scrollSpeed: SCROLL_PX_PER_MS_DEFAULT, downscroll: false, visualOffsetMs: 0 };
+          const px = r as import("../../engine/renderer-pixi.js").PixiRenderer;
+          return { scrollSpeed: px.appliedPresentation.scrollSpeed, downscroll: px.appliedPresentation.downscroll, visualOffsetMs: px.appliedPresentation.visualOffsetMs };
+        },
       };
     }
-    const onResize = () => renderer.resize();
+    const onResize = () => rendererRefLocal.current?.resize?.();
     onResizeRef.current = onResize;
     window.addEventListener("resize", onResize);
     window.addEventListener("blur", pauseGame); // tab/window blur while playing → pause (T10)
@@ -659,8 +683,8 @@ function SoloPlayPage() {
       // to the mount-time renderer; volumes shape the audio graph built just below; and the
       // keybind map is resolved once and shared by judging, held-lane tracking and the
       // input-latency probe (they must agree on what counts as a lane key).
-      const presentation = { scrollSpeed: getSetting("scrollSpeed"), downscroll: getSetting("downscroll"), visualOffsetMs: getSetting("visualOffsetMs") };
-      renderer.setPresentation(presentation);
+      const presentation = { intensity: "full" as const, scrollSpeed: getSetting("scrollSpeed"), downscroll: getSetting("downscroll"), visualOffsetMs: getSetting("visualOffsetMs") };
+      renderer.setPresentation?.(presentation);
       const volumes = {
         master: getSetting("masterVolume"),
         music: getSetting("musicVolume"),
@@ -1199,13 +1223,10 @@ function RoomPlayPage({ code }: { code: string }) {
     let batchTimer: number | undefined;
     let waitTimer: number | undefined;
     let removeKey: (() => void) | null = null;
+    let renderer: Renderer | null = null;
+    let initPromise: Promise<void> | null = null;
+    let pendingRun: (() => void) | null = null;
 
-    const renderer = new WebGLRenderer(canvas, slot.chart, {
-      scrollSpeed: getSetting("scrollSpeed"),
-      downscroll: getSetting("downscroll"),
-    });
-    canvas.dataset.webglReady = "true";
-    renderer.initAtlas().catch(() => {});
     const flashes = new OppFlash(slot.chart);
     flashRef.current = flashes;
     // The opponent pane renders the SAME chart at the SAME time. The server sends aggregates +
@@ -1213,9 +1234,40 @@ function RoomPlayPage({ code }: { code: string }) {
     // the flash set — never from a second judgement of our own.
     const oppStates: NoteState[] = slot.chart.notes.map(() => "pending");
     const dual: Renderer = {
-      render: (chartTimeMs, own) => renderer.renderDual(chartTimeMs, own, oppStates, flashes.active(chartTimeMs)),
-      dispose: () => renderer.dispose(),
+      render: (chartTimeMs, own) => {
+        // W5 T7: the room path is click-gated (Ready → activation), so the async init has
+        // settled by the time any frame is drawn; the guard is a no-op on the happy path.
+        if (renderer === null) return;
+        const r = renderer as import("../../engine/renderer-pixi.js").PixiRenderer;
+        r.renderDual(chartTimeMs, own, oppStates, flashes.active(chartTimeMs));
+      },
+      renderDual: (chartTimeMs, own, opp, oppFlash) => {
+        if (renderer === null) return;
+        const r = renderer as import("../../engine/renderer-pixi.js").PixiRenderer;
+        r.renderDual(chartTimeMs, own, opp, oppFlash);
+      },
+      dispose: () => { renderer?.dispose(); },
     };
+
+    initPromise = initPixiRenderer({
+      canvas,
+      chart: slot.chart,
+      tier: "full",
+      presentation: {
+        scrollSpeed: getSetting("scrollSpeed"),
+        downscroll: getSetting("downscroll"),
+      },
+    }).then((r) => {
+      if (cancelled) { r.dispose(); return; }
+      renderer = r;
+      canvas.dataset.webglReady = "true";
+      // If the run already started while init was in flight, kick it now.
+      const p = pendingRun;
+      pendingRun = null;
+      if (p !== null) p();
+    }).catch(() => {
+      console.error("[play] room Pixi init failed");
+    });
 
     const pairKeeper = new ClockPairKeeper(ctx, {
       readOutputTimestamp: () => {
@@ -1249,8 +1301,8 @@ function RoomPlayPage({ code }: { code: string }) {
         playbackPositionMs: () => clock.playbackPositionMs(),
         // Both panes are drawn from ONE renderer call; this reads the renderer's OWN per-frame
         // pane count, so the gate asserts the renderDual path actually ran rather than trusting
-        // this page to say so.
-        renderDualActive: () => renderer.panesDrawnLastFrame === 2,
+        // this page to say so. W5 T7: the Pixi renderer's seam is on the PixiRenderer class.
+        renderDualActive: () => (renderer as PixiRenderer | null)?.panesDrawnLastFrame === 2,
         paneLayouts: () => [paneLayout(canvas.clientWidth, "opp"), paneLayout(canvas.clientWidth, "own")],
         forcePerfReport: () => emitPerfReport("forced"),
         // W4 T16 flake-fix r5 diag seam: the /play connection's own sync state, so a
@@ -1344,6 +1396,14 @@ function RoomPlayPage({ code }: { code: string }) {
       }
       // THE shared projection — `startAt` is server-domain; the anchor maps it into this
       // client's perf domain; startCtxTimeSeconds lands it on the AudioContext timeline.
+      // W5 T7: the Pixi init is async — if it has not settled yet, defer the run start;
+      // when it does, resume from here.
+      if (renderer === null && initPromise !== null) {
+        const start = () => begin();
+        if (initPromise === null) return start(); // already settled
+        initPromise.then(start).catch(() => {});
+        return;
+      }
       clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
       pairKeeper.invalidate();
       batchTimer = window.setInterval(() => {
@@ -1402,7 +1462,7 @@ function RoomPlayPage({ code }: { code: string }) {
       } catch {
         /* the clock never started (start_at never arrived) */
       }
-      renderer.dispose();
+      renderer?.dispose();
       flashRef.current = null;
     };
   }, [adopted, slot, handoff, fatal]);

@@ -241,9 +241,9 @@ describe("W4: note leading edge meets the judgement line", () => {
       // not keep the position it had at construction
       const up = new WebGLRenderer(makeFakeCanvas(), atlasChart);
       expect(up.hitLineYPx).toBeCloseTo(600 * 0.82, 6);
-      up.setPresentation({ downscroll: true });
+      up.setPresentation?.({ downscroll: true });
       expect(up.hitLineYPx).toBeCloseTo(600 * 0.18, 6);
-      up.setPresentation({ downscroll: false });
+      up.setPresentation?.({ downscroll: false });
       expect(up.hitLineYPx).toBeCloseTo(600 * 0.82, 6);
       up.dispose();
     } finally {

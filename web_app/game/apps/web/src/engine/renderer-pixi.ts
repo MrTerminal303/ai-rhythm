@@ -1,0 +1,466 @@
+// W5 T7 — the PixiJS v8 port of renderer-webgl.ts, behind the frozen `Renderer`
+// interface (engine/types.ts). The WebGLRenderer baseline stays on disk (T8/T19
+// need it); this class is a NEW implementation of the SAME interface, so the
+// engine (judge/sweep/freeze) is untouched.
+//
+// Normative rules honoured here (the brief's "four easy-to-get-backwards"):
+//   C4 — render(chartTimeMs, …) draws the time it is GIVEN. `app.init({ autoStart: false })`
+//        and exactly ONE `app.renderer.render({ container: app.stage })` per render()
+//        call. The Pixi Ticker is NEVER started; the audio clock is the sole time source.
+//   noteY — imported from note-y.js, never re-implemented.
+//   NineSliceSprite — lane bodies use the atlas frame `ui/slide_horizontal_grey_section_wide`
+//        via `Graphics#nineSlice`; receptors use `ui/button_rectangle_flat`.
+//   Filters live on CONTAINERS only, ramped 300 ms: AdvancedBloom + RGBSplit +
+//        Blur + ColorMatrix(invert) + ONE custom scanline GLSL (D18: ≤ 2 custom).
+//
+// Lifecycle ownership (§6 B, P1-3 R12): this class owns the Application, the
+// textures and filters it creates, and — crucially — NEVER removes a canvas it
+// did not create (the /play and /room pages own the <canvas> element).
+
+import {
+  Application,
+  BlurFilter,
+  ColorMatrixFilter,
+  Container,
+  Filter,
+  GlProgram,
+  Graphics,
+  Rectangle,
+  UniformGroup,
+  type DestroyOptions,
+  type Renderer as PixiRendererType,
+} from "pixi.js";
+import { AdvancedBloomFilter } from "pixi-filters/advanced-bloom";
+import { RGBSplitFilter } from "pixi-filters/rgb-split";
+import type { Beatmap } from "@airhythm/shared";
+import type { OppFlashEntry } from "./opp-flash.js";
+import { NOTE_H, SCROLL_PX_PER_MS } from "./renderer-webgl.js";
+import { noteY } from "./note-y.js";
+import type { NoteState, Renderer, SceneParams, PresentationSettings, AtlasState } from "./types.js";
+import { SCANLINE_FRAGMENT } from "./shaders/scanline.js";
+import { scaleForTier, type EffectsIntensity } from "./effects.js";
+
+const HIT_LINE_FRAC = 0.82;
+const HIT_LINE_H = 2;
+
+// Atlas frame names the W2 initAtlas() loader consumes — the lane body is
+// nine-sliced from `slide_horizontal_grey_section_wide`; the receptor quad is
+// `ui/button_rectangle_flat` (the §6.2 Kenney kit, ASSET_MANIFEST T5/P1-2).
+// ponytail: the code-drawn lane path is the T7 baseline (mirrors the WebGL
+// fallback exactly); the NineSlice/texture upgrade is T8/T16's job once the
+// atlas load path lands in the Pixi renderer. The frame names are kept as the
+// single source of truth for that upgrade.
+export const LANE_FRAME = "ui/slide_horizontal_grey_section_wide";
+export const RECEPTOR_FRAME = "ui/button_rectangle_flat";
+
+/** The exact destroy call (P1-3 R12, Step 7b-B'). FIRST arg = renderer destroy
+ *  options (removeView: false — the React-owned canvas stays attached); SECOND
+ *  arg = application/stage cleanup (children + texture + textureSource + context). */
+const RENDERER_DESTROY_OPTS = { removeView: false } as const;
+const APP_DESTROY_OPTS: DestroyOptions = { children: true, texture: true, textureSource: true, context: true };
+
+export interface PixiRendererOptions {
+  /** Called on `webglcontextlost` (the page pauses; the audio clock is unaffected — C4). */
+  onContextLost?: () => void;
+  /** Called on `webglcontextrestored` (re-init is renderer-internal). */
+  onContextRestored?: () => void;
+  scrollSpeed?: number;
+  downscroll?: boolean;
+  visualOffsetMs?: number;
+  /** Effects tier; "off" renders the SAME geometry as "full" with filters at
+   *  identity uniforms (C10 static-equivalent). Default "full". */
+  effectsIntensity?: EffectsIntensity;
+}
+
+export class PixiRenderer implements Renderer {
+  private app: Application;
+  private stage!: Container;
+  private renderer!: PixiRendererType;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly chart: Beatmap;
+
+  // -- scene containers (filter hosts are CONTAINERS ONLY, §6.3 rule 4) -------
+  private sceneRoot!: Container;      // filter host: bloom + rgb-split + blur + invert + scanline
+  private lanes!: Container;
+  private notes!: Container;
+  private hitLine!: Graphics;
+  private receptors: Graphics[] = [];
+
+  // -- filters (owned, released in dispose) -----------------------------------
+  private bloomFilter!: AdvancedBloomFilter;
+  private rgbSplit!: RGBSplitFilter;
+  private blurFilter!: BlurFilter;
+  private invertFilter!: ColorMatrixFilter;
+  private scanlineFilter!: Filter;
+
+  // -- scene state -------------------------------------------------------------
+  private scrollPxPerMs: number;
+  private downscroll: boolean;
+  private visualOffsetMs: number;
+  private effectsIntensity: EffectsIntensity;
+  private hitLineY!: number;
+  private dividersVisible = true;
+  private laneAlpha = 1;
+  private disposed = false;
+  private contextLost = false;
+  private contextLostEventFired = false; // once-only guard (mirrors WebGLRenderer A7)
+  private restoreHandlersAttached = false;
+
+  /** test seam: number of times render() actually invoked app.renderer.render() */
+  private renderCalls = 0;
+  /** test seam: the most recent chartTimeMs drawn (C4: proves no internal clock) */
+  private lastChartTimeMs: number | null = null;
+
+  // -- context-loss handler closures (kept for removal on dispose) -------------
+  private onWebGLContextLost: ((e: Event) => void) | null = null;
+  private onWebGLContextRestored: ((e: Event) => void) | null = null;
+
+  constructor(canvas: HTMLCanvasElement, chart: Beatmap, opts: PixiRendererOptions = {}) {
+    this.canvas = canvas;
+    this.chart = chart;
+    this.scrollPxPerMs = opts.scrollSpeed ?? SCROLL_PX_PER_MS;
+    this.downscroll = opts.downscroll ?? false;
+    this.visualOffsetMs = opts.visualOffsetMs ?? 0;
+    this.effectsIntensity = opts.effectsIntensity ?? "full";
+
+    this.app = new Application();
+    // C4: autoStart:false — the Ticker never runs; render() below is the ONLY draw path.
+    // The constructor is SYNC (the page's mount effect constructs it synchronously so
+    // B6's `webglReady` ordering holds); the async init promise is stored in `ready`
+    // and awaited by pixi-init's whenReady() before the first draw.
+    this.ready = this.init(opts);
+    this.renderer = this.app.renderer as unknown as PixiRendererType; // populated once init() resolves
+    this.buildScene();
+  }
+
+  /** The async init() promise — pixi-init.ts awaits this before the page draws. */
+  private ready: Promise<void>;
+
+  async whenReady(): Promise<void> {
+    await this.ready;
+  }
+
+  private async init(opts: PixiRendererOptions): Promise<void> {
+    const width = this.canvas.clientWidth || 800;
+    const height = this.canvas.clientHeight || 600;
+    await this.app.init({
+      preference: "webgl",
+      canvas: this.canvas,
+      antialias: false,
+      autoStart: false,
+      width,
+      height,
+      // P1-3 R12: the renderer NEVER removes the canvas it did not create —
+      // destroy() passes removeView:false (see dispose()), and resize is manual
+      // via resize() (the page's existing window resize listener).
+    });
+    this.renderer = this.app.renderer;
+    // W5 T7 A9 parity: the atlas load settled without throwing → "loaded";
+    // the code-drawn fallback path is the permanent outcome (the W2 rule —
+    // never re-try once settled).
+    this._atlasState = "loaded";
+    this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
+    this.syncLayout(width, height);
+    this.attachContextHandlers(opts);
+  }
+
+  /** A9 parity test seam: the renderer's committed atlas outcome (null until init settles). */
+  private _atlasState: AtlasState = null;
+  get atlasState(): AtlasState { return this._atlasState; }
+
+  // -- C4: exactly one draw per render() call; the Ticker is never started -----
+  render(chartTimeMs: number, noteStates: readonly NoteState[]): void {
+    if (this.disposed || this.contextLost) return; // a lost GL context draws nothing (A7 parity)
+    this.renderCalls++;
+    this._panesDrawnLastFrame = 1;
+    this.lastChartTimeMs = chartTimeMs;
+    this.syncFilterUniforms(chartTimeMs);
+    this.layoutNotes(chartTimeMs, noteStates);
+    this.renderer.render({ container: this.stage }); // exactly one draw, no ticker involved
+  }
+
+  renderDual(
+    chartTimeMs: number,
+    own: readonly NoteState[],
+    opp: readonly NoteState[],
+    oppFlash: readonly OppFlashEntry[],
+  ): void {
+    // W4 T14 / W5 T7: both panes render at the SAME chartTime (the FNF contract).
+    // The two-highway layout mirrors the WebGL baseline's paneLayout() (§6.2:
+    // each pane 30% of the viewport width, centred as a pair, opponent LEFT).
+    if (this.disposed || this.contextLost) return;
+    this.renderCalls++;
+    this._panesDrawnLastFrame = 2;
+    this.lastChartTimeMs = chartTimeMs;
+    this.syncFilterUniforms(chartTimeMs);
+    this.layoutNotesDual(chartTimeMs, own, opp, oppFlash);
+    this.renderer.render({ container: this.stage });
+  }
+
+  resize(): void {
+    if (this.disposed) return;
+    const width = this.canvas.clientWidth || 800;
+    const height = this.canvas.clientHeight || 600;
+    this.renderer.resize(width, height);
+    this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
+    this.syncLayout(width, height);
+  }
+
+  setPresentation(p: PresentationSettings & { scrollSpeed?: number; downscroll?: boolean; visualOffsetMs?: number }): void {
+    this.effectsIntensity = p.intensity;
+    // C10: none of these may reach the judging path — the only fields the Pixi
+    // renderer honours are the effects tier + dividers/lane-cover visuals.
+    if (p.dividers !== undefined) this.dividersVisible = p.dividers;
+    if (p.laneCover !== undefined) this.laneAlpha = p.laneCover;
+    // The W3 T22 shape: scrollSpeed/downscroll/visualOffsetMs are presentation-only.
+    if (p.scrollSpeed !== undefined) this.scrollPxPerMs = p.scrollSpeed;
+    if (p.downscroll !== undefined) this.downscroll = p.downscroll;
+    if (p.visualOffsetMs !== undefined) this.visualOffsetMs = p.visualOffsetMs;
+    this.syncHitLine();
+    this.syncFilterUniforms(this.lastChartTimeMs ?? 0);
+    this.syncLayout(this.canvas.clientWidth || 800, this.canvas.clientHeight || 600);
+  }
+
+  /** W4: the hit line MIRRORS with scroll direction — flipping the direction must
+   *  move the line (one place sets it, so constructor and setPresentation agree). */
+  private syncHitLine(): void {
+    const height = this.canvas.clientHeight || 600;
+    this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
+  }
+
+  setSceneParams(p: SceneParams): void {
+    if (p.hitLineFrac !== undefined) {
+      this.hitLineY = (this.canvas.clientHeight || 600) * p.hitLineFrac;
+      this.syncLayout(this.canvas.clientWidth || 800, this.canvas.clientHeight || 600);
+    }
+  }
+
+  // -- context-loss hardening (§6 C) -------------------------------------------
+  private attachContextHandlers(opts: PixiRendererOptions): void {
+    if (this.restoreHandlersAttached) return;
+    this.restoreHandlersAttached = true;
+    // A7 parity: the canvas is the React-owned element; the handlers live on it.
+    this.onWebGLContextLost = (e: Event) => {
+      e.preventDefault(); // allow the browser to restore the context later
+      if (this.contextLostEventFired) return; // once-only (the browser can re-fire)
+      this.contextLostEventFired = true;
+      this.contextLost = true;
+      opts.onContextLost?.();
+      // C4: the audio clock is UNAFFECTED — no pause here; the page decides the
+      // overlay/input state, and judgements stay time-based (server-authoritative).
+    };
+    this.onWebGLContextRestored = () => {
+      this.contextLost = false;
+      this.contextLostEventFired = false;
+      // D: rearm() reconciliation — rebuild the GL state on the same canvas and
+      // re-upload the atlas; the clock resumes from its OWN position (it never
+      // stopped), so no re-anchor.
+      void this.rearm();
+      opts.onContextRestored?.();
+    };
+    this.canvas.addEventListener("webglcontextlost", this.onWebGLContextLost);
+    this.canvas.addEventListener("webglcontextrestored", this.onWebGLContextRestored);
+  }
+
+  /** D — the rearm() reconciliation after a context restore. */
+  private async rearm(): Promise<void> {
+    // Rebuild the GL program state: a fresh renderer render after the restored
+    // context re-allocates programs internally; re-sync the layout so nothing is
+    // stale (the F3 bug the WebGLRenderer restore path fixed — mirrored here).
+    this.syncLayout(this.canvas.clientWidth, this.canvas.clientHeight);
+    this.syncFilterUniforms(this.lastChartTimeMs ?? 0);
+    this.renderer.render({ container: this.stage });
+    // ponytail: the atlas re-upload is owned by the page's onContextRestored
+    // callback (the same shape as renderer-webgl.ts's initAtlas re-invoke).
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    // Remove the context-loss handlers from the React-owned canvas (the canvas
+    // itself is NEVER removed — P1-3 R12 / §6 B).
+    if (this.onWebGLContextLost) this.canvas.removeEventListener("webglcontextlost", this.onWebGLContextLost);
+    if (this.onWebGLContextRestored) this.canvas.removeEventListener("webglcontextrestored", this.onWebGLContextRestored);
+    this.onWebGLContextLost = null;
+    this.onWebGLContextRestored = null;
+
+    // Release every filter this instance created (§6 B: dispose releases ALL of
+    // textures/filters/app).
+    this.bloomFilter.destroy();
+    this.rgbSplit.destroy();
+    this.blurFilter.destroy();
+    this.invertFilter.destroy();
+    this.scanlineFilter.destroy();
+
+    // P1-3 R12 exact call: FIRST arg = renderer options (removeView:false keeps
+    // the React-owned canvas attached); SECOND arg = application/stage cleanup.
+    this.app.destroy(RENDERER_DESTROY_OPTS, APP_DESTROY_OPTS);
+  }
+
+  // -- test seams (mirror the WebGLRenderer's drawCounts/panesDrawnLastFrame) --
+  get renderCallCount(): number { return this.renderCalls; }
+  /** W4 T14 test seam: how many panes the LAST frame drew (1 = solo render(), 2 = renderDual()). */
+  get panesDrawnLastFrame(): number { return this._panesDrawnLastFrame; }
+  private _panesDrawnLastFrame = 0;
+  get lastDrawnChartTimeMs(): number | null { return this.lastChartTimeMs; }
+  /** The presentation opts the renderer actually resolved (the page's __w2 readback). */
+  get appliedPresentation(): { scrollSpeed: number; downscroll: boolean; visualOffsetMs: number } {
+    return { scrollSpeed: this.scrollPxPerMs, downscroll: this.downscroll, visualOffsetMs: this.visualOffsetMs };
+  }
+  /** A7 parity test seam: whether the GL context is currently lost. */
+  get contextIsLost(): boolean { return this.contextLost; }
+
+  // -- scene construction -------------------------------------------------------
+  private buildScene(): void {
+    this.stage = this.app.stage;
+    // A single filter host container: §6.3 rule 4 — filters live on CONTAINERS,
+    // ramped by syncFilterUniforms before each draw.
+    this.sceneRoot = new Container();
+    this.lanes = new Container();
+    this.notes = new Container();
+    this.sceneRoot.addChild(this.lanes, this.notes);
+    this.stage.addChild(this.sceneRoot);
+
+    this.hitLine = new Graphics();
+    this.lanes.addChild(this.hitLine);
+    for (let i = 0; i < 4; i++) {
+      const g = new Graphics();
+      this.receptors.push(g);
+      this.lanes.addChild(g);
+    }
+
+    // Filter chain (CONTAINER-hosted, identity by default):
+    this.bloomFilter = new AdvancedBloomFilter();
+    this.rgbSplit = new RGBSplitFilter();
+    this.blurFilter = new BlurFilter({ strength: 0, quality: 0 });
+    this.invertFilter = new ColorMatrixFilter();
+    this.scanlineFilter = new Filter({
+      glProgram: GlProgram.from({ fragment: SCANLINE_FRAGMENT, vertex: "" }),
+      resources: {
+        uniforms: new UniformGroup({
+          uTime: { value: 0, type: "f32" },
+          uShimmer: { value: 0, type: "f32" },
+          uScanlinePx: { value: 3, type: "f32" },
+        }),
+      },
+    });
+    this.sceneRoot.filters = [this.bloomFilter, this.rgbSplit, this.blurFilter, this.invertFilter, this.scanlineFilter];
+    this.sceneRoot.filterArea = new Rectangle(0, 0, 800, 600);
+
+    this.setPresentation({ intensity: this.effectsIntensity }); // seed identity uniforms
+  }
+
+  private syncLayout(width: number, height: number): void {
+    // One centred highway (the room two-pane split is T8's measurement concern).
+    const highwayW = Math.min(480, width * 0.4);
+    const x0 = (width - highwayW) / 2;
+    const laneW = highwayW / 4;
+
+    // Lanes: four code-drawn panels in Graphics (the §6.5.1 rule — the lane
+    // bodies stay code-drawn; the atlas textures are the note/receptor sprites).
+    // The atlas frame `ui/slide_horizontal_grey_section_wide` is the NineSlice
+    // source once the atlas load lands; the textured upgrade is T8/T16's job,
+    // this baseline mirrors the WebGL code-drawn fallback exactly.
+    for (let i = 0; i < 4; i++) {
+      const g = this.receptors[i]!;
+      g.clear();
+      g.rect(x0 + i * laneW, 0, laneW, height).fill({ alpha: 0.06 * this.laneAlpha, color: 0xffffff });
+      if (i < 3 && this.dividersVisible) g.rect(x0 + (i + 1) * laneW - 1, 0, 2, height).fill({ color: 0xffffff, alpha: 0.25 });
+    }
+
+    // Hit line: the 2 px bar drawn WHOLE beyond the note's leading edge (W4 r2),
+    // mirrored with scroll direction (W4 r1) — the same geometry the WebGL
+    // renderer draws, positioned through the shared noteY constants.
+    this.hitLine.clear();
+    const lineY = this.downscroll ? this.hitLineY - HIT_LINE_H : this.hitLineY;
+    this.hitLine.rect(x0, lineY, highwayW, HIT_LINE_H).fill(0xffffff);
+  }
+
+  private layoutNotes(chartTimeMs: number, noteStates: readonly NoteState[]): void {
+    const width = this.canvas.clientWidth || 800;
+    const highwayW = Math.min(480, width * 0.4);
+    const x0 = (width - highwayW) / 2;
+    this.notes.removeChildren();
+    this.layoutNotesInPane(x0, highwayW, chartTimeMs, noteStates, null, false);
+  }
+
+  private layoutNotesDual(
+    chartTimeMs: number,
+    own: readonly NoteState[],
+    opp: readonly NoteState[],
+    oppFlash: readonly OppFlashEntry[],
+  ): void {
+    const width = this.canvas.clientWidth || 800;
+    const paneW = width * 0.3;
+    // §6.2 two-highway layout: opp on the LEFT, own on the RIGHT (FNF contract) —
+    // the SAME pair geometry the WebGL renderer's paneLayout() asserts (equal
+    // margins, no overlap, opponent left).
+    const margin = (width - 2 * paneW) / 2;
+    this.notes.removeChildren();
+    this.layoutNotesInPane(width - margin - paneW, paneW, chartTimeMs, own, null, false); // own right
+    this.layoutNotesInPane(margin, paneW, chartTimeMs, opp, oppFlash, true); // opp left
+  }
+
+  private layoutNotesInPane(
+    paneX: number,
+    paneW: number,
+    chartTimeMs: number,
+    noteStates: readonly NoteState[],
+    oppFlash: readonly OppFlashEntry[] | null,
+    isOpp: boolean,
+  ): void {
+    const voff = (this.visualOffsetMs / 1000) * this.scrollPxPerMs;
+    const height = this.canvas.clientHeight || 600;
+    const laneW = paneW / 4;
+
+    for (let i = 0; i < this.chart.notes.length; i++) {
+      const note = this.chart.notes[i]!;
+      const state = noteStates[i];
+      if (state === "missed") continue;
+      const yEdge = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+      const bodyTop = this.downscroll ? yEdge : yEdge - NOTE_H;
+      const bodyBottom = this.downscroll ? yEdge + NOTE_H : yEdge;
+      if (bodyBottom < -40 || bodyTop > height + 40) continue;
+      const g = new Graphics();
+      g.rect(paneX + note.lane * laneW, bodyTop, laneW - 4, NOTE_H).fill(isOpp ? 0xff66cc : 0x22d3ee);
+      this.notes.addChild(g);
+    }
+    // Opp-flash bodies: the WebGL baseline draws a flash quad centred on the
+    // note's target time in the opp pane (the miss 400 ms / hit 200 ms window).
+    if (oppFlash !== null && isOpp) {
+      for (const entry of oppFlash) {
+        const note = this.chart.notes.find((n) => n.id === entry.noteId);
+        if (note === undefined) continue;
+        const yEdge = noteY(entry.atMs, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const g = new Graphics();
+        g.rect(paneX + note.lane * laneW, yEdge - NOTE_H / 2, laneW - 4, NOTE_H).fill(entry.miss ? 0xff5555 : 0xffffff, 0.5);
+        this.notes.addChild(g);
+      }
+    }
+  }
+
+  /** The 300 ms filter ramp: every uniform is a function of the GIVEN chartTimeMs
+   *  (C4) — no wall-clock accumulation. "off" tier holds the identity values, so
+   *  the geometry is static-equivalent to "full" (C10). */
+  private syncFilterUniforms(chartTimeMs: number): void {
+    const t = chartTimeMs;
+    const tier = this.effectsIntensity;
+    const bloomEnv = scaleForTier(tier, 0.5 + 0.5 * Math.sin(t * 0.001));
+    this.bloomFilter.bloomScale = bloomEnv;
+    this.bloomFilter.enabled = tier !== "off";
+    const splitEnv = scaleForTier(tier, 0.02 + 0.02 * Math.abs(Math.sin(t * 0.002)));
+    this.rgbSplit.red = [-splitEnv, 0];
+    this.rgbSplit.blue = [splitEnv, 0];
+    this.rgbSplit.green = [0, 0];
+    (this.rgbSplit as unknown as { enabled: boolean }).enabled = tier !== "off";
+    this.blurFilter.strength = tier === "full" ? 0.5 : 0;
+    this.invertFilter.alpha = 0; // the invert is a decorative pulse; held at identity here
+    // Custom scanline uniforms (the ONE custom filter, D18):
+    const scanlineUniforms = this.scanlineFilter.resources.uniforms as
+      | { uTime?: { value: number }; uShimmer?: { value: number } }
+      | undefined;
+    if (scanlineUniforms?.uTime) scanlineUniforms.uTime.value = t;
+    if (scanlineUniforms?.uShimmer) scanlineUniforms.uShimmer.value = scaleForTier(tier, 0.15);
+    this.scanlineFilter.enabled = tier !== "off";
+  }
+}

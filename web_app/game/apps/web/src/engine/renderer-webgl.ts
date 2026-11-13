@@ -1,6 +1,10 @@
 import { KEY_COUNT, type Beatmap } from "@airhythm/shared";
 import { nineSliceRect, type Slice } from "./slice9.js";
 import type { NoteState, Renderer } from "./types.js";
+// P2-12 R29: noteY lives in note-y.ts (the pure move — renderer-pixi.ts imports it
+// from there); this re-export keeps the existing test import path (./renderer-webgl.js)
+// working without duplicating the function.
+export { noteY } from "./note-y.js";
 // The flash entry type the renderer's renderDual() consumes — owned by opp-flash.ts (a leaf
 // module). The renderer takes the array structurally and never imports OppFlash's class, so the
 // dependency stays one-way: opp-flash defines the entry shape, renderer-webgl imports it. No
@@ -28,37 +32,10 @@ interface AtlasJson {
   frames: Record<string, AtlasFrameRect | undefined>;
 }
 
-// §2.8 position rule as a pure function — exported so engine-render.test.ts pins the
-// real production math (y = hitLineY - dt * scrollPxPerMs), not a test re-implementation.
-//
-// `downscroll` (W3 T22) mirrors the result about the hit line, so notes approach the judgement
-// line from ABOVE; both directions meet exactly at the hit line.
-//
-// W4 fix r1: the returned y is the note's LEADING EDGE, not its centre. Every VSRG anchors the
-// leading edge of the note to the judgement line — osu!mania's skin.ini `HitPosition` (default
-// 402/480 = 83.75%) is documented as "the bottom of your note reaches the judgment line".
-// Anchoring the centre instead (the W1-W3 behaviour) makes every hit read as visually LATE by
-// half a note height. Callers draw the note body ABOVE the returned y.
-//
-// `visualOffsetPx` shifts the whole playfield toward the player's perceptual line WITHOUT
-// touching judging: positive moves notes DOWN (they appear later), negative moves them UP.
-// Presentation only — it must never reach the input path (C10: a setting that changes judging
-// is a fairness bug).
-export function noteY(
-  noteT: number,
-  chartTimeMs: number,
-  hitLineY: number,
-  scrollPxPerMs: number,
-  downscroll = false,
-  visualOffsetPx = 0,
-): number {
-  const y = hitLineY - (noteT - chartTimeMs) * scrollPxPerMs;
-  const mirrored = downscroll ? 2 * hitLineY - y : y;
-  // Under downscroll the playfield is flipped, so a downward screen shift is an upward
-  // timeline shift: negate the offset to keep "positive = notes appear later" true in both
-  // scroll directions.
-  return mirrored + (downscroll ? -visualOffsetPx : visualOffsetPx);
-}
+// §2.8 position rule — the production math (y = hitLineY - dt * scrollPxPerMs).
+// P2-12 R29: moved to note-y.ts; this file re-exports it so existing import paths
+// (./renderer-webgl.js) keep working without duplicating the function.
+import { noteY } from "./note-y.js";
 
 /** Note body height in CSS px. The note's leading edge sits ON `noteY`, so upscroll draws the
  *  body from `y - NOTE_H` and downscroll from `y`. One constant so the draw path and the tests
@@ -159,7 +136,17 @@ export class WebGLRenderer implements Renderer {
    * Presentation only (C10): the note path and the frozen flash Y read the same pair, so a
    * change can never leave a flash drawn at a stale position.
    */
-  setPresentation(opts: { scrollSpeed?: number; downscroll?: boolean; visualOffsetMs?: number }): void {
+  /** W3 T22: apply presentation opts read at run start. Called by the play page's
+   * startGame (settings read THERE — the constructor runs at mount, before the click).
+   * Presentation only (C10): the note path and the frozen flash Y read the same pair,
+   * so a setting that changed judging would be a fairness bug.
+   *
+   * W5 T7: the method is now OPTIONAL on the frozen `Renderer` interface, so this
+   * class must mark it as such for `implements Renderer` to type-check. The WebGL
+   * renderer STILL implements every historical method (setPresentation, initAtlas,
+   * the atlasState seam…) — the interface is ADDITIVE (all optional), so nothing here
+   * changes about what the WebGL baseline supports. */
+  setPresentation?(opts: { scrollSpeed?: number; downscroll?: boolean; visualOffsetMs?: number }): void {
     if (opts.scrollSpeed !== undefined) this.scrollPxPerMs = opts.scrollSpeed;
     if (opts.downscroll !== undefined) this.downscroll = opts.downscroll;
     if (opts.visualOffsetMs !== undefined) this.visualOffsetMs = opts.visualOffsetMs;
@@ -259,7 +246,7 @@ export class WebGLRenderer implements Renderer {
     // A7: context-loss boundary — handlers registered on the GL CONTEXT, so they survive
     // the program/buffer objects (a restored context keeps its event listeners)
     this.attachContextHandlers();
-    this.resize();
+    this.resize?.();
   }
 
   /**
@@ -337,12 +324,14 @@ export class WebGLRenderer implements Renderer {
       // programs default to u_res=(0,0) and every vertex clips to +-Inf: a BLACK playfield
       // after a context restore. Re-do the resize here so the restored context draws
       // correctly immediately.
-      this.resize();
+      this.resize?.();
       this.opts.onContextRestored?.();
     }) as EventListener);
   }
 
-  resize(): void {
+  /** W5 T7: `resize` is now optional on the frozen interface; the WebGL baseline
+   *  implements it for the /play window-resize listener. */
+  resize?(): void {
     const dpr = window.devicePixelRatio || 1;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
@@ -378,7 +367,9 @@ export class WebGLRenderer implements Renderer {
    * driven by the opponent's opp_judge/opp_miss flashes (§5.7); only the local
    * player's audio plays.
    */
-  renderDual(chartTimeMs: number, own: readonly NoteState[], opp: readonly NoteState[],
+  /** W5 T7: `renderDual` is now optional on the frozen interface; the WebGL
+   *  baseline implements it for the two-pane room path (W4 T14). */
+  renderDual?(chartTimeMs: number, own: readonly NoteState[], opp: readonly NoteState[],
     oppFlash: readonly OppFlashEntry[]): void {
     this.renderPlayfield(this.width, chartTimeMs, own, opp, oppFlash);
   }
@@ -653,6 +644,9 @@ export class WebGLRenderer implements Renderer {
    * (no mid-play revert) — the ONE exception is a context loss, where initGL discards the dead
    * texture and re-arms this method for a fresh fetch. Never rejects.
    */
+  /** W5 T7: `initAtlas` is a WebGL-baseline method; the Pixi renderer's atlas
+   *  load lives in pixi-init.ts. The page calls it opportunistically — the
+   *  optional interface + this baseline method are both preserved for T8/T19. */
   initAtlas(): Promise<boolean> {
     if (this.atlasInitStarted && this.atlasInitPromise) return this.atlasInitPromise;
     this.atlasInitStarted = true;

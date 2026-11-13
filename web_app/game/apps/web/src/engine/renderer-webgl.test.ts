@@ -150,7 +150,7 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
   it("draws BOTH panes' notes, tinted by their own identity color", () => {
     withRenderer((r) => {
       const states: NoteState[] = ["pending", "pending"];
-      r.renderDual(1000, states, states, []); // note 0 (t=1000) due, note 1 ahead
+      r.renderDual!(1000, states, states, []); // note 0 (t=1000) due, note 1 ahead
       const bodies = r.solidQuads.filter((q) => near(q.h, NOTE_H));
       const own = paneLayout(VIEWPORT_W, "own");
       const opp = paneLayout(VIEWPORT_W, "opp");
@@ -175,7 +175,7 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
   it("a note's y at a given chartTime is IDENTICAL in both panes (the FNF contract)", () => {
     withRenderer((r) => {
       const states: NoteState[] = ["pending", "pending"];
-      r.renderDual(1500, states, states, []);
+      r.renderDual!(1500, states, states, []);
       const own = paneLayout(VIEWPORT_W, "own");
       const opp = paneLayout(VIEWPORT_W, "opp");
       const bodies = r.solidQuads.filter((q) => near(q.h, NOTE_H));
@@ -189,7 +189,7 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
     withRenderer((r) => {
       // slow the scroll so the elapsed-300 ms flash (150 px past the line at 0.5 px/ms,
       // past the height+40 cull) stays in view — the test pins the FADE window, not travel
-      r.setPresentation({ scrollSpeed: 0.1 });
+      r.setPresentation!({ scrollSpeed: 0.1 });
       const states: NoteState[] = ["pending", "pending"];
       const opp = paneLayout(VIEWPORT_W, "opp");
       // the flash travels with its target; its center is noteY's mirrored y
@@ -198,10 +198,10 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
         return r.solidQuads.find((q) => inPane(q.x, opp) && near(q.h, NOTE_H) && near(q.y + q.h / 2, fy));
       };
       const missFlash: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: true }];
-      r.renderDual(1300, states, states, missFlash); // 300 ms into a 400 ms miss window
+      r.renderDual!(1300, states, states, missFlash); // 300 ms into a 400 ms miss window
       expect(flashAt300()).toBeDefined(); // alpha ~0.25 — still visible
       const hitFlash: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: false }];
-      r.renderDual(1300, states, states, hitFlash); // 300 ms into a 200 ms hit window
+      r.renderDual!(1300, states, states, hitFlash); // 300 ms into a 200 ms hit window
       expect(flashAt300()).toBeUndefined(); // alpha 0 — not drawn
     });
   });
@@ -211,10 +211,10 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
       const states: NoteState[] = ["pending", "pending"];
       const opp = paneLayout(VIEWPORT_W, "opp");
       const oppBodies = () => r.solidQuads.filter((q) => near(q.h, NOTE_H) && inPane(q.x, opp));
-      r.renderDual(1000, states, states, []);
+      r.renderDual!(1000, states, states, []);
       const baseline = oppBodies().length; // the two pending note bodies
       const flashes: OppFlashEntry[] = [{ noteId: 0, kind: "tap", atMs: 1000, miss: false }];
-      r.renderDual(1000, states, states, flashes); // the flash is due NOW → centred on the hit line
+      r.renderDual!(1000, states, states, flashes); // the flash is due NOW → centred on the hit line
       const drawn = oppBodies();
       expect(drawn).toHaveLength(baseline + 1);
       // the flash body is the one centred on the judgement line (note bodies are edge-anchored)
@@ -226,7 +226,7 @@ describe("renderDual — one context, two instances worth of geometry (§5.7)", 
   it("draws lanes, receptors and ONE hit line per pane", () => {
     withRenderer((r) => {
       const states: NoteState[] = ["pending", "pending"];
-      r.renderDual(0, states, states, []);
+      r.renderDual!(0, states, states, []);
       const quads = r.solidQuads;
       expect(quads.filter((q) => near(q.h, HIT_LINE_H))).toHaveLength(2);
       expect(quads.filter((q) => near(q.h, RECEPTOR_H))).toHaveLength(8);

@@ -19,7 +19,23 @@ import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
 import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-webgl.js";
-import { initPixiRenderer } from "../../engine/pixi-init.js";
+import { initPixiRenderer, type GraphicsTier } from "../../engine/pixi-init.js";
+
+// T7 fix round 1 (I-2): the device tier override is a debug/e2e-only surface. In
+// production (no override) the caller's literal `tier` ("full") stands, exactly as
+// before — the override exists so a real probe can steer the budget without shipping
+// T8's cascade. `NEXT_PUBLIC_E2E` is inlined at `pnpm build` (absent on Vercel).
+const DEBUG_TIER_OVERRIDE_ENABLED = process.env.NEXT_PUBLIC_E2E === "1";
+function overrideGraphicsTier(): GraphicsTier | undefined {
+  if (!DEBUG_TIER_OVERRIDE_ENABLED) return undefined;
+  try {
+    const v = sessionStorage.getItem("airhythm.graphicsTier");
+    if (v === "full" || v === "low" || v === "unsupported") return v;
+  } catch {
+    /* storage unavailable — the literal tier stands */
+  }
+  return undefined;
+}
 import { PixiRenderer } from "../../engine/renderer-pixi.js";
 import { OppFlash } from "../../engine/opp-flash.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
@@ -270,7 +286,7 @@ function SoloPlayPage() {
   // (flushHeldLanesBeforePause → clock.pause() → record → applyPhase(target)) is unchanged;
   // target selects the post-pause phase: "paused" for user/blur pause, "recovering" for
   // device-change / AudioContext-interruption recovery.
-  const enterPause = (target: "paused" | "recovering"): void => {
+  const enterPause = (target: "paused" | "recovering" | "context-lost"): void => {
     if (phaseRef.current !== "playing") return;
     const clock = clockRef.current;
     const engine = engineRef.current;
@@ -296,7 +312,7 @@ function SoloPlayPage() {
   const resumeGame = (): void => {
     // W3 T7 (A11): resume accepts BOTH "paused" (user pause) and "recovering" (device-change /
     // interruption recovery) — both render the resume overlay; data-testid distinguishes them.
-    if (phaseRef.current !== "paused" && phaseRef.current !== "recovering") return;
+    if (phaseRef.current !== "paused" && phaseRef.current !== "recovering" && phaseRef.current !== "context-lost") return;
     const clock = clockRef.current;
     if (!clock) return;
     const at = pauseCtlRef.current?.pausedAtMs ?? 0;
@@ -376,13 +392,18 @@ function SoloPlayPage() {
       canvas,
       chart,
       tier: "full",
+      // I-2: a real probe can override the literal tier (T8's cascade replaces this seam;
+      // today it is the debug/e2e override — production passes undefined → "full").
+      probeGraphicsTier: async () => overrideGraphicsTier() ?? "full",
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
         onContextLost: () => {
           // only a RUNNING game pauses; loss while paused/recovering/completed is renderer-internal
           // (phaseMachineRef is read-only here — the machine owns transitions; enterPause guards)
-          if (phaseMachineRef.current!.current === "playing") enterPause("paused");
+          // I-1: a lost GL context is its own terminal-ish phase, NOT a pause: the audio
+          // clock is unaffected (C4), input stays enabled, the deadline is NOT extended.
+          if (phaseMachineRef.current!.current === "playing") enterPause("context-lost");
         },
         // W5 T7 C: the restore re-init is renderer-internal (rearm re-uploads the
         // atlas through its own Assets cache — no page-side re-fetch needed); the
@@ -1037,11 +1058,44 @@ function SoloPlayPage() {
           </Link>
         </div>
       )}
-      {!libraryError && phase !== "playing" && phase !== "completed" && (
+      {!libraryError && phase === "context-lost" && (
         <div
           className="absolute inset-0 flex flex-col items-center justify-center gap-4"
           style={{ background: "var(--bg)" }}
-          data-testid={phase === "paused" ? "pause-overlay" : phase === "recovering" ? "recovering-overlay" : "start-overlay"}
+          data-testid="context-lost-overlay"
+        >
+          <p
+            role="alert"
+            data-testid="context-lost-message"
+            style={{ color: "var(--text)", fontFamily: "var(--font-mono)", textAlign: "center" }}
+          >
+            Graphics context lost
+          </p>
+          <p style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", textAlign: "center" }}>
+            Click to resume once the graphics context is restored.
+          </p>
+          <button
+            type="button"
+            onClick={resumeGame}
+            className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            Resume
+          </button>
+        </div>
+      )}
+      {!libraryError && phase !== "playing" && phase !== "completed" && phase !== "context-lost" && (
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center gap-4"
+          style={{ background: "var(--bg)" }}
+          data-testid={
+            phase === "paused" ? "pause-overlay" : phase === "recovering" ? "recovering-overlay" : "start-overlay"
+          }
         >
           {phase === "loading" && (
             <p style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</p>
@@ -1253,6 +1307,8 @@ function RoomPlayPage({ code }: { code: string }) {
       canvas,
       chart: slot.chart,
       tier: "full",
+      // I-2: same computed-tier seam as the solo path (T8's probe replaces this override).
+      probeGraphicsTier: async () => overrideGraphicsTier() ?? "full",
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),

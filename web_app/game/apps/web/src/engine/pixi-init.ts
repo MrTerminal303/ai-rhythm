@@ -20,13 +20,22 @@ export interface PixiInitArgs {
   tier: GraphicsTier;
   /** Presentation opts forwarded to the renderer (the page reads settings at run start). */
   presentation?: PixiRendererOptions;
+  /**
+   * T7 fix round 1 (I-2): a REAL device probe can override the caller's literal `tier`.
+   * T8's `probeGraphicsTier` cascade is the production source; the page passes it here so
+   * a weak GPU actually receives the "low" budget instead of the hardcoded "full". The
+   * returned tier drives BOTH the atlas load below and the renderer's restore re-upload.
+   */
+  probeGraphicsTier?: () => GraphicsTier | Promise<GraphicsTier>;
 }
 
 export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
+  // I-2: the probe wins when supplied (the tier surface is real, not dead).
+  const tier: GraphicsTier = a.probeGraphicsTier ? await a.probeGraphicsTier() : a.tier;
   // The atlas load is opportunistic, exactly like the WebGL baseline's initAtlas
   // (gameplay never blocks on assets, spec §6.4): a failure degrades to the
   // code-drawn lane path, it does NOT reject.
-  if (a.tier === "full") {
+  if (tier === "full") {
     try {
       const sheet: Spritesheet = await Assets.load({
         alias: "atlas",
@@ -37,7 +46,7 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
       /* atlas failed — the code-drawn fallback renders (the W2 permanent-fallback rule) */
     }
   }
-  const renderer = new PixiRenderer(a.canvas, a.chart, a.presentation);
+  const renderer = new PixiRenderer(a.canvas, a.chart, a.presentation ? { ...a.presentation, tier } : { tier });
   // The renderer's constructor kicked off the async app.init(); make sure the
   // GL backend is actually up before the page draws (B6: webglReady is set
   // by the caller right after this resolves — NOT by the renderer itself).

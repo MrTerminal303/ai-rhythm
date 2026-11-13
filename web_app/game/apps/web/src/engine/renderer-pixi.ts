@@ -19,6 +19,7 @@
 
 import {
   Application,
+  Assets,
   BlurFilter,
   ColorMatrixFilter,
   Container,
@@ -35,6 +36,7 @@ import { RGBSplitFilter } from "pixi-filters/rgb-split";
 import type { Beatmap } from "@airhythm/shared";
 import type { OppFlashEntry } from "./opp-flash.js";
 import { NOTE_H, SCROLL_PX_PER_MS } from "./renderer-webgl.js";
+import type { GraphicsTier } from "./pixi-init.js";
 import { noteY } from "./note-y.js";
 import type { NoteState, Renderer, SceneParams, PresentationSettings, AtlasState } from "./types.js";
 import { SCANLINE_FRAGMENT } from "./shaders/scanline.js";
@@ -64,6 +66,10 @@ export interface PixiRendererOptions {
   onContextLost?: () => void;
   /** Called on `webglcontextrestored` (re-init is renderer-internal). */
   onContextRestored?: () => void;
+  /** T7 fix round 1 (I-4): the tier whose budget the atlas re-upload uses — the same tier
+   *  the initial load used (a "full" tier re-fetches; "low"/"unsupported" never had the
+   *  atlas, so a restore must NOT fetch it either). */
+  tier?: GraphicsTier;
   scrollSpeed?: number;
   downscroll?: boolean;
   visualOffsetMs?: number;
@@ -78,6 +84,9 @@ export class PixiRenderer implements Renderer {
   private renderer!: PixiRendererType;
   private readonly canvas: HTMLCanvasElement;
   private readonly chart: Beatmap;
+  /** I-4: kept so rearm() can read the tier after a context restore (the ctor arg is
+   *  otherwise out of scope in the async restore handler). */
+  private readonly opts: PixiRendererOptions;
 
   // -- scene containers (filter hosts are CONTAINERS ONLY, §6.3 rule 4) -------
   private sceneRoot!: Container;      // filter host: bloom + rgb-split + blur + invert + scanline
@@ -116,6 +125,7 @@ export class PixiRenderer implements Renderer {
   private onWebGLContextRestored: ((e: Event) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, chart: Beatmap, opts: PixiRendererOptions = {}) {
+    this.opts = opts;
     this.canvas = canvas;
     this.chart = chart;
     this.scrollPxPerMs = opts.scrollSpeed ?? SCROLL_PX_PER_MS;
@@ -161,6 +171,9 @@ export class PixiRenderer implements Renderer {
     this._atlasState = "loaded";
     this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
     this.syncLayout(width, height);
+    // I-3: the ctor's buildScene() still left its 800×600 default in place — derive the
+    // real area once the canvas size is known so the very FIRST frame is correct too.
+    this.applyFilterArea(width, height);
     this.attachContextHandlers(opts);
   }
 
@@ -204,6 +217,14 @@ export class PixiRenderer implements Renderer {
     this.renderer.resize(width, height);
     this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
     this.syncLayout(width, height);
+    this.applyFilterArea(width, height);
+  }
+
+  /** I-3 (T7 fix round 1): the filter pass covers the WHOLE container. buildScene()'s
+   *  800×600 default clipped it to the top-left corner on any other canvas, so every
+   *  resize re-derives it from the real canvas size (the single place it is set). */
+  private applyFilterArea(width: number, height: number): void {
+    this.sceneRoot.filterArea = new Rectangle(0, 0, width, height);
   }
 
   setPresentation(p: PresentationSettings & { scrollSpeed?: number; downscroll?: boolean; visualOffsetMs?: number }): void {
@@ -269,9 +290,23 @@ export class PixiRenderer implements Renderer {
     // stale (the F3 bug the WebGLRenderer restore path fixed — mirrored here).
     this.syncLayout(this.canvas.clientWidth, this.canvas.clientHeight);
     this.syncFilterUniforms(this.lastChartTimeMs ?? 0);
+    // I-4 (T7 fix round 1): the restore gives Pixi a NEW GL context — every texture the
+    // old context owned (the atlas included) is gone. Re-fetch the atlas so its source is
+    // re-uploaded into the fresh context (the brief's C-loss step D). "full" is the only
+    // tier that loaded it, so only "full" re-fetches; a failure degrades to the code-drawn
+    // path (the W2 permanent-fallback rule) and never rejects.
+    if (this.opts.tier !== "low" && this.opts.tier !== "unsupported") {
+      try {
+        await Assets.load({ alias: "atlas", src: ["/atlas/atlas.json", "/atlas/sprites.png"] });
+      } catch {
+        /* atlas re-fetch failed — the code-drawn fallback keeps rendering */
+        this._atlasState = "fallback";
+      }
+    }
     this.renderer.render({ container: this.stage });
-    // ponytail: the atlas re-upload is owned by the page's onContextRestored
-    // callback (the same shape as renderer-webgl.ts's initAtlas re-invoke).
+    // I-4 (T7 fix round 1): the atlas verdict is re-committed in the restored context (the
+    // "loaded" fetch settled above; a failed re-fetch committed the fallback in the catch).
+    if (this._atlasState !== "fallback") this._atlasState = "loaded";
   }
 
   dispose(): void {

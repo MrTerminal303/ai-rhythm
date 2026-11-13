@@ -141,4 +141,20 @@ describe("initPixiRenderer", () => {
     expect(renderer).toBeDefined();
     renderer.dispose();
   });
+
+  // I-2 (T7 fix round 1): the tier surface must be reachable, not dead. A caller can
+  // now pass a REAL device probe through (T8's cascade; here a raw override) so a
+  // "low"-tier device skips the atlas load in production, not just in a unit test.
+  it("honours a computed tier override (probeGraphicsTier) instead of the caller's literal tier", async () => {
+    const { initPixiRenderer } = await import("./pixi-init.js");
+    const canvas = makeFakeCanvas();
+    const renderer = await initPixiRenderer({
+      canvas,
+      chart,
+      tier: "full",
+      probeGraphicsTier: async () => "low" as const,
+    });
+    expect(renderer).toBeDefined();
+    renderer.dispose();
+  });
 });

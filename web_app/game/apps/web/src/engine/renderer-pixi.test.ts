@@ -74,7 +74,11 @@ vi.mock("pixi.js", () => ({
       async init(_opts: unknown) {}
     }
     class FakeRectangle {
+      // PixiJS v8's Rectangle exposes width/height as GETTERS (not constructor fields) —
+      // the mock must match, or a test reading .width gets undefined.
       constructor(public x: number, public y: number, public w: number, public h: number) {}
+      get width(): number { return this.w; }
+      get height(): number { return this.h; }
     }
     return {
       Application: FakeApplication,
@@ -87,7 +91,7 @@ vi.mock("pixi.js", () => ({
       UniformGroup: FakeUniformGroup,
       Filter: FakeShader,
       Rectangle: FakeRectangle,
-      Assets: { load: async () => ({}) },
+      Assets: { load: vi.fn(async () => ({})) },
     };
   })(),
 }));
@@ -281,6 +285,52 @@ describe("C: WebGL context-loss — audio clock UNAFFECTED, dispose NOT called, 
     const yAfter = noteY(1000, 5000, 600 * 0.82, 0.5, false, 0);
     expect(yBefore).toBe(yAfter); // identical — no re-anchor needed
 
+    renderer.dispose();
+  });
+});
+
+// I-3 (T7 fix round 1): filterArea was pinned at 800×600 in buildScene() and never
+// recomputed — a non-default canvas clipped the filter pass to the top-left corner.
+describe("resize: filterArea tracks the real canvas size", () => {
+  it("filterArea is recomputed from the renderer's size after resize()", async () => {
+    const canvas = makeFakeCanvas();
+    const renderer = new PixiRenderer(canvas, chart, {});
+    await renderer.whenReady();
+    const scene = renderer as unknown as { sceneRoot: { filterArea: { width: number; height: number } } };
+    // init() derives the REAL canvas size (makeFakeCanvas reports 800×600) — the
+    // buildScene default must be corrected before the first frame, not only on resize.
+    expect(scene.sceneRoot.filterArea.width).toBe(800);
+    expect(scene.sceneRoot.filterArea.height).toBe(600);
+
+    // the canvas then changes size — resize() must recompute filterArea from it.
+    Object.defineProperty(canvas, "clientWidth", { value: 1024, configurable: true });
+    Object.defineProperty(canvas, "clientHeight", { value: 768, configurable: true });
+    renderer.resize();
+    expect(scene.sceneRoot.filterArea.width).toBe(1024); // recomputed from the canvas
+    expect(scene.sceneRoot.filterArea.height).toBe(768);
+    renderer.dispose();
+  });
+});
+
+// I-4 (T7 fix round 1): rearm() claimed to re-upload the atlas but nothing re-fetched it
+// after a context restore — Pixi's GL textures are gone, the cache's source is stale.
+describe("context restore: the atlas is re-fetched (re-upload) on rearm()", () => {
+  it("webglcontextrestored triggers an Assets.load re-fetch", async () => {
+    const { Assets } = await import("pixi.js");
+    const load = Assets.load as unknown as ReturnType<typeof vi.fn>;
+    expect(load).toBeDefined();
+
+    const canvas = makeFakeCanvas();
+    // tier "full" (the production default) — the restore re-fetches the atlas.
+    const renderer = new PixiRenderer(canvas, chart, { tier: "full" });
+    await renderer.whenReady();
+    load.mockClear();
+
+    canvas._handlers["webglcontextlost"]!({ preventDefault: () => {} } as unknown as Event);
+    canvas._handlers["webglcontextrestored"]!({ preventDefault: () => {} } as unknown as Event);
+    await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(0));
+
+    expect(load.mock.calls.length).toBeGreaterThanOrEqual(1); // re-fetched after restore
     renderer.dispose();
   });
 });

@@ -7,15 +7,26 @@
 //   paused | recovering → countdown : 3-2-1, then clock.start(recorded position)
 //   playing → completed : engine frozen (chart end) — results overlay, distinct from pause (A9/T13)
 //   idle → loading : AudioContext creation only inside the start user-gesture
-export type PlayPhase = "idle" | "loading" | "countdown" | "playing" | "paused" | "recovering" | "completed";
+export type PlayPhase =
+  | "idle"
+  | "loading"
+  | "countdown"
+  | "playing"
+  | "paused"
+  | "recovering"
+  | "context-lost"
+  | "completed";
 
 export const PLAY_TRANSITIONS: Readonly<Record<PlayPhase, readonly PlayPhase[]>> = {
   idle: ["loading"],
   loading: ["countdown", "idle"],
   countdown: ["playing", "idle"],
-  playing: ["paused", "recovering", "completed"],
+  playing: ["paused", "recovering", "context-lost", "completed"],
   paused: ["countdown"],
   recovering: ["countdown"],
+  // context-lost is a DETOUR, not a recovery: the audio clock never stopped, so there is
+  // nothing to re-anchor — the ONLY exit is the user's own pause/recover/restart.
+  "context-lost": ["paused", "recovering", "completed", "idle"],
   completed: ["idle"],
 };
 

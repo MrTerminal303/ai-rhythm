@@ -1243,6 +1243,18 @@ function RoomPlayPage({ code }: { code: string }) {
   const roomRef = useRef(room);
   roomRef.current = room;
 
+  // W5 T13 — the visibility protocol: the client reports tab visibility to
+  // the DO (the DO stamps the deadline; the client's `hidden` is untrusted).
+  // A fresh `episodeId` per hidden→visible cycle; `hidden:true` fires
+  // IMMEDIATELY on `visibilitychange`→hidden; `hidden:false` on return.
+  // The return banner renders while hidden (the 20 s is a FORFEIT, not a
+  // pause — misses still accrue).
+  const [returnBanner, setReturnBanner] = useState(false);
+  const episodeIdRef = useRef<string | null>(null);
+  const hiddenAtMsRef = useRef<number | null>(null);
+  const currentRoundIdRef = useRef<string | null>(null);
+  currentRoundIdRef.current = room.round?.roundId ?? null;
+
   // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
   // so the /room → /play shared socket actually tears down.
   useEffect(() => {
@@ -1263,6 +1275,43 @@ function RoomPlayPage({ code }: { code: string }) {
     slot !== undefined &&
     handoff.poolId === slot.id &&
     handoff.ctx.state !== "closed";
+
+  // W5 T13 — the visibility protocol: the client reports tab visibility to
+  // the DO (the DO stamps the deadline; the client's `hidden` is untrusted).
+  // A fresh `episodeId` per hidden→visible cycle; `hidden:true` fires
+  // IMMEDIATELY on `visibilitychange`→hidden; `hidden:false` on return.
+  // The return banner renders while hidden (the 20 s is a FORFEIT, not a
+  // pause — misses still accrue).
+  useEffect(() => {
+    if (fatal !== null || !adopted) return;
+    const onVisibility = (): void => {
+      const roundId = currentRoundIdRef.current;
+      const conn = connRef.current;
+      if (document.visibilityState === "hidden") {
+        // fresh episodeId per cycle; send hidden IMMEDIATELY (the DO arms
+        // the 20 s ABSOLUTE deadline on its own clock — background-tab
+        // timers are throttled, so the client must not compute it).
+        episodeIdRef.current = crypto.randomUUID();
+        hiddenAtMsRef.current = performance.now();
+        setReturnBanner(true);
+        if (roundId !== null && conn !== null) {
+          conn.visibility(episodeIdRef.current, roundId, true);
+        }
+      } else {
+        // return: send matching hidden:false for the open episode
+        const episodeId = episodeIdRef.current;
+        const round = currentRoundIdRef.current;
+        setReturnBanner(false);
+        episodeIdRef.current = null;
+        hiddenAtMsRef.current = null;
+        if (episodeId !== null && round !== null && conn !== null) {
+          conn.visibility(episodeId, round, false);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [adopted, fatal]);
 
   // /play closes the handed-off context on exit (T13's /room deliberately kept it alive).
   useEffect(() => {
@@ -1630,6 +1679,17 @@ function RoomPlayPage({ code }: { code: string }) {
         <p data-testid="room-waiting-start" className="absolute inset-x-0 bottom-8 text-center text-sm" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
           Waiting for the shared start…
         </p>
+      )}
+      {/* W5 T13 — the visibility return banner: renders while the tab is
+          hidden during a live round. The 20 s is the FORFEIT, not a pause —
+          misses still accrue; the banner is a UI hint, never a contract. */}
+      {returnBanner && room.phase === "PLAYING" && (
+        <div data-testid="visibility-return-banner" className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-center" role="status">
+          <div className="rounded-[10px] border px-6 py-4 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)", fontFamily: "var(--font-mono)" }}>
+            <p className="text-base" style={{ color: "var(--text)" }}>Tab hidden — the round keeps running</p>
+            <p className="mt-1 text-xs" style={{ color: "var(--text-dim)" }}>Return within 20 s or the round is forfeited</p>
+          </div>
+        </div>
       )}
       </>
       )}

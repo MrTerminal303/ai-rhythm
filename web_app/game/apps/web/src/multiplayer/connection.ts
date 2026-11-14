@@ -1212,6 +1212,15 @@ export class RoomConnection {
     }
   }
 
+  /** W5 T13 — `visibility` telemetry frame (client-reported, UNTRUSTED).
+   *  `episodeId` is client-minted per hidden→visible cycle; the DO stamps
+   *  `server_received_ms` + arms the ABSOLUTE deadline. `hidden:true` fires
+   *  immediately on `visibilitychange`→hidden; `hidden:false` on return.
+   *  Misses still accrue while hidden — the 20 s is a FORFEIT, not a pause. */
+  visibility(episodeId: string, roundId: string, hidden: boolean): void {
+    this.send({ type: "visibility", episodeId, roundId, hidden });
+  }
+
   // -- transport ----------------------------------------------------------
 
   /** Transport-only escape hatch for NON-SCORING messages. REJECTS a

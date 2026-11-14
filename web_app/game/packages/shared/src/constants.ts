@@ -39,6 +39,11 @@ export const PICK_DEADLINE_MS = 90_000; // spec §2.2: each pick attempt gets 90
 export const PREPARING_DEADLINE_MS = 90_000; // entering PREPARING: 90 s
 export const PREPARING_EXTENSION_MS = 30_000; // the single 30 s extension
 export const FORFEIT_ARBITRATION_WINDOW_MS = 10_000; // G4: single-vs-double forfeit window
+// W5 T13 — the visibility forfeit: the ABSOLUTE server-stamped deadline for a
+// hidden tab. `server_received_at + VISIBILITY_FORFEIT_MS` (never computed
+// client-side — background tabs throttle JS timers). Misses still accrue
+// while hidden; this is the FORFEIT clock, not a pause.
+export const VISIBILITY_FORFEIT_MS = 20_000;
 export const MIN_POOL_SONGS = 6; // spec §2.2: the deterministic final pick needs a pool floor
 export const MAX_BEATMAP_INLINE_BYTES = 2_000_000; // P2-1 R25: DO-side pre-parse cap
 

@@ -41,6 +41,7 @@ import {
   type ReconcileEffect,
 } from "./room/reconcile.js";
 import { syncPhysicalAlarm } from "./room/alarm.js";
+import { onVisibility, visibilityForfeitDue } from "./room/visibility.js";
 import { deleteObject as storageDeleteObject } from "./supabase-storage.js";
 import { audioCleanupApply } from "./room/audio-cleanup.js";
 import {
@@ -400,6 +401,12 @@ export class RoomDO extends DurableObject<unknown> {
           return;
         case "audio_acked":
           await this.handleAudioAcked(socket, msg, rowAfter);
+          return;
+        // W5 T13 — the visibility protocol (server-stamped forfeit):
+        // `hidden` arms `visibility-forfeit-<episodeId>` at
+        // serverReceivedAt + VISIBILITY_FORFEIT_MS; `visible` CLEARS it.
+        case "visibility":
+          await this.handleVisibility(socket, msg, rowAfter);
           return;
         // W5 T12 — the match-terminal / lifecycle frames. ONE `transactionSync`
         // each (persist-before-broadcast): the terminal result is committed
@@ -1303,7 +1310,7 @@ export class RoomDO extends DurableObject<unknown> {
     // the event's own `processed` update are ATOMIC. The P1-1 five-condition
     // check (match-scoped id + persisted deadline) makes a stale event an
     // `obsolete` no-op (the scheduler marks it `processed`).
-    if (e.kind === "forfeit") {
+    if (e.kind === "forfeit" && "matchId" in e.payload) {
       const room = this.roomRowOf(tx);
       if (room === null) return { kind: "obsolete" };
       const p = e.payload as { matchId?: string; playerId?: string; expectedDeadlineMs?: number };
@@ -1322,6 +1329,12 @@ export class RoomDO extends DurableObject<unknown> {
       // re-arm via `finalizeMatch`'s `scheduleEvent` calls; the scheduler's
       // own `processed` update + re-arm follows.
       return outcome.kind === "no-op-already-terminal" ? { kind: "obsolete" } : { kind: "applied", effects: [{ type: "state" }] };
+    }
+    // W5 T13 — `visibility-forfeit-<episodeId>` (the visibility protocol's
+    // own forfeit event; payload carries episodeId, not matchId):
+    if (e.kind === "forfeit") {
+      const outcome = visibilityForfeitDue(tx, e);
+      return outcome.kind === "applied" ? { kind: "applied", effects: outcome.effects } : { kind: "obsolete" };
     }
     const phase = e.payload.phase;
     const room = this.roomRowOf(tx);
@@ -2081,6 +2094,35 @@ export class RoomDO extends DurableObject<unknown> {
    *  intent fields, calls the Worker's `/audio/verify`, and ONLY on a 200
    *  re-reads its OWN intent row + `markVerified` (P1-2 R22/R23 stale-intent
    *  guard: the route never writes RoomDO state). */
+  // W5 T13 — `visibility` route. The sender-slot ownership check runs FIRST:
+  // `att.slot` (the slot the DO attached this socket to) must equal the
+  // frame's `slot` — the frame's `slot` is derived from the attachment, not
+  // trusted, so a cross-player forgery is impossible here. The module's
+  // `onVisibility` is the single writer of the episode row + event.
+  private async handleVisibility(socket: Socket, msg: { episodeId: string; roundId: string; hidden: boolean }, row: RoomRow): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const now = this.nowMs();
+    this.state.storage.transactionSync(() => {
+      const tx = this.sql();
+      const res = onVisibility(tx, { row, slot: att.slot, episodeId: msg.episodeId, roundId: msg.roundId, hidden: msg.hidden, nowMs: now, senderSlot: att.slot });
+      void res;
+      // Edge case 8 (rejoin/return): `onVisibility` cleared the visibility
+      // counter (open episode → 'cleared'); the disconnect counter
+      // (`players.connected`, `disconnect_generation`) is owned by the
+      // socket-close/return path — a fresh `visible` on a NEW episodeId
+      // under the same round is the return signal, and it lands with the
+      // episode close in the SAME transaction.
+    });
+    // Physical alarm re-arm from the (possibly changed) due-set: the DO's
+    // own clock, never the client's.
+    this.state.storage.transactionSync(() => {
+      const tx = this.sql();
+      const desired = nextDueMs(tx);
+      syncPhysicalAlarm(this.state.storage, desired);
+    });
+  }
+
   private async handleAudioAcked(
     socket: Socket,
     msg: ClientMessage,

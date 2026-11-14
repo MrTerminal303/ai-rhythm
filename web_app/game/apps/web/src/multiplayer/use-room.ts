@@ -7,8 +7,9 @@
 // type. Stable snapshot identity: unchanged store state → same object.
 
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { PoolId } from "@airhythm/shared";
-import type { RoomSnapshot } from "./connection.js";
+import type { PickSelectionInput, PoolId } from "@airhythm/shared";
+import type { RoomSnapshot, UploadIntentResult, DownloadUrlResult } from "./connection.js";
+import type { UploadOutcome } from "./audio-transfer.js";
 
 // ---------------------------------------------------------------------------
 // Snapshot shape — the protocol's own fields, verbatim.
@@ -18,6 +19,15 @@ export type UseRoom = RoomSnapshot & {
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
+  /** W5 T9 — the untrusted pick input (P1-4 R28): the DO resolves it into the
+   * canonical Selection from its own trusted state. */
+  pickSelection(selection: PickSelectionInput): void;
+  /** W5 T9 — audio transfer lobby actions. */
+  audioAcked(a: UploadOutcome): void;
+  progress(stage: "upload" | "download" | "decode", pct: number): void;
+  clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
+  requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
+  requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
   /** Switch rooms: closes the current socket and reopens against the new code. */
   join(code: string): void;
   /** Remaining time until `startAt`, projected through the connection's
@@ -36,6 +46,14 @@ export interface UseRoomStore {
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
+  // W5 T9 — audio transfer lobby actions (the RoomConnection satisfies these;
+  // the EMPTY stand-in no-ops / rejects them).
+  pickSelection(selection: PickSelectionInput): void;
+  audioAcked(a: UploadOutcome): void;
+  progress(stage: "upload" | "download" | "decode", pct: number): void;
+  clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
+  requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
+  requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
   subscribe(fn: () => void): () => void;
   getSnapshot(): RoomSnapshot | null;
   join(code: string): void;
@@ -59,6 +77,16 @@ const EMPTY: UseRoom = {
   revision: 0,
   ready() {},
   pick() {},
+  pickSelection() {},
+  audioAcked() {},
+  progress() {},
+  clientReady() {},
+  requestUploadIntent: async () => {
+    throw new Error("no room connection");
+  },
+  requestDownloadUrl: async () => {
+    throw new Error("no room connection");
+  },
   setReady() {},
   join() {},
   remainingMs(): number | null {
@@ -97,9 +125,34 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   const setReady = useCallback(() => store.setReady(), [store]);
   const join = useCallback((code: string) => store.join(code), [store]);
   const remainingMs = useCallback(() => store.remainingMs(), [store]);
+  // W5 T9 — audio transfer lobby actions: thin delegations to the connection
+  // (the store IS a RoomConnection in production; the mock/EMPTY no-op them).
+  const pickSelection = useCallback((sel: PickSelectionInput) => store.pickSelection(sel), [store]);
+  const audioAcked = useCallback((a: UploadOutcome) => store.audioAcked(a), [store]);
+  const progress = useCallback((stage: "upload" | "download" | "decode", pct: number) => store.progress(stage, pct), [store]);
+  const clientReady = useCallback(
+    (a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }) =>
+      store.clientReady(a),
+    [store],
+  );
+  const requestUploadIntent = useCallback((ext: "mp3" | "webm") => store.requestUploadIntent(ext), [store]);
+  const requestDownloadUrl = useCallback((selectionId: string) => store.requestDownloadUrl(selectionId), [store]);
 
   return useMemo(
-    () => ({ ...snap, ready, pick, setReady, join, remainingMs }),
-    [snap, ready, pick, setReady, join, remainingMs],
+    () => ({
+      ...snap,
+      ready,
+      pick,
+      setReady,
+      join,
+      remainingMs,
+      pickSelection,
+      audioAcked,
+      progress,
+      clientReady,
+      requestUploadIntent,
+      requestDownloadUrl,
+    }),
+    [snap, ready, pick, setReady, join, remainingMs, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl],
   );
 }

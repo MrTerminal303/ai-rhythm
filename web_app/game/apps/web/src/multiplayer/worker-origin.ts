@@ -25,6 +25,15 @@ function validatedWorkerHttpOrigin(): string {
   return parsed.origin;
 }
 
+// W5 T9 (P1-1 R30) — the browser NEVER calls the Worker's /audio/* HTTP routes
+// (the audio upload/download/verify routes are reached ONLY by the DO via its
+// Service Binding, T10). The browser receives signed Supabase upload/download
+// URLs exclusively as SOCKET FRAMES (`upload_intent` / `download_url`), and
+// PUTs/GETs directly to Supabase — never to a Worker `/audio/*` URL. There are
+// therefore NO browser-side `/audio/*` helper builders here: this module only
+// builds the room's own HTTP/WS origin (used for room create/join + the socket
+// dial, both of which are legitimate browser→Worker calls).
+
 export function workerHttpOrigin(): string {
   return validatedWorkerHttpOrigin();
 }

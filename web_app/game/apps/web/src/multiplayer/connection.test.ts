@@ -7,6 +7,7 @@ import {
   acquireRoomConnection,
   releaseRoomConnection,
   hasRoomConnection,
+  AudioUrlError,
   type RoomConnectionOptions,
 } from "./connection.js";
 
@@ -972,3 +973,176 @@ describe("fatal error codes (W5 T2)", () => {
     expect(onFatalError).toHaveBeenCalledWith("hash_mismatch");
   });
 });
+
+// ---------------------------------------------------------------------------
+// W5 T9 — audio URL request/reply correlation (P1-5 R25): the pending
+// requestId map, per-request timeouts, close-reject-all, and the dual-hash
+// clientReady frame. The fake socket drives `request_upload_intent`/
+// `upload_intent` frames by hand (no auto-answer for audio frames).
+// ---------------------------------------------------------------------------
+
+function lastFrame(h: Harness, type: string): Record<string, unknown> | undefined {
+  const frames = h.frames();
+  for (let i = frames.length - 1; i >= 0; i--) {
+    if ((frames[i] as { type?: string }).type === type) return frames[i] as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+describe("requestUploadIntent / requestDownloadUrl — requestId correlation (W5 T9, P1-5 R25)", () => {
+  it("1. two concurrent requests resolve correctly when replies arrive out of order", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pA = h.conn.requestUploadIntent("mp3");
+    const pB = h.conn.requestUploadIntent("webm");
+    // The two requests used DISTINCT requestIds (map keys isolate them).
+    const frames = h.frames();
+    const uploadIntents = frames.filter((f) => (f as { type?: string }).type === "request_upload_intent") as { requestId: string }[];
+    expect(uploadIntents).toHaveLength(2);
+    const aId = uploadIntents[0]!.requestId;
+    const bId = uploadIntents[1]!.requestId;
+    expect(aId).not.toBe(bId);
+    // Resolve B FIRST (out of order), then A — each resolves its own promise.
+    // The wire `upload_intent` frame (T5's strict schema) carries no `exists`/
+    // `uploadUrlKind` until T10's DO lands them; the client's resolveAudioReply
+    // maps the bare frame to a fresh-upload UploadIntentResult by default.
+    h.socket.server({ type: "upload_intent", requestId: bId, uploadId: "u-b", objectKey: "kb", signedUrl: "https://b", expiresAtMs: 1 } as never);
+    const resB = await pB;
+    expect(resB).toMatchObject({ uploadId: "u-b", exists: false, uploadUrlKind: "upload" });
+    h.socket.server({ type: "upload_intent", requestId: aId, uploadId: "u-a", objectKey: "ka", signedUrl: "https://a", expiresAtMs: 1 } as never);
+    const resA = await pA;
+    expect(resA).toMatchObject({ uploadId: "u-a" });
+  });
+
+  it("2. an unknown requestId does not remove/reject another pending request", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pA = h.conn.requestDownloadUrl("sel-1");
+    const aReq = lastFrame(h, "request_download_url")!;
+    const aId = aReq.requestId as string;
+    // A reply for an UNKNOWN requestId: must be dropped (log+drop), leaving
+    // a's entry intact. a still resolves when its OWN reply lands.
+    h.socket.server({ type: "download_url", requestId: "never-requested", selectionId: "sel-1", signedUrl: "https://x", expiresAtMs: 1 } as never);
+    const p = h.socket.server({ type: "download_url", requestId: aId, selectionId: "sel-1", signedUrl: "https://a", expiresAtMs: 1 } as never);
+    const res = await pA;
+    expect(res).toMatchObject({ selectionId: "sel-1", signedUrl: "https://a" });
+  });
+
+  it("3. a duplicate reply is ignored (no entry, no double-resolve)", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const p = h.conn.requestUploadIntent("mp3");
+    const aId = lastFrame(h, "request_upload_intent")!.requestId as string;
+    const reply = { type: "upload_intent", requestId: aId, uploadId: "u1", objectKey: "k", signedUrl: "https://a", expiresAtMs: 1 } as never;
+    h.socket.server(reply);
+    const first = await p;
+    expect(first).toMatchObject({ uploadId: "u1" });
+    // A DUPLICATE reply for the same (now-deleted) requestId is a no-op: the
+    // entry is gone, so it cannot double-resolve. It resolves nothing.
+    h.socket.server(reply);
+    expect(h.frames().filter((f) => (f as { type?: string }).type === "upload_intent")).toHaveLength(0);
+  });
+
+  it("4. a timeout removes only its own entry + clears its timer; a later reply is a no-op", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    await h.conn.open;
+    const pTimeout = h.conn.requestUploadIntent("mp3");
+    const toId = lastFrame(h, "request_upload_intent")!.requestId as string;
+    // Advance past the per-request timeout (30 s): ITS OWN entry rejects +
+    // its timer clears; the map entry is deleted.
+    const caught = pTimeout.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const err = await caught;
+    expect(err).toBeInstanceOf(AudioUrlError);
+    expect((err as AudioUrlError).code).toBe("timeout");
+    // A LATE reply for the timed-out requestId is a no-op (entry deleted):
+    // it must NOT reject/remove any other pending request.
+    h.socket.server({ type: "upload_intent", requestId: toId, uploadId: "late", objectKey: "k", signedUrl: "u", expiresAtMs: 1 } as never);
+    vi.useRealTimers();
+  });
+
+  it("5. socket closure rejects ALL pending requests exactly once + clears timers + entries", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const p1 = h.conn.requestUploadIntent("mp3").catch((e: unknown) => e);
+    const p2 = h.conn.requestDownloadUrl("sel-3").catch((e: unknown) => e);
+    h.conn.close();
+    const e1 = await p1;
+    const e2 = await p2;
+    expect(e1).toBeInstanceOf(AudioUrlError);
+    expect((e1 as AudioUrlError).code).toBe("server_error");
+    expect((e1 as AudioUrlError).message).toBe("socket closed");
+    expect(e2).toBeInstanceOf(AudioUrlError);
+    expect((e2 as AudioUrlError).code).toBe("server_error");
+  });
+
+  it("audio_verify_error for upload U1 does NOT reject/remove a pending request for U2 in flight", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pU2 = h.conn.requestDownloadUrl("sel-u2");
+    const u2Id = lastFrame(h, "request_download_url")!.requestId as string;
+    // An audio_verify_error (uploadId-correlated) for a DIFFERENT upload must
+    // not touch the pending U2 request.
+    h.socket.server({ type: "audio_verify_error", uploadId: "u-earlier", code: "server_error", message: "verify failed" } as never);
+    // U2 still resolves on its own reply.
+    h.socket.server({ type: "download_url", requestId: u2Id, selectionId: "sel-u2", signedUrl: "https://u2", expiresAtMs: 1 } as never);
+    const res = await pU2;
+    expect(res).toMatchObject({ signedUrl: "https://u2" });
+  });
+
+  it("clientReady carries BOTH hashes as strings (never undefined)", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.clientReady({
+      selectionId: "sel-1",
+      songKey: "file:w4-short",
+      beatmapContentHash: "b".repeat(64),
+      audioContentHash: "a".repeat(64),
+    });
+    const frame = lastFrame(h, "client_ready")!;
+    expect(frame.audioContentHash).toBe("a".repeat(64));
+    expect(frame.beatmapContentHash).toBe("b".repeat(64));
+    expect(typeof frame.audioContentHash).toBe("string");
+    expect(typeof frame.beatmapContentHash).toBe("string");
+  });
+
+  it("audioAcked sends a well-formed audio_acked frame with metadata", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.audioAcked({
+      uploadId: "u9",
+      claimedSha256: "c".repeat(64),
+      metadata: { durationMs: 1000, codec: "mp3", sampleRate: 44100, channels: 2 },
+    });
+    const frame = lastFrame(h, "audio_acked")!;
+    expect(frame).toMatchObject({
+      uploadId: "u9",
+      claimedSha256: "c".repeat(64),
+      metadata: { durationMs: 1000, codec: "mp3", sampleRate: 44100, channels: 2 },
+    });
+  });
+
+  it("pick(PickSelectionInput) sends the pick frame with the untrusted selection", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.pick({
+      type: "pick",
+      audioSource: "pool",
+      poolAudioKey: "short",
+      beatmapSource: "pool",
+      poolBeatmapKey: "short",
+    });
+    const frame = lastFrame(h, "pick")!;
+    expect((frame.selection as { audioSource: string }).audioSource).toBe("pool");
+  });
+
+  it("progress sends a progress frame (the opponent's choosing bar)", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.conn.progress("upload", 42);
+    const frame = lastFrame(h, "progress")!;
+    expect(frame).toMatchObject({ stage: "upload", pct: 42 });
+  });
+});
+

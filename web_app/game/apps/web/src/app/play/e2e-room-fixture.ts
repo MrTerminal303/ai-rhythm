@@ -57,6 +57,15 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     close: () => undefined,
     ready: () => undefined,
     pick: () => undefined,
+    // W5 T9 — audio transfer lobby actions: the fixture has no live socket,
+    // so these are no-ops / rejections (the e2e /play path is the pool audio
+    // source — it never uploads).
+    pickSelection: () => undefined,
+    audioAcked: () => undefined,
+    progress: () => undefined,
+    clientReady: () => undefined,
+    requestUploadIntent: () => Promise.reject(new Error("e2e fixture: no live socket")),
+    requestDownloadUrl: () => Promise.reject(new Error("e2e fixture: no live socket")),
     setReady: () => undefined,
     join: () => undefined,
     // the hook's type requires it; the fixture has no countdown to project (honest null)

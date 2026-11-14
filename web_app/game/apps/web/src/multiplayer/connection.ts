@@ -44,11 +44,13 @@ import {
   type ClientMessage,
   type DeadlineKind,
   type ErrorCode,
+  type PickSelectionInput,
   type PoolId,
   type ServerMessage,
   type TargetKind,
 } from "@airhythm/shared";
 import { workerWsUrl } from "./worker-origin.js";
+import type { UploadOutcome } from "./audio-transfer.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -96,6 +98,12 @@ export interface RoomConnectionOptions {
    *  duplicate frames). The DO has already closed the socket; the caller
    *  renders the terminal notice and stops. Non-fatal codes never reach it. */
   onFatalError?: (code: ErrorCode) => void;
+  /** W5 T9 (P1-3 R32): fires on an `audio_verify_error` frame — a RECOVERABLE
+   * per-upload failure (the DO's verify of the uploaded bytes failed), NOT a
+   * fatal connection error. The socket stays open; the picker surfaces a
+   * "retry or pick another" notice and the user can re-pick. Separate from
+   * `onFatalError` by design. */
+  onAudioVerifyError?: (a: { uploadId: string; message: string }) => void;
   webSocketFactory?: (url: string) => WebSocket;
   /** Test seam: defaults to `performance.now`. */
   nowMs?: () => number;
@@ -110,6 +118,64 @@ type JudgeAckMsg = Extract<ServerMessage, { type: "judge_ack" }>;
 type RoundResultMsg = Extract<ServerMessage, { type: "round_result" }>;
 type PongMsg = Extract<ServerMessage, { type: "pong" }>;
 type ErrMsg = Extract<ServerMessage, { type: "error" }>;
+
+// ---------------------------------------------------------------------------
+// W5 T9 — audio URL request/reply types + the client-side error surface.
+// P2-2 R28 + R36 — `AudioUrlServerErrorCode` mirrors the DO's audio_url_error
+// schema (the 5 DO codes); `AudioUrlLocalErrorCode` adds "timeout" which is a
+// CLIENT-LOCAL outcome only (rejected by the per-request timer, never a DO
+// frame — the wire schema must NOT contain "timeout").
+// ---------------------------------------------------------------------------
+
+export type AudioUrlServerErrorCode =
+  | "not_owner"
+  | "stale_selection"
+  | "expired"
+  | "server_error"
+  | "pool_audio_no_upload";
+export type AudioUrlLocalErrorCode = AudioUrlServerErrorCode | "timeout";
+
+export class AudioUrlError extends Error {
+  readonly code: AudioUrlLocalErrorCode;
+  constructor(code: AudioUrlLocalErrorCode, message: string) {
+    super(message);
+    this.name = "AudioUrlError";
+    this.code = code;
+  }
+}
+
+/** The client's resolved upload-intent reply (T5's wire `upload_intent` frame
+ * mapped through `requestUploadIntent`; `exists`/`uploadUrlKind` are present
+ * once T10's DO handler lands, defaulting to a fresh upload when absent). */
+export interface UploadIntentResult {
+  uploadId: string;
+  objectKey: string;
+  signedUrl: string;
+  expiresAtMs: number;
+  exists: boolean;
+  uploadUrlKind: "upload" | "download";
+}
+
+/** The client's resolved download-URL reply (the T5 wire `download_url` frame). */
+export interface DownloadUrlResult {
+  selectionId: string;
+  signedUrl: string;
+  expiresAtMs: number;
+}
+
+// P1-5 R25 — per-request timeouts. A client-side timer rejects the pending
+// promise with AudioUrlError{code:"timeout"} and deletes ONLY its entry; the
+// DO never emits a timeout frame (P2-2 R25).
+const UPLOAD_INTENT_TIMEOUT_MS = 30_000;
+const DOWNLOAD_URL_TIMEOUT_MS = 30_000;
+interface PendingAudioRequest {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any — the map stores
+  // resolvers for EITHER UploadIntentResult or DownloadUrlResult promises; a
+  // single loose type avoids the per-promise variance mismatch at set().
+  resolve: (...a: any[]) => void;
+  reject: (...a: any[]) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 interface JudgeBatchFrame {
   type: "judge_batch";
@@ -213,6 +279,12 @@ export class RoomConnection {
    *  re-armed the socket deliberately (the close handler would otherwise
    *  open a THIRD socket during a re-join). */
   private rearming = false;
+
+  /** W5 T9 (P1-5 R25) — pending audio URL request/reply map. Keyed by the
+   * client-generated requestId; each entry holds its own resolve/reject +
+   * timer so two concurrent requests stay independent. Cleared + all
+   * rejected on socket closure. */
+  private pendingAudioRequests = new Map<string, PendingAudioRequest>();
 
   /** The room code this connection is bound to (W4 T16 Stage 2: the
    *  refcounted shared-connection cache is keyed by this). */
@@ -348,6 +420,10 @@ export class RoomConnection {
   close(): void {
     this.closed = true;
     this.clearReSync();
+    // W5 T9 (P1-5 R25) — a closed socket abandons every in-flight audio URL
+    // request: reject ALL pending promises exactly once + clear ALL timers +
+    // the map. Done BEFORE closing the socket so a late reply cannot land.
+    this.rejectAllPendingAudio("server_error", "socket closed");
     this.ws?.close();
     this.ws = null;
   }
@@ -465,6 +541,24 @@ export class RoomConnection {
       // opp_judge / opp_miss: pure observation, no client state.
       case "opp_judge":
       case "opp_miss":
+        this.options.onMessage(m);
+        return;
+      // W5 T9 (P1-5 R25) — the requestId-correlated audio URL replies: route
+      // through the pending map (resolve/reject the matching request). These
+      // frames also surface to onMessage so a caller that wants the raw frame
+      // still sees it.
+      case "upload_intent":
+      case "download_url":
+      case "audio_url_error":
+        this.resolveAudioReply(m);
+        this.options.onMessage(m);
+        return;
+      // P1-3 R32 — audio_verify_error is uploadId-correlated (NOT requestId):
+      // it is a recoverable per-upload failure, NOT a fatal connection error.
+      // Dispatch to onAudioVerifyError (separate from onFatalError); the
+      // pending map is untouched.
+      case "audio_verify_error":
+        this.options.onAudioVerifyError?.({ uploadId: m.uploadId, message: m.message });
         this.options.onMessage(m);
         return;
       default:
@@ -870,14 +964,153 @@ export class RoomConnection {
     });
   }
 
-  /** `set_settings` to pick a pool. */
-  pick(poolId: PoolId): void {
-    this.send({ type: "set_settings", poolId });
+  /** W4 — `set_settings` to pick a pool (the legacy pool-only pick). */
+  pick(poolId: PoolId): void;
+  /** W5 T9 (P1-4 R28) — pick via the UNTRUSTED browser input: the DO resolves
+   * `PickSelectionInput` into the canonical Selection using its own trusted
+   * state. The `pick` frame is the wire shape (the clientMessageSchema
+   * `pick` member wraps the input as `{ type: "pick", selection }`). */
+  pick(selection: PickSelectionInput): void;
+  pick(a: PoolId | PickSelectionInput): void {
+    if (typeof a === "string") {
+      // W4 pool-only pick.
+      this.send({ type: "set_settings", poolId: a });
+      return;
+    }
+    // W5 T9 — the pick frame carries the untrusted selection input.
+    this.send({ type: "pick", selection: a });
+  }
+
+  /** W5 T9 (P1-4 R28) — the untrusted pick input: the DO resolves it into the
+   * canonical Selection from its own trusted state. (The W4 `pick(poolId)`
+   * overload above is the legacy pool-only path; this is the explicit-input
+   * form the picker screen uses.) */
+  pickSelection(selection: PickSelectionInput): void {
+    this.send({ type: "pick", selection });
   }
 
   /** Toggle ready (host). */
   setReady(): void {
     this.send({ type: "set_settings", poolId: this.snapshot.selectedPoolId ?? "short" });
+  }
+
+  // -- W5 T9 — audio transfer lobby actions --------------------------------
+
+  /** `audio_acked` — the single verify trigger (P0-2). Sends the outcome the
+   * upload produced (claimedSha256 = the hash of the EXACT bytes on the wire,
+   * not a hash of a hash). The DO runs markVerified on this frame. */
+  audioAcked(a: UploadOutcome): void {
+    this.send({
+      type: "audio_acked",
+      uploadId: a.uploadId,
+      claimedSha256: a.claimedSha256,
+      metadata: a.metadata,
+    });
+  }
+
+  /** `progress` — the opponent's "Player is choosing…" bar (T12's view). */
+  progress(stage: "upload" | "download" | "decode", pct: number): void {
+    this.send({ type: "progress", stage, pct });
+  }
+
+  /** `client_ready` with EXPLICIT dual hashes (P0-5 pair invariant). The W4
+   * `ready()` derives both hashes from a pool slot; this method is the picker
+   * path that already knows the resolved hashes (pool OR upload audio) and
+   * sends them as-is — never undefined. */
+  clientReady(a: {
+    selectionId: string;
+    songKey: string;
+    beatmapContentHash: string;
+    audioContentHash: string;
+  }): void {
+    this.send({
+      type: "client_ready",
+      selectionId: a.selectionId,
+      songKey: a.songKey,
+      beatmapContentHash: a.beatmapContentHash,
+      audioContentHash: a.audioContentHash,
+    });
+  }
+
+  /** P1-5 R25 — `request_upload_intent` → `upload_intent`/`audio_url_error`
+   * correlation. Generates a client-side requestId, arms a per-request
+   * timeout, and resolves on the matching reply. `timeout` is a client-local
+   * outcome (never a DO frame). */
+  requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult> {
+    return new Promise<UploadIntentResult>((resolve, reject) => {
+      const requestId = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        this.pendingAudioRequests.delete(requestId);
+        reject(new AudioUrlError("timeout", `request_upload_intent timed out after ${UPLOAD_INTENT_TIMEOUT_MS} ms`));
+      }, UPLOAD_INTENT_TIMEOUT_MS);
+      this.pendingAudioRequests.set(requestId, { resolve, reject, timer });
+      this.send({ type: "request_upload_intent", requestId, ext });
+    });
+  }
+
+  /** P1-5 R25 — `request_download_url` → `download_url`/`audio_url_error`
+   * correlation. A FRESH signed URL per call (never reuses one). */
+  requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult> {
+    return new Promise<DownloadUrlResult>((resolve, reject) => {
+      const requestId = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        this.pendingAudioRequests.delete(requestId);
+        reject(new AudioUrlError("timeout", `request_download_url timed out after ${DOWNLOAD_URL_TIMEOUT_MS} ms`));
+      }, DOWNLOAD_URL_TIMEOUT_MS);
+      this.pendingAudioRequests.set(requestId, { resolve, reject, timer });
+      this.send({ type: "request_download_url", requestId, selectionId });
+    });
+  }
+
+  /** P1-5 R25 — resolve/reject the pending audio request for a matching
+   * requestId. Unknown requestId → log + drop (does NOT touch another entry).
+   * Late/duplicate (entry already deleted by the timeout) → no-op. */
+  private resolveAudioReply(m: ServerMessage): void {
+    if (m.type !== "upload_intent" && m.type !== "download_url" && m.type !== "audio_url_error") return;
+    const pending = this.pendingAudioRequests.get(m.requestId);
+    if (!pending) {
+      // P2-2 R28 — unknown/late/duplicate: drop, never remove a foreign entry.
+      console.warn(`[room-conn] dropped audio URL reply with unknown requestId ${m.requestId}`);
+      return;
+    }
+    this.pendingAudioRequests.delete(m.requestId);
+    clearTimeout(pending.timer);
+    if (m.type === "audio_url_error") {
+      pending.reject(new AudioUrlError(m.code, m.message));
+      return;
+    }
+    if (m.type === "upload_intent") {
+      // Map the wire reply to the client result. `exists`/`uploadUrlKind` are
+      // present once T10's DO handler lands; until then default to a fresh
+      // upload (exists=false, uploadUrlKind="upload") — the safe path that
+      // performs the PUT.
+      const exists = (m as { exists?: boolean }).exists ?? false;
+      pending.resolve({
+        uploadId: m.uploadId,
+        objectKey: m.objectKey,
+        signedUrl: m.signedUrl,
+        expiresAtMs: m.expiresAtMs,
+        exists,
+        uploadUrlKind: (m as { uploadUrlKind?: "upload" | "download" }).uploadUrlKind ?? (exists ? "download" : "upload"),
+      } satisfies UploadIntentResult);
+      return;
+    }
+    // download_url
+    pending.resolve({
+      selectionId: m.selectionId,
+      signedUrl: m.signedUrl,
+      expiresAtMs: m.expiresAtMs,
+    } satisfies DownloadUrlResult);
+  }
+
+  /** P1-5 R25 — reject EVERY pending audio request exactly once (used on
+   * socket closure). Clears all timers + the map. */
+  private rejectAllPendingAudio(code: AudioUrlLocalErrorCode, message: string): void {
+    for (const [requestId, pending] of this.pendingAudioRequests) {
+      clearTimeout(pending.timer);
+      this.pendingAudioRequests.delete(requestId);
+      pending.reject(new AudioUrlError(code, message));
+    }
   }
 
   // -- transport ----------------------------------------------------------

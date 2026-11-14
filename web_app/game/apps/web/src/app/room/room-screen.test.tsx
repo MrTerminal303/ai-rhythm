@@ -19,7 +19,7 @@
 import { describe, expect, it, vi, beforeAll, afterEach } from "vitest";
 import { act } from "react";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import type { PoolId } from "@airhythm/shared";
+import type { MatchFormat, PoolId } from "@airhythm/shared";
 
 // worker-origin.ts reads NEXT_PUBLIC_WORKER_ORIGIN at module scope — set it
 // BEFORE the page import resolves.
@@ -155,6 +155,15 @@ type Snapshot = {
   selectedPoolId: PoolId | null;
   round: { roundId: string; poolId: PoolId; contentHash: string; roundSeed: string } | null;
   revision: number;
+  // W5 T11 — the seven match-series fields the page reads (snapshot.room,
+  // verbatim). The fake store's snapshot carries them like the real one.
+  format: MatchFormat;
+  pickerSlot: 1 | 2 | null;
+  pickDeadlineMs: number | null;
+  player1Wins: number;
+  player2Wins: number;
+  matchId: string | null;
+  clientReadyCount: 0 | 1 | 2;
 };
 
 function player(slot: 1 | 2, over: Partial<{ displayName: string; ready: boolean }> = {}) {
@@ -185,6 +194,14 @@ function makeSnapshot(over: Partial<Snapshot> = {}): Snapshot {
     selectedPoolId: null,
     round: null,
     revision: 0,
+    // W5 T11 — the match-series defaults (LOBBY, no match row yet).
+    format: "BO3",
+    pickerSlot: null,
+    pickDeadlineMs: null,
+    player1Wins: 0,
+    player2Wins: 0,
+    matchId: null,
+    clientReadyCount: 0,
     ...over,
   };
 }

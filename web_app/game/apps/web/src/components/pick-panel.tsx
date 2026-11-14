@@ -42,6 +42,9 @@ const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
 
 export function PickPanel(p: PickPanelProps) {
   const [tab, setTab] = useState<Tab>("pool");
+  // W5 T11 fix round 1 — the Upload-beatmap tab's imported .osu text (the
+  // `beatmapInline` the poolImport/uploadImport input variants carry).
+  const [beatmapInline, setBeatmapInline] = useState<string | null>(null);
   // The pick deadline renders from `pickDeadlineMs` through the existing
   // `remainingMs()` projection (seconds, ceil, clamped at 0); null while the
   // clock is unanchored.
@@ -182,11 +185,51 @@ export function PickPanel(p: PickPanelProps) {
 
       {/* Upload-beatmap tab — parse + hash → beatmapInline. The audio source
            is set independently (the Pool tab's audio or an uploaded audio).
-           P1-2 R10: audioSource ⊥ beatmapSource. */}
+           P1-2 R10: audioSource ⊥ beatmapSource. W5 T11 fix round 1 — the
+           submit button emits the import-variant pick (`beatmapInline`), then
+           fires progress("decode", 100) through the shared relay. */}
       {tab === "upload-beatmap" && (
         <div className="flex flex-col gap-2 text-xs" style={{ color: "var(--text-dim)" }}>
           <span>Import a beatmap (.osu) + keep the current audio source.</span>
-          <input data-testid="pick-upload-beatmap-file" type="file" accept=".osu" className="text-xs" />
+          <input
+            data-testid="pick-upload-beatmap-file"
+            type="file"
+            accept=".osu"
+            className="text-xs"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              f.text().then((t) => setBeatmapInline(t));
+            }}
+          />
+          <button
+            type="button"
+            data-testid="pick-upload-beatmap-submit"
+            disabled={beatmapInline === null}
+            onClick={() => {
+              if (beatmapInline === null) return;
+              if (p.uploadedAudio != null) {
+                p.onPick({
+                  type: "pick",
+                  audioSource: "upload",
+                  uploadId: p.uploadedAudio.uploadId,
+                  beatmapSource: "import",
+                  beatmapInline,
+                });
+              } else {
+                p.onPick({
+                  type: "pick",
+                  audioSource: "pool",
+                  poolAudioKey: "short",
+                  beatmapSource: "import",
+                  beatmapInline,
+                });
+              }
+              p.onProgress("decode", 100);
+            }}
+          >
+            Submit beatmap
+          </button>
         </div>
       )}
 

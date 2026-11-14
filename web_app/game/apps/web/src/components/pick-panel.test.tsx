@@ -58,6 +58,16 @@ describe("PickPanel watcher view", () => {
     expect(screen.getByText(/Player is choosing/)).toBeTruthy();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
+
+  it("the non-host picker (p2) sees the picker view when pickerSlot === mySlot (BO3 round 2)", () => {
+    // W5 T11 fix round 1 — the host-gate inversion: the picker renders when
+    // pickerSlot === mySlot (the SERVER's truth), NOT when mySlot === p1.
+    // In BO3/BO5 round 2 the DO alternates picker_slot to p2, so p2 (the
+    // non-host) must see the picker, not a watcher.
+    render(<PickPanel {...pickerProps({ mySlot: "p2", pickerSlot: "p2" })} />);
+    expect(screen.getByRole("tab", { name: /Upload audio/ })).toBeTruthy();
+    expect(screen.queryByText(/Player is choosing/)).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -116,6 +126,41 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
     render(<PickPanel {...pickerProps()} />);
     fireEvent.click(screen.getByRole("tab", { name: /Upload audio/ }));
     expect((screen.getByTestId("pick-submit") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("upload-beatmap tab: submit emits the import variant with beatmapInline + progress(decode,100)", () => {
+    const onPick = vi.fn();
+    const onProgress = vi.fn();
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ onPick, onProgress })} />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Upload beatmap/ }));
+    const file = screen.getByTestId("pick-upload-beatmap-file") as HTMLInputElement;
+    // Simulate a .osu file read into beatmapInline.
+    const fakeFile = new File(["[Events]\n150,100,100,0,0"], "chart.osu", { type: "text/plain" });
+    fireEvent.change(file, { target: { files: [fakeFile] } });
+    // Wait for the async f.text() to settle.
+    return new Promise<void>((resolve) =>
+      setTimeout(() => {
+        const btn = screen.getByTestId("pick-upload-beatmap-submit") as HTMLButtonElement;
+        expect(btn.disabled).toBe(false);
+        fireEvent.click(btn);
+        expect(onPick).toHaveBeenCalledTimes(1);
+        const input = onPick.mock.calls[0]![0] as PickSelectionInput;
+        expect(input).toMatchObject({
+          type: "pick",
+          audioSource: "pool",
+          poolAudioKey: "short",
+          beatmapSource: "import",
+          beatmapInline: "[Events]\n150,100,100,0,0",
+        });
+        expect("selectionId" in input).toBe(false);
+        expect("audioContentHash" in input).toBe(false);
+        expect(onProgress).toHaveBeenCalledWith("decode", 100);
+        unmount();
+        resolve();
+      }, 10),
+    );
   });
 
   it("onProgress is forwarded for upload stages only (the shared progress relay)", () => {

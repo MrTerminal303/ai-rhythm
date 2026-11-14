@@ -369,6 +369,9 @@ export default function RoomPage() {
         }),
       });
       setUploadClaim({ uploadId: outcome.uploadId, sha256: outcome.claimedSha256, ext });
+      // W5 T11 fix round 1 — the upload-audio path signals completion to the
+      // opponent via the progress relay (the shared "Player is choosing…" bar).
+      room.progress("upload", 100);
     } catch (e) {
       setUploadError(e instanceof Error ? e.message : "audio upload failed");
       setUploadingAudio(false);
@@ -381,7 +384,10 @@ export default function RoomPage() {
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
   const isHost = room.mySlot === 1;
-  const hasPool = room.selectedPoolId !== null;
+  // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the
+  // upload-audio path's claim in flight (the upload-audio pick routes through
+  // pickSelection + progress("upload", 100), never selectedPoolId).
+  const hasPool = room.selectedPoolId !== null || uploadClaim !== null;
   const players = room.players;
   const slot1 = players.find((p) => p.slot === 1) ?? null;
   const slot2 = players.find((p) => p.slot === 2) ?? null;
@@ -512,11 +518,13 @@ export default function RoomPage() {
 
           {/* W5 T11 — the turn-based picker. Three working tabs (Upload audio /
                Upload beatmap / Pool) + the DISABLED YouTube tab (W10). The
-               picker slot is the SERVER's truth (snapshot.room.pickerSlot); a
-               non-picker sees "Player is choosing…" + the shared progress bar
-               and NO tabs. `onPick` carries the UNTRUSTED browser input
-               (PickSelectionInput) — never the canonical Selection (P1-6 R29). */}
-          {isHost && (
+               picker slot is the SERVER's truth (snapshot.room.pickerSlot): the
+               panel renders when pickerSlot === mySlot, NOT when isHost — the
+               DO sets picker_slot by alternation in BO3/BO5, so a round-2 pick
+               by the non-host must still reach the picker. `onPick` carries the
+               UNTRUSTED browser input (PickSelectionInput) — never the canonical
+               Selection (P1-6 R29). */}
+          {(room.pickerSlot ?? 1) === (room.mySlot ?? 0) && (
             <PickPanel
               pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
               mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}

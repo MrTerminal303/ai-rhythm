@@ -49,6 +49,15 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     selectedPoolId: poolId as PoolId,
     round: { roundId: selectionId, poolId: poolId as PoolId, contentHash: "e2e", roundSeed: "0".repeat(64) },
     revision: 1,
+    // W5 T11 — the match-series defaults (the e2e path is a single pool
+    // round; the fixture has no series state to carry).
+    format: "BO3",
+    pickerSlot: null,
+    pickDeadlineMs: null,
+    player1Wins: 0,
+    player2Wins: 0,
+    matchId: null,
+    clientReadyCount: 0,
   };
   const store: E2ERoomStore = {
     anchor,
@@ -57,6 +66,9 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     close: () => undefined,
     ready: () => undefined,
     pick: () => undefined,
+    // W5 T11 — the host's match-settings write: the e2e path is a single
+    // pool round; no series settings change.
+    setMatchSettings: () => undefined,
     // W5 T9 — audio transfer lobby actions: the fixture has no live socket,
     // so these are no-ops / rejections (the e2e /play path is the pool audio
     // source — it never uploads).

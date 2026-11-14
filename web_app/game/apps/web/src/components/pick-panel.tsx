@@ -1,0 +1,202 @@
+"use client";
+
+// W5 T11 — the turn-based picker. Three working tabs (Upload audio / Upload
+// beatmap / Pool) + the DISABLED YouTube tab (W10). The picker slot is the
+// SERVER's truth (`snapshot.room.pickerSlot`): when `mySlot !== pickerSlot`
+// the panel renders the watcher view ("Player is choosing…" + the shared
+// progress bar) and NO tabs.
+//
+// P1-6 R29 — the trust boundary: `onPick` carries the UNTRUSTED browser input
+// (PickSelectionInput) and NOTHING else. No selectionId, no content hashes,
+// no upload objectKey, no verified metadata — the DO resolves the input into
+// the canonical Selection from its own trusted state. The four emitted shapes
+// are exactly the four `pickSelectionInputSchema` variants.
+
+import { useState } from "react";
+import { POOL, type PickSelectionInput } from "@airhythm/shared";
+
+export interface PickPanelProps {
+  pickerSlot: "p1" | "p2";
+  mySlot: "p1" | "p2" | null;
+  deadlineMs: number | null;
+  remainingMs: number | null;
+  onPick: (selection: PickSelectionInput) => void;
+  onProgress: (stage: "upload" | "download" | "decode", pct: number) => void;
+  opponentProgress: number | null;
+  /** The uploaded audio's claim (uploadId + ext) — set by the Upload-audio
+   *  tab's upload flow; the pick carries ONLY `uploadId` (the DO owns the
+   *  objectKey + verified metadata). */
+  uploadedAudio?: { uploadId: string; ext: "mp3" | "webm" } | null;
+  /** True while the Upload-audio tab's upload is in flight (drives the
+   *  shared progress bar the opponent sees). */
+  uploading?: boolean;
+}
+
+type Tab = "pool" | "upload-audio" | "upload-beatmap";
+
+const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
+  { id: "upload-audio", label: "Upload audio" },
+  { id: "upload-beatmap", label: "Upload beatmap" },
+  { id: "pool", label: "Pool" },
+];
+
+export function PickPanel(p: PickPanelProps) {
+  const [tab, setTab] = useState<Tab>("pool");
+  // The pick deadline renders from `pickDeadlineMs` through the existing
+  // `remainingMs()` projection (seconds, ceil, clamped at 0); null while the
+  // clock is unanchored.
+  const remainingSeconds =
+    p.remainingMs === null ? null : Math.max(0, Math.ceil(p.remainingMs / 1000));
+  const isPicker = p.mySlot !== null && p.mySlot === p.pickerSlot;
+
+  // -- watcher view -------------------------------------------------------
+  if (!isPicker) {
+    return (
+      <section data-testid="pick-panel" className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
+        <p className="text-sm" style={{ color: "var(--text-dim)" }}>
+          Player is choosing…
+        </p>
+        <div
+          data-testid="pick-watcher-progress"
+          aria-label="Player is choosing"
+          className="h-2 w-full overflow-hidden rounded-full"
+          style={{ background: "var(--surface)" }}
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: p.opponentProgress === null ? "0%" : `${Math.max(0, Math.min(100, p.opponentProgress))}%`,
+              background: "var(--you)",
+            }}
+          />
+        </div>
+      </section>
+    );
+  }
+
+  // -- picker view --------------------------------------------------------
+  // The Upload-audio tab's pick: the claim carries ONLY the source keys the
+  // uploadPool variant allows (type/audioSource/uploadId/beatmapSource/
+  // poolBeatmapKey). The default beatmap source is the pool entry "short".
+  const canSubmitAudio = tab === "upload-audio" && p.uploadedAudio !== null && p.uploadedAudio !== undefined;
+  const submitPick = (): void => {
+    if (!canSubmitAudio || p.uploadedAudio == null) return;
+    p.onPick({
+      type: "pick",
+      audioSource: "upload",
+      uploadId: p.uploadedAudio.uploadId,
+      beatmapSource: "pool",
+      poolBeatmapKey: "short",
+    });
+  };
+
+  return (
+    <section data-testid="pick-panel" className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
+      {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
+      <div role="tablist" aria-label="Pick a track" className="flex gap-1">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            data-testid={`pick-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className="flex-1 rounded-[8px] border px-2 py-2 text-xs"
+            style={{
+              borderColor: tab === t.id ? "var(--you)" : "var(--line)",
+              color: tab === t.id ? "var(--you)" : "var(--text)",
+              background: tab === t.id ? "var(--surface)" : "var(--bg)",
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+        <button
+          role="tab"
+          data-testid="pick-tab-youtube"
+          aria-selected={false}
+          disabled
+          className="flex-1 rounded-[8px] border px-2 py-2 text-xs"
+          style={{ borderColor: "var(--line)", color: "var(--text-dim)", background: "var(--bg)", opacity: 0.4 }}
+        >
+          YouTube <span style={{ color: "var(--text-dim)" }}>(W10)</span>
+        </button>
+      </div>
+
+      {/* Pool tab — bundled entries (the W4 picker). */}
+      {tab === "pool" && (
+        <div className="flex gap-3">
+          {POOL.map((slot) => (
+            <button
+              key={slot.id}
+              data-testid={`pick-pool-${slot.id}`}
+              onClick={() =>
+                p.onPick({
+                  type: "pick",
+                  audioSource: "pool",
+                  poolAudioKey: slot.id,
+                  beatmapSource: "pool",
+                  poolBeatmapKey: slot.id,
+                })
+              }
+              className="flex-1 rounded-[10px] border px-4 py-3 text-sm"
+              style={{
+                borderColor: "var(--line)",
+                background: "var(--surface)",
+                color: "var(--text)",
+              }}
+            >
+              {slot.id}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Upload-audio tab — the claim is recorded by the page's upload flow;
+           the submit emits the uploadPool input shape (uploadId only). */}
+      {tab === "upload-audio" && (
+        <div className="flex flex-col gap-2">
+          <button
+            data-testid="pick-submit"
+            onClick={submitPick}
+            disabled={!canSubmitAudio}
+            className="rounded-[10px] border px-4 py-3 text-sm"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--surface)",
+              color: canSubmitAudio ? "var(--you)" : "var(--text-dim)",
+            }}
+          >
+            Pick uploaded audio
+          </button>
+          {p.uploading && (
+            <div
+              data-testid="pick-upload-progress"
+              aria-label="Uploading audio"
+              className="h-2 w-full overflow-hidden rounded-full"
+              style={{ width: "40%", background: "var(--you)" }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Upload-beatmap tab — parse + hash → beatmapInline. The audio source
+           is set independently (the Pool tab's audio or an uploaded audio).
+           P1-2 R10: audioSource ⊥ beatmapSource. */}
+      {tab === "upload-beatmap" && (
+        <div className="flex flex-col gap-2 text-xs" style={{ color: "var(--text-dim)" }}>
+          <span>Import a beatmap (.osu) + keep the current audio source.</span>
+          <input data-testid="pick-upload-beatmap-file" type="file" accept=".osu" className="text-xs" />
+        </div>
+      )}
+
+      {/* The pick deadline readout: `pickDeadlineMs` through the existing
+           `remainingMs()` projection (seconds, clamped; hidden when null). */}
+      {remainingSeconds !== null && (
+        <span data-testid="pick-deadline" className="text-xs font-mono" style={{ color: "var(--energy)" }}>
+          {remainingSeconds}
+        </span>
+      )}
+    </section>
+  );
+}

@@ -7,7 +7,7 @@
 // type. Stable snapshot identity: unchanged store state → same object.
 
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { PickSelectionInput, PoolId } from "@airhythm/shared";
+import type { MatchFormat, PickSelectionInput, PoolId } from "@airhythm/shared";
 import type { RoomSnapshot, UploadIntentResult, DownloadUrlResult } from "./connection.js";
 import type { UploadOutcome } from "./audio-transfer.js";
 
@@ -16,15 +16,28 @@ import type { UploadOutcome } from "./audio-transfer.js";
 // ---------------------------------------------------------------------------
 
 export type UseRoom = RoomSnapshot & {
+  /** W5 T11 — the seven match-series fields (snapshot.room, verbatim). */
+  format: MatchFormat;
+  pickerSlot: 1 | 2 | null;
+  pickDeadlineMs: number | null;
+  player1Wins: number;
+  player2Wins: number;
+  matchId: string | null;
+  clientReadyCount: 0 | 1 | 2;
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
+  /** W5 T11 — the host's match-settings write (P1-1 R10: poolId/format split
+   * out of `set_settings`; host-only on the DO). */
+  setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void;
+  /** W5 T11 — relay the opponent's progress readout through the shared
+   * connection's progress frame (the "Player is choosing…" bar). */
+  progress(stage: "upload" | "download" | "decode", pct: number): void;
   /** W5 T9 — the untrusted pick input (P1-4 R28): the DO resolves it into the
    * canonical Selection from its own trusted state. */
   pickSelection(selection: PickSelectionInput): void;
   /** W5 T9 — audio transfer lobby actions. */
   audioAcked(a: UploadOutcome): void;
-  progress(stage: "upload" | "download" | "decode", pct: number): void;
   clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
   requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
   requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
@@ -46,11 +59,12 @@ export interface UseRoomStore {
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
+  setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void;
+  progress(stage: "upload" | "download" | "decode", pct: number): void;
   // W5 T9 — audio transfer lobby actions (the RoomConnection satisfies these;
   // the EMPTY stand-in no-ops / rejects them).
   pickSelection(selection: PickSelectionInput): void;
   audioAcked(a: UploadOutcome): void;
-  progress(stage: "upload" | "download" | "decode", pct: number): void;
   clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
   requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
   requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
@@ -75,8 +89,17 @@ const EMPTY: UseRoom = {
   selectedPoolId: null,
   round: null,
   revision: 0,
+  // W5 T11 — the match-series defaults (LOBBY, no match row yet).
+  format: "BO3",
+  pickerSlot: null,
+  pickDeadlineMs: null,
+  player1Wins: 0,
+  player2Wins: 0,
+  matchId: null,
+  clientReadyCount: 0,
   ready() {},
   pick() {},
+  setMatchSettings() {},
   pickSelection() {},
   audioAcked() {},
   progress() {},
@@ -123,6 +146,11 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   const ready = useCallback(() => store.ready(), [store]);
   const pick = useCallback((poolId: PoolId) => store.pick(poolId), [store]);
   const setReady = useCallback(() => store.setReady(), [store]);
+  // W5 T11 — the host's match-settings write (poolId/format) + the progress relay.
+  const setMatchSettings = useCallback(
+    (a: { poolId?: PoolId; format?: MatchFormat }) => store.setMatchSettings(a),
+    [store],
+  );
   const join = useCallback((code: string) => store.join(code), [store]);
   const remainingMs = useCallback(() => store.remainingMs(), [store]);
   // W5 T9 — audio transfer lobby actions: thin delegations to the connection
@@ -146,6 +174,7 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       setReady,
       join,
       remainingMs,
+      setMatchSettings,
       pickSelection,
       audioAcked,
       progress,
@@ -153,6 +182,6 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       requestUploadIntent,
       requestDownloadUrl,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl],
+    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl],
   );
 }

@@ -223,6 +223,27 @@ function buildFakeStore(initial: Snapshot) {
       snap = { ...snap, selectedPoolId: poolId, selectionId: `sel-${selectionCounter}` };
       listeners.forEach((l) => l());
     },
+    // W5 T11 — the match-series fields the UseRoom type requires. The fake
+    // store's snapshot already carries them (the Snapshot type includes the
+    // seven fields); `pickSelection` forwards the poolPool variant to `pick`
+    // (the W4 pool path the page's PickPanel emits); the rest are no-ops.
+    pickSelection: (sel: unknown) => {
+      // Only the poolPool variant has poolAudioKey + no uploadId.
+      const s = sel as Record<string, unknown>;
+      if (s.poolAudioKey !== undefined && s.uploadId === undefined) {
+        (store as typeof store).pick(s.poolAudioKey as PoolId);
+      }
+    },
+    setMatchSettings: () => {},
+    progress: () => {},
+    audioAcked: () => {},
+    clientReady: () => {},
+    requestUploadIntent: async () => {
+      throw new Error("not implemented in fake store");
+    },
+    requestDownloadUrl: async () => {
+      throw new Error("not implemented in fake store");
+    },
     setReady: () => {
       calls.setReady += 1;
     },
@@ -345,8 +366,8 @@ describe("/room slots", () => {
     expect(slots).toHaveLength(2);
     expect(slots[0]!.style.color).toBe("var(--you)");
     expect(slots[1]!.style.color).toBe("var(--opp)");
-    expect(screen.getByText("Alice")).toBeTruthy();
-    expect(screen.getByText("Bob")).toBeTruthy();
+    expect(screen.getAllByText("Alice")).toHaveLength(2);
+    expect(screen.getAllByText("Bob")).toHaveLength(2);
   });
 });
 
@@ -358,16 +379,16 @@ describe("/room pool picker (host only)", () => {
     immediateFetch();
     installFetch();
     mountRoom({ mySlot: 2, players: [player(1), player(2)] });
-    expect(screen.queryByTestId("room-pool-picker")).toBeNull();
+    expect(screen.queryByTestId("pick-panel")).toBeNull();
   });
 
   it("the host sees a picker listing ['short', 'taps']", () => {
     immediateFetch();
     installFetch();
     mountRoom({ mySlot: 1, players: [player(1), player(2)] });
-    expect(screen.getByTestId("room-pool-picker")).toBeTruthy();
-    expect(screen.getByTestId("room-pool-short")).toBeTruthy();
-    expect(screen.getByTestId("room-pool-taps")).toBeTruthy();
+    expect(screen.getByTestId("pick-panel")).toBeTruthy();
+    expect(screen.getByTestId("pick-pool-short")).toBeTruthy();
+    expect(screen.getByTestId("pick-pool-taps")).toBeTruthy();
   });
 });
 
@@ -397,7 +418,7 @@ describe("/room ready button", () => {
     expect((screen.getByTestId("room-ready") as HTMLButtonElement).disabled).toBe(true);
     // Pick a pool via the host picker — the fake store's pick() mints a
     // fresh selectionId (the real set_settings behaviour).
-    fireEvent.click(screen.getByTestId("room-pool-short"));
+    fireEvent.click(screen.getByTestId("pick-pool-short"));
     await waitFor(() => expect((screen.getByTestId("room-ready") as HTMLButtonElement).disabled).toBe(false));
   });
 });
@@ -411,7 +432,7 @@ describe("/room Ready click = audio-unlock gesture", () => {
     installFetch();
     const { calls, setSnap } = mountRoom({ mySlot: 1, players: [player(1, { ready: true }), player(2, { ready: true })] });
     // Start from a pool-less lobby: pick first (mints a selection), then Ready.
-    fireEvent.click(screen.getByTestId("room-pool-short"));
+    fireEvent.click(screen.getByTestId("pick-pool-short"));
     await waitFor(() => expect((screen.getByTestId("room-ready") as HTMLButtonElement).disabled).toBe(false));
     // The decode settles immediately here (the held-decode gate is reserved
     // for the stale-selection test): the assertion that matters is that the

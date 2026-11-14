@@ -20,6 +20,10 @@ function makeStoreImpl() {
     setReady: vi.fn(),
     join: vi.fn(),
     remainingMs: vi.fn().mockReturnValue(null as number | null),
+    // W5 T11 — the match-series fields the UseRoom type carries (snapshot
+    // room.*): format / pickerSlot / pickDeadlineMs / player1Wins /
+    // player2Wins / matchId / clientReadyCount. The store impl's snapshot
+    // shape already includes them; the mock just needs to typecheck.
     subscribe: vi.fn((fn: () => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);

@@ -44,6 +44,7 @@ import {
   type ClientMessage,
   type DeadlineKind,
   type ErrorCode,
+  type MatchFormat,
   type PickSelectionInput,
   type PoolId,
   type ServerMessage,
@@ -85,6 +86,18 @@ export interface RoomSnapshot {
   /** The ACTIVE round, or null. */
   round: { roundId: string; poolId: PoolId; contentHash: string; roundSeed: string } | null;
   revision: number;
+  // W5 T11 — the match-series fields (snapshot.room, verbatim). The room's
+  // `room` object carries format / pickerSlot / pickDeadlineMs /
+  // player1Wins / player2Wins / matchId / clientReadyCount; the client
+  // re-serves them as the top-level snapshot fields so consumers can read
+  // them without reaching into the `room` object.
+  format: MatchFormat;
+  pickerSlot: 1 | 2 | null;
+  pickDeadlineMs: number | null;
+  player1Wins: number;
+  player2Wins: number;
+  matchId: string | null;
+  clientReadyCount: 0 | 1 | 2;
 }
 
 export interface RoomConnectionOptions {
@@ -311,6 +324,14 @@ export class RoomConnection {
       selectedPoolId: null,
       round: null,
       revision: 0,
+      // W5 T11 — the match-series defaults (LOBBY, no match row yet).
+      format: "BO3",
+      pickerSlot: null,
+      pickDeadlineMs: null,
+      player1Wins: 0,
+      player2Wins: 0,
+      matchId: null,
+      clientReadyCount: 0,
     };
   }
 
@@ -604,6 +625,10 @@ export class RoomConnection {
       weightsSum: p.weightsSum,
     }));
     const mine = this.myPlayerId ? players.find((p) => p.playerId === this.myPlayerId) : undefined;
+    // W5 T11 — carry the 7 match-series fields from the wire snapshot. The
+    // room.* fields on the wire are the source of truth (format / pickerSlot /
+    // pickDeadlineMs / player1Wins / player2Wins / matchId /
+    // clientReadyCount); the snapshot re-serves them verbatim.
     const next: RoomSnapshot = {
       phase: snap.room.phase,
       players,
@@ -613,6 +638,14 @@ export class RoomConnection {
       deadlineKind: snap.deadlineKind as DeadlineKind,
       selectionId: snap.room.selectionId,
       selectedPoolId: (snap.room.selectedPoolId as PoolId) || null,
+      // W5 T11 — the match-series fields (snapshot.room, verbatim).
+      format: snap.room.format,
+      pickerSlot: snap.room.pickerSlot,
+      pickDeadlineMs: snap.room.pickDeadlineMs,
+      player1Wins: snap.room.player1Wins,
+      player2Wins: snap.room.player2Wins,
+      matchId: snap.room.matchId,
+      clientReadyCount: snap.room.clientReadyCount,
       round: snap.round
         ? {
             roundId: snap.round.roundId,
@@ -1011,6 +1044,16 @@ export class RoomConnection {
   /** `progress` — the opponent's "Player is choosing…" bar (T12's view). */
   progress(stage: "upload" | "download" | "decode", pct: number): void {
     this.send({ type: "progress", stage, pct });
+  }
+
+  /** W5 T11 — `set_match_settings` (P1-1 R10): the host's poolId/format
+   *  write (host-only on the DO; any other sender is refused there). */
+  setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void {
+    this.send({
+      type: "set_match_settings",
+      ...(a.poolId !== undefined ? { poolId: a.poolId } : {}),
+      ...(a.format !== undefined ? { format: a.format } : {}),
+    });
   }
 
   /** `client_ready` with EXPLICIT dual hashes (P0-5 pair invariant). The W4

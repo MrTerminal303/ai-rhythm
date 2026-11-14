@@ -39,6 +39,8 @@ import { RoomConnection, handOffRoomConnection, acquireRoomConnection } from "..
 import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
 import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 import { TerminalNotice } from "../../components/terminal-notice.js";
+import { PickPanel } from "../../components/pick-panel.js";
+import { MatchScore } from "../../components/match-score.js";
 import { uploadSelectionAudio } from "../../multiplayer/audio-transfer.js";
 
 // ---------------------------------------------------------------------------
@@ -154,7 +156,6 @@ export default function RoomPage() {
   // beatmap / Pool) + the disabled YouTube tab (W10). `audioSource` and
   // `beatmapSource` are ORTHOGONAL (P1-2 R10) — the tab records which source
   // each side came from; the Ready frame sends the combined pick.
-  const [pickerTab, setPickerTab] = useState<"upload-audio" | "upload-beatmap" | "pool" | "youtube">("pool");
   const [uploadingAudio, setUploadingAudio] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // The uploaded audio's claim (uploadId + sha256) — set by the upload tab,
@@ -509,104 +510,43 @@ export default function RoomPage() {
             </div>
           </section>
 
-          {/* W5 T9 — the picker screen: three working tabs (Upload audio /
-               Upload beatmap / Pool) + the disabled YouTube tab (W10). Host-
-               only; a non-host sees NO picker. `audioSource` and
-               `beatmapSource` are orthogonal (P1-2 R10). */}
+          {/* W5 T11 — the turn-based picker. Three working tabs (Upload audio /
+               Upload beatmap / Pool) + the DISABLED YouTube tab (W10). The
+               picker slot is the SERVER's truth (snapshot.room.pickerSlot); a
+               non-picker sees "Player is choosing…" + the shared progress bar
+               and NO tabs. `onPick` carries the UNTRUSTED browser input
+               (PickSelectionInput) — never the canonical Selection (P1-6 R29). */}
           {isHost && (
-            <section data-testid="room-pool-picker" className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
-              {/* Tab bar */}
-              <div role="tablist" aria-label="Pick a track" className="flex gap-1">
-                {([
-                  ["pool", "Pool"],
-                  ["upload-audio", "Upload audio"],
-                  ["upload-beatmap", "Upload beatmap"],
-                  ["youtube", "YouTube"],
-                ] as const).map(([tab, label]) => (
-                  <button
-                    key={tab}
-                    role="tab"
-                    data-testid={`room-pick-tab-${tab}`}
-                    aria-selected={pickerTab === tab}
-                    disabled={tab === "youtube"}
-                    onClick={() => tab !== "youtube" && setPickerTab(tab)}
-                    className="flex-1 rounded-[8px] border px-2 py-2 text-xs"
-                    style={{
-                      borderColor: pickerTab === tab ? "var(--you)" : "var(--line)",
-                      color: tab === "youtube" ? "var(--text-dim)" : pickerTab === tab ? "var(--you)" : "var(--text)",
-                      background: pickerTab === tab ? "var(--surface)" : "var(--bg)",
-                      opacity: tab === "youtube" ? 0.4 : 1,
-                    }}
-                  >
-                    {label}
-                    {tab === "youtube" && <span className="ml-1" style={{ color: "var(--text-dim)" }}>(W10)</span>}
-                  </button>
-                ))}
-              </div>
-
-              {/* Pool tab — bundled entries (the W4 picker). */}
-              {pickerTab === "pool" && (
-                <div className="flex gap-3">
-                  {POOL.map((p) => (
-                    <button
-                      key={p.id}
-                      data-testid={`room-pool-${p.id}`}
-                      onClick={() => room.pick(p.id)}
-                      className="flex-1 rounded-[10px] border px-4 py-3 text-sm"
-                      style={{
-                        borderColor: room.selectedPoolId === p.id ? "var(--you)" : "var(--line)",
-                        background: "var(--surface)",
-                        color: room.selectedPoolId === p.id ? "var(--you)" : "var(--text-dim)",
-                      }}
-                    >
-                      {p.id}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Upload-audio tab — a file input → uploadSelectionAudio. */}
-              {pickerTab === "upload-audio" && (
-                <div className="flex flex-col gap-2">
-                  <input
-                    data-testid="room-upload-audio-file"
-                    type="file"
-                    accept="audio/mpeg,audio/mp3,audio/webm,.mp3,.webm"
-                    onChange={(e) => void onUploadAudioFile(e.target.files?.[0] ?? null)}
-                    className="text-xs"
-                    style={{ color: "var(--text)" }}
-                  />
-                  {uploadingAudio && <span data-testid="room-upload-progress" className="text-xs" style={{ color: "var(--text-dim)" }}>Uploading…</span>}
-                  {uploadError && <span data-testid="room-upload-error" className="text-xs" style={{ color: "var(--error)" }}>{uploadError}</span>}
-                  {uploadClaim && !uploadingAudio && <span className="text-xs" style={{ color: "var(--judge-perfect)" }}>Audio uploaded — Ready to send.</span>}
-                </div>
-              )}
-
-              {/* Upload-beatmap tab — parse + hash → beatmapInline. The audio
-                   source is set independently (the Pool tab's audio or an
-                   uploaded audio). P1-2 R10: audioSource ⊥ beatmapSource. */}
-              {pickerTab === "upload-beatmap" && (
-                <div className="flex flex-col gap-2 text-xs" style={{ color: "var(--text-dim)" }}>
-                  <span>Import a beatmap (.osu) + keep the current audio source.</span>
-                  <input
-                    data-testid="room-upload-beatmap-file"
-                    type="file"
-                    accept=".osu"
-                    className="text-xs"
-                  />
-                </div>
-              )}
-
-              {/* While a pick/upload is in flight, the opponent's view shows
-                   "Player is choosing…" + a progress bar (T12's view, driven
-                   by the `progress` frames this connection relays). */}
-              {uploadingAudio && (
-                <div data-testid="room-choosing-bar" aria-label="Player is choosing" className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--surface)" }}>
-                  <div className="h-full rounded-full" style={{ width: "40%", background: "var(--you)" }} />
-                </div>
-              )}
-            </section>
+            <PickPanel
+              pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
+              mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
+              deadlineMs={room.pickDeadlineMs}
+              remainingMs={room.remainingMs()}
+              onPick={(sel) => room.pickSelection(sel)}
+              onProgress={(stage, pct) => room.progress(stage, pct)}
+              opponentProgress={null}
+              uploadedAudio={uploadClaim ? { uploadId: uploadClaim.uploadId, ext: uploadClaim.ext } : null}
+              uploading={uploadingAudio}
+            />
           )}
+
+          {/* The shared progress bar (the opponent's "Player is choosing…"
+               view, T12): driven by the `progress` frames this connection
+               relays, visible only while the pick/upload is in flight. */}
+          {uploadingAudio && (
+            <div data-testid="room-choosing-bar" aria-label="Player is choosing" className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--surface)" }}>
+              <div className="h-full rounded-full" style={{ width: "40%", background: "var(--you)" }} />
+            </div>
+          )}
+
+          {/* W5 T11 — the BO3/BO5 series scoreboard, rendered from the
+               snapshot's match-series fields. */}
+          <MatchScore
+            format={room.format}
+            player1Wins={room.player1Wins}
+            player2Wins={room.player2Wins}
+            slotNames={{ p1: slot1?.displayName ?? "Player 1", p2: slot2?.displayName ?? "Player 2" }}
+          />
 
           {/* Ready — the pool path sends the dual-hash clientReady; the
                upload-audio path uses the recorded claim. Disabled until the
@@ -614,24 +554,10 @@ export default function RoomPage() {
           <button
             data-testid="room-ready"
             onClick={() => {
-              if (pickerTab === "pool") {
-                // The W4 pool path: audio-decode the bundled asset + send the
-                // dual-hash clientReady + unlock the AudioContext.
-                void onReady();
-              } else if (pickerTab === "upload-audio" && uploadClaim !== null) {
-                room.pickSelection({
-                  type: "pick",
-                  audioSource: "upload",
-                  uploadId: uploadClaim.uploadId,
-                  beatmapSource: "pool",
-                  poolBeatmapKey: room.selectedPoolId ?? "short",
-                });
-                room.progress("upload", 100);
-              } else if (pickerTab === "upload-audio") {
-                setUploadError("Upload an audio file first.");
-              }
+              // W5 T11 — pool path: decode + dual-hash clientReady.
+              void onReady();
             }}
-            disabled={pickerTab === "pool" ? !hasPool : pickerTab === "upload-audio" ? uploadClaim === null : false}
+            disabled={!hasPool}
             className="rounded-[10px] border px-8 py-4 text-base font-semibold"
             style={{
               borderColor: "var(--line)",
@@ -641,6 +567,7 @@ export default function RoomPage() {
           >
             Ready
           </button>
+
 
           {/* Countdown from start_at — the value is projected through the
                connection's ClockAnchor (room.remainingMs()), one shared

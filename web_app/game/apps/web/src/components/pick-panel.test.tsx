@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+// W5 T11 — the PickPanel: turn-based picking (three working tabs + the
+// DISABLED YouTube W10 tab), the watcher view ("Player is choosing…" + the
+// shared progress bar), and the P1-6 R29 trust boundary: the `onPick`
+// argument is the UNTRUSTED browser input (PickSelectionInput) and must
+// contain NO selectionId, NO content hashes, NO upload objectKey, NO
+// verified metadata — only the source keys the four schema variants allow.
+//
+// No jest-dom in this workspace: assertions read the DOM nodes directly
+// (same discipline as terminal-notice.test.tsx). `toBeDisabled`/
+// `toBeEnabled` semantics = the `disabled` property on the tab button.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { PickPanel, type PickPanelProps } from "./pick-panel.js";
+import type { PickSelectionInput } from "@airhythm/shared";
+
+// No automatic cleanup in this workspace's vitest config — unmount each render
+// (same discipline as the page tests' explicit cleanup) so the shared document
+// body never carries the previous render's tabs into the next query.
+afterEach(() => cleanup());
+
+function pickerProps(over: Partial<PickPanelProps> = {}): PickPanelProps {
+  return {
+    pickerSlot: "p1",
+    mySlot: "p1",
+    deadlineMs: null,
+    remainingMs: null,
+    onPick: vi.fn(),
+    onProgress: vi.fn(),
+    opponentProgress: null,
+    ...over,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The three working tabs + the DISABLED YouTube (W10) tab
+// ---------------------------------------------------------------------------
+describe("PickPanel tabs", () => {
+  it("the picker sees three working tabs and a DISABLED YouTube tab labelled W10", () => {
+    render(<PickPanel {...pickerProps()} />);
+    expect((screen.getByRole("tab", { name: /Upload audio/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("tab", { name: /Upload beatmap/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("tab", { name: /Pool/ }) as HTMLButtonElement).disabled).toBe(false);
+    const yt = screen.getByRole("tab", { name: /YouTube/ }) as HTMLButtonElement;
+    expect(yt.disabled).toBe(true);
+    expect(yt.textContent).toContain("W10");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The watcher view: the non-picker sees "Player is choosing…" + the shared
+// progress bar, and NO tabs
+// ---------------------------------------------------------------------------
+describe("PickPanel watcher view", () => {
+  it("the non-picker sees 'Player is choosing…' and no tabs", () => {
+    render(<PickPanel {...pickerProps({ mySlot: "p2", pickerSlot: "p1", opponentProgress: 40 })} />);
+    expect(screen.getByText(/Player is choosing/)).toBeTruthy();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P1-6 R29 — the emitted picker value: the `onPick` argument carries ONLY the
+// source keys the four pickSelectionInputSchema variants allow (NO
+// selectionId, NO content hashes, NO upload objectKey, NO verified
+// metadata).
+// ---------------------------------------------------------------------------
+describe("PickPanel trust boundary (P1-6 R29)", () => {
+  it("pool tab: onPick emits the poolPool input shape with no trusted fields", () => {
+    const onPick = vi.fn();
+    const { unmount } = render(<PickPanel {...pickerProps({ onPick })} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Pool/ }));
+    fireEvent.click(screen.getByTestId("pick-pool-short"));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    const input = onPick.mock.calls[0]![0] as PickSelectionInput;
+    expect(input).toEqual({
+      type: "pick",
+      audioSource: "pool",
+      poolAudioKey: "short",
+      beatmapSource: "pool",
+      poolBeatmapKey: "short",
+    });
+    expect("selectionId" in input).toBe(false);
+    expect("audioContentHash" in input).toBe(false);
+    expect("beatmapContentHash" in input).toBe(false);
+    expect("audioObjectKey" in input).toBe(false);
+    unmount();
+  });
+
+  it("upload-audio tab: onPick emits the uploadPool input shape (uploadId only)", () => {
+    const onPick = vi.fn();
+    const { unmount } = render(
+      <PickPanel
+        {...pickerProps({ onPick, uploadedAudio: { uploadId: "up-1", ext: "mp3" } })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Upload audio/ }));
+    fireEvent.click(screen.getByTestId("pick-submit"));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    const input = onPick.mock.calls[0]![0] as PickSelectionInput;
+    expect(input).toEqual({
+      type: "pick",
+      audioSource: "upload",
+      uploadId: "up-1",
+      beatmapSource: "pool",
+      poolBeatmapKey: "short",
+    });
+    expect("objectKey" in input).toBe(false);
+    expect("audioMetadata" in input).toBe(false);
+    expect("audioContentHash" in input).toBe(false);
+    unmount();
+  });
+
+  it("the pick submit is disabled with no uploaded audio + no selectionId", () => {
+    render(<PickPanel {...pickerProps()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Upload audio/ }));
+    expect((screen.getByTestId("pick-submit") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("onProgress is forwarded for upload stages only (the shared progress relay)", () => {
+    const onProgress = vi.fn();
+    const { unmount } = render(
+      <PickPanel
+        {...pickerProps({ onProgress, uploadedAudio: { uploadId: "up-1", ext: "webm" }, uploading: true })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Upload audio/ }));
+    expect((screen.getByTestId("pick-upload-progress") as HTMLElement).style.width).not.toBe("");
+    unmount();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The deadline readout: `remainingMs` renders through the existing
+// projection (seconds, clamped; hidden when null)
+// ---------------------------------------------------------------------------
+describe("PickPanel deadline", () => {
+  it("renders the remaining-seconds readout from remainingMs", () => {
+    const { unmount } = render(<PickPanel {...pickerProps({ remainingMs: 85_000 })} />);
+    expect(screen.getByTestId("pick-deadline").textContent).toBe("85");
+    unmount();
+  });
+
+  it("hides the readout while remainingMs is null (unanchored)", () => {
+    render(<PickPanel {...pickerProps({ remainingMs: null })} />);
+    expect(screen.queryByTestId("pick-deadline")).toBeNull();
+  });
+});

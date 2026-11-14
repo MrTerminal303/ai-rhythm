@@ -3,38 +3,50 @@
 // PixiRenderer. C4: autoStart:false is set INSIDE the renderer; the caller's
 // rAF loop drives render() — the Pixi Ticker is never started.
 //
-// The `tier` selects the resource budget: "full" loads the atlas + the filter
-// chain; "low" skips the heavy bloom; "unsupported" is not a GraphicsTier —
-// the renderer is only built when WebGL is available.
+// W5 T8 — the cascade lives HERE, before any atlas load: `probeGraphicsTier`
+// runs the failIfMajorPerformanceCaveat probe (spec §3.1) and its decision
+// drives the whole budget. "unsupported" rejects with the probe's cause (the
+// page renders <UnsupportedDevice/>); "low" skips the atlas and renders at
+// LOW_GRAPHICS.resolutionScale; "full" loads the atlas at native resolution.
 
 import { Assets, type Spritesheet } from "pixi.js";
 import type { Beatmap } from "@airhythm/shared";
+import { probeGraphicsTier, resolutionScaleForTier, type TierDecision } from "./graphics-tier.js";
 import { PixiRenderer, type PixiRendererOptions } from "./renderer-pixi.js";
-import type { Renderer } from "./types.js";
 
 export type GraphicsTier = "full" | "low" | "unsupported";
+
+/** The unsupported rejection carries the probe's own cause, so the page can log
+ *  the real failure instead of a generic "no WebGL". */
+export class UnsupportedGraphicsError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super("Graphics unsupported: WebGL is unavailable on this device");
+    this.name = "UnsupportedGraphicsError";
+    this.cause = cause;
+  }
+}
 
 export interface PixiInitArgs {
   canvas: HTMLCanvasElement;
   chart: Beatmap;
-  tier: GraphicsTier;
   /** Presentation opts forwarded to the renderer (the page reads settings at run start). */
   presentation?: PixiRendererOptions;
   /**
-   * T7 fix round 1 (I-2): a REAL device probe can override the caller's literal `tier`.
-   * T8's `probeGraphicsTier` cascade is the production source; the page passes it here so
-   * a weak GPU actually receives the "low" budget instead of the hardcoded "full". The
-   * returned tier drives BOTH the atlas load below and the renderer's restore re-upload.
+   * The tier probe. Defaults to the real `probeGraphicsTier` cascade (T8);
+   * a caller may inject a decision (tests, an operator override) — the cascade
+   * is the production path, not a seam nobody wires.
    */
-  probeGraphicsTier?: () => GraphicsTier | Promise<GraphicsTier>;
+  probe?: (a: { canvas: HTMLCanvasElement }) => Promise<TierDecision>;
 }
 
 export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
-  // I-2: the probe wins when supplied (the tier surface is real, not dead).
-  const tier: GraphicsTier = a.probeGraphicsTier ? await a.probeGraphicsTier() : a.tier;
+  const decision = await (a.probe ?? probeGraphicsTier)({ canvas: a.canvas });
+  if (decision.tier === "unsupported") throw new UnsupportedGraphicsError(decision.cause);
+  const tier: GraphicsTier = decision.tier;
   // The atlas load is opportunistic, exactly like the WebGL baseline's initAtlas
   // (gameplay never blocks on assets, spec §6.4): a failure degrades to the
-  // code-drawn lane path, it does NOT reject.
+  // code-drawn lane path, it does NOT reject. "low" never fetches it at all.
   if (tier === "full") {
     try {
       const sheet: Spritesheet = await Assets.load({
@@ -46,7 +58,12 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
       /* atlas failed — the code-drawn fallback renders (the W2 permanent-fallback rule) */
     }
   }
-  const renderer = new PixiRenderer(a.canvas, a.chart, a.presentation ? { ...a.presentation, tier } : { tier });
+  const renderer = new PixiRenderer(a.canvas, a.chart, {
+    ...a.presentation,
+    tier,
+    // T8: the low tier's DRAWING-BUFFER reduction (not a CSS upscale).
+    resolutionScale: resolutionScaleForTier(tier),
+  });
   // The renderer's constructor kicked off the async app.init(); make sure the
   // GL backend is actually up before the page draws (B6: webglReady is set
   // by the caller right after this resolves — NOT by the renderer itself).

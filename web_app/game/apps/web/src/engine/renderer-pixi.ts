@@ -76,6 +76,11 @@ export interface PixiRendererOptions {
   /** Effects tier; "off" renders the SAME geometry as "full" with filters at
    *  identity uniforms (C10 static-equivalent). Default "full". */
   effectsIntensity?: EffectsIntensity;
+  /** W5 T8 — the DRAWING-BUFFER scale (LOW_GRAPHICS.resolutionScale for the
+   *  "low" tier; 1 otherwise). Applied as the renderer's `resolution`, so the
+   *  GPU rasterizes fewer pixels and CSS upscales the buffer — a real buffer
+   *  reduction, not a full-res buffer scaled in CSS. */
+  resolutionScale?: number;
 }
 
 export class PixiRenderer implements Renderer {
@@ -160,6 +165,10 @@ export class PixiRenderer implements Renderer {
       autoStart: false,
       width,
       height,
+      // T8: the low tier's drawing-buffer reduction. autoDensity keeps the CSS
+      // size at `width`×`height` while the buffer rasterizes at the scale.
+      resolution: this.opts.resolutionScale ?? 1,
+      autoDensity: true,
       // P1-3 R12: the renderer NEVER removes the canvas it did not create —
       // destroy() passes removeView:false (see dispose()), and resize is manual
       // via resize() (the page's existing window resize listener).
@@ -480,14 +489,18 @@ export class PixiRenderer implements Renderer {
   private syncFilterUniforms(chartTimeMs: number): void {
     const t = chartTimeMs;
     const tier = this.effectsIntensity;
+    // T8 — the LOW GRAPHICS budget switches the two expensive filters OFF
+    // (LOW_GRAPHICS.bloom/rgbSplit), independent of the effects intensity:
+    // "off" already disabled them, so this only ever narrows.
+    const low = this.opts.tier === "low";
     const bloomEnv = scaleForTier(tier, 0.5 + 0.5 * Math.sin(t * 0.001));
     this.bloomFilter.bloomScale = bloomEnv;
-    this.bloomFilter.enabled = tier !== "off";
+    this.bloomFilter.enabled = tier !== "off" && !low;
     const splitEnv = scaleForTier(tier, 0.02 + 0.02 * Math.abs(Math.sin(t * 0.002)));
     this.rgbSplit.red = [-splitEnv, 0];
     this.rgbSplit.blue = [splitEnv, 0];
     this.rgbSplit.green = [0, 0];
-    (this.rgbSplit as unknown as { enabled: boolean }).enabled = tier !== "off";
+    (this.rgbSplit as unknown as { enabled: boolean }).enabled = tier !== "off" && !low;
     this.blurFilter.strength = tier === "full" ? 0.5 : 0;
     this.invertFilter.alpha = 0; // the invert is a decorative pulse; held at identity here
     // Custom scanline uniforms (the ONE custom filter, D18):

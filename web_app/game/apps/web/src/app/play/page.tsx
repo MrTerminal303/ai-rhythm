@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import w1Chart from "../../../fixtures/w1-chart.json";
 import benchChart from "../../../fixtures/w1-benchmark-chart.json";
 import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
@@ -19,24 +19,9 @@ import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
 import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-webgl.js";
-import { initPixiRenderer, type GraphicsTier } from "../../engine/pixi-init.js";
-
-// T7 fix round 1 (I-2): the device tier override is a debug/e2e-only surface. In
-// production (no override) the caller's literal `tier` ("full") stands, exactly as
-// before — the override exists so a real probe can steer the budget without shipping
-// T8's cascade. `NEXT_PUBLIC_E2E` is inlined at `pnpm build` (absent on Vercel).
-const DEBUG_TIER_OVERRIDE_ENABLED = process.env.NEXT_PUBLIC_E2E === "1";
-function overrideGraphicsTier(): GraphicsTier | undefined {
-  if (!DEBUG_TIER_OVERRIDE_ENABLED) return undefined;
-  try {
-    const v = sessionStorage.getItem("airhythm.graphicsTier");
-    if (v === "full" || v === "low" || v === "unsupported") return v;
-  } catch {
-    /* storage unavailable — the literal tier stands */
-  }
-  return undefined;
-}
+import { initPixiRenderer, UnsupportedGraphicsError } from "../../engine/pixi-init.js";
 import { PixiRenderer } from "../../engine/renderer-pixi.js";
+import { UnsupportedDevice } from "../../components/unsupported-device.js";
 import { OppFlash } from "../../engine/opp-flash.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
 import { resolveChartSource, resolveAudioSource, isSafeFixtureName, type AudioSource } from "../../chart-source.js";
@@ -170,6 +155,7 @@ function SoloPlayPage() {
   const [deviceToast, setDeviceToast] = useState(false); // output-device change hint (T12)
   const [libraryError, setLibraryError] = useState(false); // W3 T19 (B2): ?libraryChartId unresolvable/corrupt
   const [startError, setStartError] = useState<string | null>(null); // startGame failure surfaced in the start overlay
+  const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
   // W3 T23 (B6): the run-sync failure notice is driven from the auth store, so it appears the
   // moment the bounded retry gives up — not on the next render for some other reason.
   const authSnap = useSyncExternalStore(subscribeAuth, getAuthSnapshot, getServerAuthSnapshot);
@@ -397,10 +383,6 @@ function SoloPlayPage() {
     void initPixiRenderer({
       canvas,
       chart,
-      tier: "full",
-      // I-2: a real probe can override the literal tier (T8's cascade replaces this seam;
-      // today it is the debug/e2e override — production passes undefined → "full").
-      probeGraphicsTier: async () => overrideGraphicsTier() ?? "full",
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
@@ -422,10 +404,17 @@ function SoloPlayPage() {
       if (r instanceof PixiRenderer) {
         // the __w2.atlas seam + appliedPresentation readback now come from the Pixi renderer
       }
-    }).catch(() => {
-      // GL unavailable — the start gate stays disabled (the page's enable logic reads
-      // the same webglReady attribute, so nothing renders and no unhandled rejection)
-      console.error("[play] Pixi init failed — renderer unavailable");
+    }).catch((err: unknown) => {
+      if (err instanceof UnsupportedGraphicsError) {
+        // T8: the probe said WebGL is unavailable — swap the canvas + playfield for the
+        // <UnsupportedDevice/> alert (a11y role="alert", Back-to-library button).
+        console.error("[play] WebGL unsupported — showing UnsupportedDevice", err.cause);
+        setGraphicsUnsupported(true);
+      } else {
+        // Other init failure — the start gate stays disabled (the page's enable logic reads
+        // the same webglReady attribute, so nothing renders and no unhandled rejection)
+        console.error("[play] Pixi init failed — renderer unavailable", err);
+      }
     });
     rendererRef.current = null; // overwritten by the .then above once init resolves
     // PerfMonitor created INSIDE the mount effect (stable for the effect's lifetime),
@@ -960,8 +949,13 @@ function SoloPlayPage() {
     }
   };
 
+  const router = useRouter();
   return (
     <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+      {graphicsUnsupported ? (
+        <UnsupportedDevice onLeave={() => router.push("/library")} />
+      ) : (
+      <>
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
       <Hud snapshot={snapshot} activeLanes={activeLanes} />
       {/* F-04: visible pause control while playing — top-left, clear of the centered readouts
@@ -1162,6 +1156,8 @@ function SoloPlayPage() {
           )}
         </div>
       )}
+      </>
+      )}
     </main>
   );
 }
@@ -1219,6 +1215,7 @@ function RoomPlayPage({ code }: { code: string }) {
   // playfield's terminal state: the notice renders INSTEAD of the playfield
   // and no begin poll / activation can follow (the DO closed the socket).
   const [fatal, setFatal] = useState<ErrorCode | null>(null);
+  const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
 
   const room = useRoom(() => {
     // E2E build only: the fixture store supplies the observable `state` a real socket would
@@ -1315,9 +1312,6 @@ function RoomPlayPage({ code }: { code: string }) {
     initPromise = initPixiRenderer({
       canvas,
       chart: slot.chart,
-      tier: "full",
-      // I-2: same computed-tier seam as the solo path (T8's probe replaces this override).
-      probeGraphicsTier: async () => overrideGraphicsTier() ?? "full",
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
@@ -1330,8 +1324,13 @@ function RoomPlayPage({ code }: { code: string }) {
       const p = pendingRun;
       pendingRun = null;
       if (p !== null) p();
-    }).catch(() => {
-      console.error("[play] room Pixi init failed");
+    }).catch((err: unknown) => {
+      if (err instanceof UnsupportedGraphicsError) {
+        console.error("[play] room WebGL unsupported — showing UnsupportedDevice", err.cause);
+        setGraphicsUnsupported(true);
+      } else {
+        console.error("[play] room Pixi init failed", err);
+      }
     });
 
     const pairKeeper = new ClockPairKeeper(ctx, {
@@ -1554,12 +1553,15 @@ function RoomPlayPage({ code }: { code: string }) {
 
   const own = room.players.find((p) => p.slot === room.mySlot) ?? null;
   const opp = room.players.find((p) => p.slot !== room.mySlot) ?? null;
+  const router = useRouter();
 
   return (
     <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
       {/* W5 T2 — terminal state: a fatal code replaced the whole playfield.
           ONE control (Leave room), copy exact per code. */}
-      {fatal !== null ? (
+      {graphicsUnsupported ? (
+        <UnsupportedDevice onLeave={() => router.push("/library")} />
+      ) : fatal !== null ? (
         <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-4">
           <TerminalNotice code={fatal} onLeave={() => window.location.assign("/room")} />
         </div>

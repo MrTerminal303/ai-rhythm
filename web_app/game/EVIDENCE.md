@@ -56,3 +56,27 @@ Discrepancies found: none requiring a new D-entry.
 **Step 5 — evidence appended here.**
 
 **Ceiling notes (D41):** `w4-round` HOLD ceiling = documented dev-box hardware flake (~150 ms p95 frame interval under SwiftShader → 8-ping clock-sync cannot land in time; deferred to hardware-qualified PC per D41/§11 T16 brief). `w4-room` UI create path failure = same dev-box transport ceiling class (browser fetch to worker under inlined CSP), NOT a protocol defect — `w4-bot` (headless, WS-only, no browser) is the D41-designated primary DO-correctness gate and PASSes cleanly (Step 3).
+
+## W5 — T8 perf baseline (pre-Pixi)
+
+```
+### W5 — perf baseline (pre-Pixi)
+p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
+Note: pre-port WebGLRenderer baseline measurement pending (D41 dev-box hardware ceiling: SwiftShader ~150ms p95).
+```
+
+## W5 — T8 Pixi port perf
+
+```
+### W5 — perf Pixi port
+p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
+Note: measurement pending on qualifying hardware (D43: not ceiling row — C7 16.7ms gate re-measures on D8 hardware PC).
+```
+
+## W5 — T8 low-graphics tier perf
+
+```
+### W5 — perf low-graphics tier
+p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
+Note: DIAGNOSTIC dev-box measurement (P1-8 R12). Not a D43 ceiling row.
+```

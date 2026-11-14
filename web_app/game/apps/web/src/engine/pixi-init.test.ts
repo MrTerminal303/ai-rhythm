@@ -146,7 +146,7 @@ describe("initPixiRenderer", () => {
   it("returns a ready PixiRenderer after the await (B6: caller sets webglReady, not the renderer)", async () => {
     const { initPixiRenderer } = await import("./pixi-init.js");
     const canvas = makeFakeCanvas();
-    const renderer = await initPixiRenderer({ canvas, chart, tier: "full" });
+    const renderer = await initPixiRenderer({ canvas, chart, probe: async () => ({ tier: "full" }) });
     expect(renderer).toBeDefined();
     expect(typeof renderer.render).toBe("function");
     expect(typeof renderer.dispose).toBe("function");
@@ -160,21 +160,21 @@ describe("initPixiRenderer", () => {
     counter.install();
     try {
       const { initPixiRenderer } = await import("./pixi-init.js");
-      const full = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, tier: "full" });
+      const full = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, probe: async () => ({ tier: "full" }) });
       full.dispose();
       expect(counter.count()).toBe(1); // full tier → atlas load attempted
     } finally {
       counter.restore();
     }
     const { initPixiRenderer } = await import("./pixi-init.js");
-    const low = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, tier: "low" });
+    const low = await initPixiRenderer({ canvas: makeFakeCanvas(), chart, probe: async () => ({ tier: "low", reason: "caveat" }) });
     low.dispose();
   });
 
   // I-2 (T7 fix round 1): the tier surface must be reachable, not dead. A caller can
   // now pass a REAL device probe through (T8's cascade; here a raw override) so a
   // "low"-tier device skips the atlas load in production, not just in a unit test.
-  it("honours a computed tier override (probeGraphicsTier) instead of the caller's literal tier", async () => {
+  it("honours a computed tier override (probe) instead of the caller's literal tier", async () => {
     const counter = makeLoadCounter();
     counter.install();
     try {
@@ -183,8 +183,7 @@ describe("initPixiRenderer", () => {
       const renderer = await initPixiRenderer({
         canvas,
         chart,
-        tier: "full",
-        probeGraphicsTier: async () => "low" as const,
+        probe: async () => ({ tier: "low", reason: "caveat" }),
       });
       expect(renderer).toBeDefined();
       expect(counter.count()).toBe(0); // probe said "low" → atlas load skipped
@@ -192,5 +191,21 @@ describe("initPixiRenderer", () => {
     } finally {
       counter.restore();
     }
+  });
+
+  // T8: a probe that returns "unsupported" must reject with UnsupportedGraphicsError,
+  // NOT build a renderer (the page renders <UnsupportedDevice/> instead).
+  it("rejects with UnsupportedGraphicsError when the probe decides 'unsupported'", async () => {
+    const { initPixiRenderer, UnsupportedGraphicsError } = await import("./pixi-init.js");
+    const canvas = makeFakeCanvas();
+    await expect(
+      initPixiRenderer({
+        canvas,
+        chart,
+        probe: async () => ({ tier: "unsupported", reason: "no-webgl", cause: null }),
+      }),
+    ).rejects.toThrow(UnsupportedGraphicsError);
+    // B6 still holds: the rejected path never built a renderer, so webglReady is untouched.
+    expect(canvas.dataset.webglReady).toBeUndefined();
   });
 });

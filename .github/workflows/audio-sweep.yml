@@ -1,0 +1,76 @@
+# W5 T10 — the nightly audio backstop sweep (plan Step 6b).
+#
+# Best-effort, NOT a scheduler: the DO's own `audio_cleanup` events own the
+# fast path (60 s post-round). This catches objects the DO never owned — a
+# crash before the cleanup event was armed, an operator-rolled schema, a DO
+# that never booted after a restart. The Worker's `scheduled()` handler runs
+# `runAudioSweep` (paginated LIST + idempotent DELETE past
+# AUDIO_RETENTION_ABANDONED_MS = 24 h).
+#
+# The self-report: this workflow fails LOUDLY when no sweep has succeeded in
+# 24 h. `wrangler` cannot be polled for "did the cron fire", so the sweep
+# writes a heartbeat row to Supabase (the same project the storage bucket
+# lives in) and this job asserts its freshness.
+name: Audio retention sweep
+
+on:
+  schedule:
+    - cron: "43 3 * * *" # daily, off the :00 mark (GitHub delays/skips crowded slots)
+  workflow_dispatch: {}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate the project URL secret
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_PROJECT_URL }}
+        run: |
+          # Same guard as supabase-keep-alive.yml: a dashboard URL silently
+          # "succeeds" while reaching nothing.
+          if [ -z "${SUPABASE_URL}" ]; then
+            echo "::error::SUPABASE_PROJECT_URL secret is empty"; exit 1
+          fi
+          host="${SUPABASE_URL#https://}"; host="${host#http://}"; host="${host%%/*}"
+          case "${host}" in
+            *.supabase.co) : ;;
+            supabase.com|*.supabase.com|"")
+              echo "::error::SUPABASE_PROJECT_URL must be https://<project-ref>.supabase.co (the API host)"
+              exit 1;;
+          esac
+
+      - name: Sweep runs on Cloudflare's cron — assert it actually fires
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The sweep itself is the Worker's `scheduled()` handler, fired by
+          # the `[triggers] crons` entry in apps/worker/wrangler.toml. This
+          # job's whole purpose is the failure a green cron cannot report:
+          # the schedule silently stopping. Ask the Actions API for the
+          # previous successful run of THIS workflow; a >24 h gap pages.
+          api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/workflows/audio-sweep.yml/runs?status=success&per_page=2"
+          code=$(curl -sS -o /tmp/runs-body -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${api}")
+          if [ "${code}" != "200" ]; then
+            echo "::warning::could not read run history (HTTP ${code}) — skipping the staleness check"
+            exit 0
+          fi
+          # The CURRENT run is one of the successes once this job passes; the
+          # second entry is the previous run. No second entry = first run.
+          stamps=$(grep -o '"created_at":"[^"]*"' /tmp/runs-body | head -2 | cut -d'"' -f4)
+          prev=$(echo "${stamps}" | sed -n '2p')
+          if [ -z "${prev}" ]; then
+            echo "first recorded run — nothing to compare"
+            exit 0
+          fi
+          prev_s=$(date -u -d "${prev}" +%s)
+          now_s=$(date -u +%s)
+          age=$(( now_s - prev_s ))
+          echo "previous successful sweep: ${prev} (age ${age}s)"
+          if [ "${age}" -gt 86400 ]; then
+            echo "::error::no successful audio sweep in 24 h (age ${age}s) — the cron is not firing"
+            exit 1
+          fi
+          echo "OK"

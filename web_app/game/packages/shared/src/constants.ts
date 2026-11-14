@@ -41,3 +41,16 @@ export const PREPARING_EXTENSION_MS = 30_000; // the single 30 s extension
 export const FORFEIT_ARBITRATION_WINDOW_MS = 10_000; // G4: single-vs-double forfeit window
 export const MIN_POOL_SONGS = 6; // spec §2.2: the deterministic final pick needs a pool floor
 export const MAX_BEATMAP_INLINE_BYTES = 2_000_000; // P2-1 R25: DO-side pre-parse cap
+
+// W5 T10 — the audio-transfer budget + HMAC + retention constants (the single
+// source for the Worker's /audio/* routes + the RoomDO's HMAC signing).
+export const AUDIO_MAX_BYTES = 10 * 1024 * 1024; // 10 MB bucket-level cap
+export const AUDIO_MAX_DURATION_MS = 360_000; // P1-4 R25 (matches the audio_intents DDL CHECK)
+export const UPLOAD_URL_TTL_S = 30 * 60; // 30 min signed-URL TTL
+export const DOWNLOAD_URL_TTL_S = 30 * 60; // 30 min signed-URL TTL
+export const HMAC_WINDOW_MS = 30_000; // |now - ts| bound for the /audio/* HMAC envelope
+export const HMAC_KEY_VERSION = 1; // P1-4 R21: rotation = a coordinated bump on both sides (DECISIONS-logged)
+export const AUDIO_RETENTION_POST_ROUND_MS = 60_000; // 60 s post-round cleanup requeue window
+export const AUDIO_RETENTION_ABANDONED_MS = 24 * 60 * 60 * 1000; // 24 h — the nightly sweep's abandoned-object cutoff
+export const AUDIO_RATE_LIMIT_MAX_CALLS = 10; // per room / 60 s sliding window (NonceDO)
+export const AUDIO_RATE_LIMIT_WINDOW_MS = 60_000;

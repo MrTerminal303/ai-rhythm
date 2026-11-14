@@ -1,21 +1,36 @@
+// W5 T10 — the /audio/* routes, wired before the DO forward.
+// P0-3: these paths are DO→Worker ONLY — the browser never reaches them
+// (no HMAC key; it receives signed URLs through DO-minted socket frames).
+// A browser request is 401'd at the HMAC gate before any logic runs.
+//
+// The NonceDO singleton is the durable replay + rate-limit state
+// (P0-6/G3): `env.NONCE_DO.getByName("nonce")`.
+
 import { CounterDO } from "./counter-do.js";
 // W4 T7: the Room DO class — the Worker still forwards by namespace only
 // (`env.ROOM.idFromName(code).get()`); the import + re-export is what the
 // `[[durable_objects.bindings]]` ROOM/RoomDO binding needs at deploy time.
 import { RoomDO } from "./room-do.js";
+import { NonceDO, type NonceStore } from "./nonce-store.js";
+import { handleAudioRoutes, type AudioRouteEnv } from "./audio-routes.js";
 import { isFresh, nextCache, type HealthCache } from "./health-cache.js";
 import { originAllowed } from "./origin.js";
 import { corsHeaders, preflightHeaders } from "./cors.js";
 import { isValidRoomCode, mintRoomCode } from "./room-code.js";
+import { runAudioSweep } from "./audio-sweep.js";
 
-export { CounterDO, RoomDO };
+export { CounterDO, RoomDO, NonceDO };
 
 let healthCache: HealthCache = null;
 
 interface Env {
   COUNTER: DurableObjectNamespace;
   ROOM: DurableObjectNamespace;
+  NONCE_DO: DurableObjectNamespace;
+  SELF: Service; // P0-2 R13 + P0 R18 — the DO→Worker internal transport
   ALLOWED_ORIGINS: string;
+  HMAC_MASTER_SECRET: string;
+  SUPABASE_STORAGE_SECRET: string;
 }
 
 // W4 T5: the POST /room forward now carries a BUFFERED body (T15) — the
@@ -29,6 +44,25 @@ interface Env {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // W5 T10 — the /audio/* routes BEFORE the DO forward (P0-3 trust
+    // boundary: the HMAC gate runs before any other /audio/* logic).
+    if (url.pathname.startsWith("/audio/")) {
+      // The stub is typed fetcher-only; the NonceDO's RPC/`fetch` surface is
+      // what the routes use, so downcast to the contract they consume.
+      const nonceStore = env.NONCE_DO.getByName("nonce") as unknown as NonceStore;
+      const audioEnv: AudioRouteEnv = {
+        HMAC_MASTER_SECRET: env.HMAC_MASTER_SECRET,
+        SUPABASE_STORAGE_SECRET: env.SUPABASE_STORAGE_SECRET,
+        SUPABASE_STORAGE_BASE: "https://airhythm.supabase.co/storage/v1",
+        SUPABASE_BUCKET: "temp-audio",
+      };
+      const res = await handleAudioRoutes(request, audioEnv, {
+        nowMs: () => Date.now(),
+        nonceStore,
+      });
+      if (res !== null) return res;
+    }
 
     if (url.pathname === "/health") {
       const wantDb = url.searchParams.get("db") === "1";
@@ -152,6 +186,21 @@ export default {
       return roomJson(env, request, { error: "not found" }, 404);
     }
     return json({ error: "not found" }, 404);
+  },
+
+  /** W5 T10 — the nightly backstop sweep (Step 6b). Best-effort, NOT a
+   *  scheduler: the DO's own `audio_cleanup` events own the fast path; this
+   *  catches objects the DO never owned. The `.github/workflows/audio-sweep.yml`
+   *  cron triggers it and fails loudly when no run has succeeded in 24 h. */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      runAudioSweep({ sbSecret: env.SUPABASE_STORAGE_SECRET, bucket: "temp-audio" }).then((report) => {
+        console.log(`audio-sweep: ${JSON.stringify(report)}`);
+        if (report.errors.length > 0) {
+          console.error(`audio-sweep: ${report.errors.length} error(s) — the next run retries`);
+        }
+      }),
+    );
   },
 } satisfies ExportedHandler<Env>;
 

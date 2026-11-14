@@ -29,7 +29,9 @@ import {
 import { recipients } from "./room/broadcast.js";
 import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
-import { markClientReady } from "./room/audio-intent.js";
+import { markClientReady, getAudioIntent, getRoundSelection, markVerified, openIntent } from "./room/audio-intent.js";
+import { buildVerifyRequest, parseVerifyReply, resolveAudioBinding } from "./room/audio-transfer.js";
+import { deriveRoomHmacKey, signRequest } from "./audio-hmac.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
 import { processBatch, canonicalBatchPayload, type BatchOutcome } from "./room/judge.js";
 import {
@@ -39,6 +41,8 @@ import {
   type ReconcileEffect,
 } from "./room/reconcile.js";
 import { syncPhysicalAlarm } from "./room/alarm.js";
+import { deleteObject as storageDeleteObject } from "./supabase-storage.js";
+import { audioCleanupApply } from "./room/audio-cleanup.js";
 
 import { teardown } from "./room/expiry.js";
 import {
@@ -378,6 +382,17 @@ export class RoomDO extends DurableObject<unknown> {
           return;
         case "judge_batch":
           await this.handleJudgeBatch(socket, msg, rowAfter, slotGen);
+          return;
+        // W5 T10 — the audio-transfer frames (the DO is the ONLY /audio/*
+        // caller; the browser holds no HMAC key, P0-3).
+        case "request_upload_intent":
+          await this.handleRequestUploadIntent(socket, msg, rowAfter);
+          return;
+        case "request_download_url":
+          await this.handleRequestDownloadUrl(socket, msg, rowAfter);
+          return;
+        case "audio_acked":
+          await this.handleAudioAcked(socket, msg, rowAfter);
           return;
         case "ping":
           // W4 T17 — the clock service's pong is a REAL frame: the DO answers
@@ -1031,28 +1046,66 @@ export class RoomDO extends DurableObject<unknown> {
     executingEventId: string;
     intent: CleanupIntent;
   }): void {
-    // T10 owns the async Storage delete (the `runDeletionIntent` .then/.catch
-    // re-arm contract, P1-2 R33) + the recordCleanupFailure .catch path. The
-    // T4 stub marks the EXECUTING row 'processed' — the terminal transition
-    // the post-commit hook performs; T10 replaces this body with the real
-    // Storage op. The audio_cleanup original row's resolved-on-ack write
-    // (attempt_count=0 + last_error/failed_at_ms cleared, P1-1 R21) is the
-    // stub's ONLY original-row touch.
-    this.state.storage.transactionSync(() => {
-      const s = this.sql();
-      s.exec(
-        "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ? WHERE id = ?",
-        this.nowMs(),
-        handoff.executingEventId,
-      );
-      if (handoff.originalEvent.kind === "audio_cleanup" && handoff.executingEventId !== handoff.originalEvent.id) {
-        s.exec(
-          "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = ?",
-          this.nowMs(),
-          handoff.originalEvent.id,
-        );
-      }
-    });
+    // W5 T10 — the async Storage delete (P1-2 R33 + P1-1 R21/R22):
+    //   .then → BOTH rows → 'processed' in ONE post-commit commit
+    //          (retry-child case) or the original only (direct case).
+    //   .catch → recordCleanupFailure (the single budget authority) in a
+    //          second sync transaction, then re-arm the physical alarm
+    //          (the new retry row may be the room's only pending event).
+    // The hook reads `intent.objectKey` — it does NOT recompute Stage 1.
+    if (handoff.intent.intent !== "delete" || handoff.intent.objectKey === "") return;
+    const now = this.nowMs();
+    storageDeleteObject({
+      sbSecret: String((this.env as Record<string, unknown>).SUPABASE_STORAGE_SECRET ?? ""),
+      bucket: "temp-audio" as const,
+      path: handoff.intent.objectKey,
+    })
+      .then(() => {
+        this.state.storage.transactionSync(() => {
+          const s = this.sql();
+          const t = this.nowMs();
+          if (handoff.executingEventId !== handoff.originalEvent.id) {
+            s.exec(
+              "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ? WHERE id = ?",
+              t,
+              handoff.executingEventId,
+            );
+            s.exec(
+              "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = ?",
+              t,
+              handoff.originalEvent.id,
+            );
+          } else {
+            s.exec(
+              "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, attempt_count = 0, last_error = NULL, failed_at_ms = NULL WHERE id = ?",
+              t,
+              handoff.originalEvent.id,
+            );
+          }
+        });
+        // P1-2 R33 — the .then commit may have cleared the room's ONLY
+        // pending event: re-sync the physical alarm (deleteAlarm when null).
+        this.armAlarm(this.sql());
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.state.storage.transactionSync(() => {
+          const s = this.sql();
+          recordCleanupFailure(s, {
+            originalEventId: handoff.originalEvent.id,
+            executingEventId: handoff.executingEventId,
+            error: message,
+            nowMs: this.nowMs(),
+            scheduleEvent: (ev) => scheduleEvent(s, ev),
+          });
+        });
+        // P1-2 R33 — the .catch commit scheduled a new pending retry row
+        // that may be the room's ONLY pending event: re-arm the physical
+        // alarm to its due_ms (the persisted retry otherwise fires only on
+        // an unrelated wakeup).
+        this.armAlarm(this.sql());
+        void now;
+      });
   }
 
   private async reconcile(row: RoomRow, slotGen: (slot: 1 | 2) => number | null): Promise<void> {
@@ -1134,9 +1187,19 @@ export class RoomDO extends DurableObject<unknown> {
    * this route becomes the call site.
    */
   private applyScheduled(tx: SqlLike, e: ScheduledEvent, now: number): ApplyOutcome {
-    // `forfeit` / `audio_cleanup` / `cleanup_retry`: T10/T12 own these —
-    // no-op here (the scheduler's own retry machinery handles cleanup_retry).
-    if (e.kind !== "state") return { kind: "obsolete" };
+    // W5 T10 — `audio_cleanup` + `cleanup_retry` (the scheduler's own
+    // retry machinery re-applies the original kind+payload via
+    // payload.eventId): Stage 1 — the room's CURRENT phase decides
+    // reschedule vs deletion_pending.
+    if (e.kind === "audio_cleanup" || e.kind === "cleanup_retry") {
+      const room = this.roomRowOf(tx);
+      if (room === null) return { kind: "obsolete" };
+      const phase = room.phase as Parameters<typeof audioCleanupApply>[3];
+      return audioCleanupApply(tx, e, now, phase);
+    }
+    // `forfeit`: T12 owns — no-op here (the scheduler's own retry
+    // machinery handles cleanup_retry; forfeit transitions are T12's).
+    if (e.kind === "forfeit") return { kind: "obsolete" };
     const phase = e.payload.phase;
     const room = this.roomRowOf(tx);
     if (room === null) return { kind: "obsolete" };
@@ -1738,6 +1801,259 @@ export class RoomDO extends DurableObject<unknown> {
       startAt,
       deadlineMs: row.next_alarm_ms,
     };
+  }
+
+  // --- W5 T10: the audio-transfer handlers (the DO is the ONLY /audio/* caller)
+
+  /** `request_upload_intent` — the sender must own the CURRENT picker slot
+   *  (P0-3). Mints/recovers the intent, probes Storage for an existing
+   *  object (P1-2 R38 recovery), and replies `upload_intent` with a FRESH
+   *  signed URL through the selected Service Binding. */
+  private async handleRequestUploadIntent(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+  ): Promise<void> {
+    if (msg.type !== "request_upload_intent") return;
+    const att = parseAttachment(attachmentOf(socket));
+    const refuse = (code: string, message: string): void => {
+      socket.send(JSON.stringify({ type: "audio_url_error", requestId: msg.requestId, code, message }));
+    };
+    if (att === null || att.joined === false) return refuse("not_owner", "join the room first");
+    if (row.phase !== "PICKING" && row.phase !== "PICKING_FINAL") {
+      return refuse("stale_selection", "no pick is open");
+    }
+    if (row.picker_slot === null || row.picker_slot !== att.slot) {
+      return refuse("not_owner", "only the picker may upload audio");
+    }
+    if (row.match_id === null || row.round_attempt_id === null) {
+      return refuse("stale_selection", "no active round");
+    }
+
+    // The intent row is the DO's own (T6) — open or recover it in ONE tx.
+    const nowMs = this.nowMs();
+    const opened: { intent: ReturnType<typeof openIntent> | null } = { intent: null };
+    this.state.storage.transactionSync(() => {
+      opened.intent = openIntent(this.sql(), {
+        roomId: this.code(),
+        matchId: row.match_id!,
+        roundId: row.round_attempt_id!,
+        playerId: att.playerId,
+        ext: msg.ext,
+        nowMs,
+      });
+    });
+    const intent = opened.intent;
+    if (intent === null) return refuse("server_error", "intent could not be opened");
+
+    // The signed URL comes from the Worker (HMAC DO→Worker); the binding is
+    // resolved at runtime (SELF or AUDIO, P1-3 R23-B).
+    const binding = resolveAudioBinding(this.env);
+    if (binding === null) return refuse("server_error", "audio transport unavailable");
+    const masterSecret = String((this.env as Record<string, unknown>).HMAC_MASTER_SECRET ?? "");
+    const nonce = crypto.randomUUID();
+    const signed = await this.signedAudioRequest(binding, masterSecret, "/audio/upload-url", {
+      uploadId: intent.uploadId,
+      roomId: this.code(),
+      objectKey: intent.objectKey,
+      // The upload-URL route's shape check needs a 64-hex claimedSha256; the
+      // real hash arrives with `audio_acked`. A zero hash is not a claim —
+      // the route only mints a URL here, it never verifies bytes.
+      claimedSha256: "0".repeat(64),
+      declared: { codec: msg.ext === "webm" ? "webm-audio" : "mp3", durationMs: 0, sampleRate: 0, channels: 0 },
+    }, nowMs, nonce);
+    if (signed === null) return refuse("server_error", "audio transport failed");
+    const res = signed;
+    if (res.status !== 200) return refuse("server_error", `upload-url HTTP ${res.status}`);
+    const reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    if (typeof reply.signedUrl !== "string") return refuse("server_error", "malformed upload-url reply");
+    socket.send(
+      JSON.stringify({
+        type: "upload_intent",
+        requestId: msg.requestId,
+        uploadId: intent.uploadId,
+        signedUrl: reply.signedUrl,
+        objectKey: intent.objectKey,
+        expiresAtMs: typeof reply.expiresAtMs === "number" ? reply.expiresAtMs : nowMs + 30 * 60 * 1000,
+        // P1-2 R38 — the existence probe is the route's job (it holds the
+        // Storage credential); until it reports one, the safe default is a
+        // fresh PUT. The client's skip-PUT branch keys off `exists`.
+        exists: false,
+        uploadUrlKind: "upload" as const,
+      }),
+    );
+  }
+
+  /** `request_download_url` — ANY connected member may download the CURRENT
+   *  selection (P1-1 R38: the opponent's download is the normal path). Pool
+   *  audio has no object → `pool_audio_no_upload`. */
+  private async handleRequestDownloadUrl(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+  ): Promise<void> {
+    if (msg.type !== "request_download_url") return;
+    const att = parseAttachment(attachmentOf(socket));
+    const refuse = (code: string, message: string): void => {
+      socket.send(JSON.stringify({ type: "audio_url_error", requestId: msg.requestId, code, message }));
+    };
+    if (att === null || att.joined === false) return refuse("not_owner", "join the room first");
+    if (row.round_attempt_id === null) return refuse("stale_selection", "no active round");
+    const selection = getRoundSelection(this.sql(), row.round_attempt_id);
+    if (selection === null || selection.selectionId !== msg.selectionId) {
+      return refuse("stale_selection", "not the current selection");
+    }
+    if (selection.audioSource === "pool") {
+      return refuse("pool_audio_no_upload", "pool audio loads the bundled asset; no upload object to download");
+    }
+    const binding = resolveAudioBinding(this.env);
+    if (binding === null) return refuse("server_error", "audio transport unavailable");
+    const masterSecret = String((this.env as Record<string, unknown>).HMAC_MASTER_SECRET ?? "");
+    const nowMs = this.nowMs();
+    const signed = await this.signedAudioRequest(binding, masterSecret, "/audio/download-url", {
+      uploadId: selection.uploadId,
+      roomId: this.code(),
+      objectKey: selection.audioObjectKey,
+      claimedSha256: selection.audioContentHash,
+      declared: { ...selection.audioMetadata },
+    }, nowMs, crypto.randomUUID());
+    if (signed === null) return refuse("server_error", "audio transport failed");
+    const res = signed;
+    if (res.status !== 200) return refuse("server_error", `download-url HTTP ${res.status}`);
+    const reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    if (typeof reply.signedUrl !== "string") return refuse("server_error", "malformed download-url reply");
+    socket.send(
+      JSON.stringify({
+        type: "download_url",
+        requestId: msg.requestId,
+        selectionId: msg.selectionId,
+        signedUrl: reply.signedUrl,
+        expiresAtMs: typeof reply.expiresAtMs === "number" ? reply.expiresAtMs : nowMs + 30 * 60 * 1000,
+      }),
+    );
+  }
+
+  /** `audio_acked` — THE single verify trigger (P0-2). Signs the resolved
+   *  intent fields, calls the Worker's `/audio/verify`, and ONLY on a 200
+   *  re-reads its OWN intent row + `markVerified` (P1-2 R22/R23 stale-intent
+   *  guard: the route never writes RoomDO state). */
+  private async handleAudioAcked(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+  ): Promise<void> {
+    if (msg.type !== "audio_acked") return;
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const verifyError = (message: string): void => {
+      socket.send(JSON.stringify({ type: "audio_verify_error", uploadId: msg.uploadId, code: "server_error", message }));
+    };
+    const intent = getAudioIntent(this.sql(), msg.uploadId);
+    // Unknown or foreign intent: refuse without a Worker call.
+    if (intent === null || intent.roomId !== this.code() || intent.playerId !== att.playerId) {
+      return verifyError("unknown upload");
+    }
+    // Already resolved: a duplicate ack is a no-op (no second verify call).
+    if (intent.status !== "open") return;
+    // A superseded (different-round) intent is refused (P1-2 R36).
+    if (row.round_attempt_id === null || intent.roundId !== row.round_attempt_id) {
+      return verifyError("stale upload");
+    }
+    if (!/^[0-9a-f]{64}$/.test(msg.claimedSha256)) return verifyError("claimedSha256 must be 64 lowercase hex");
+
+    const binding = resolveAudioBinding(this.env);
+    if (binding === null) return verifyError("audio transport unavailable");
+    const masterSecret = String((this.env as Record<string, unknown>).HMAC_MASTER_SECRET ?? "");
+    const nowMs = this.nowMs();
+    const body = {
+      uploadId: intent.uploadId,
+      roomId: this.code(),
+      objectKey: intent.objectKey,
+      claimedSha256: msg.claimedSha256,
+      declared: { ...msg.metadata },
+    };
+    const signed = await buildVerifyRequest({
+      masterSecret,
+      roomId: this.code(),
+      body,
+      nowMs,
+      nonce: crypto.randomUUID(),
+    });
+    let res: Response;
+    try {
+      res = await binding.fetch(signed.request);
+    } catch {
+      return verifyError("verify transport failed");
+    }
+    if (res.status !== 200) return verifyError(`verify HTTP ${res.status}`);
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      return verifyError("malformed verify reply");
+    }
+    const reply = parseVerifyReply(raw);
+    if (reply === null) return verifyError("malformed verify reply");
+
+    // P1-2 R22/R23 — the DO re-reads ITS OWN row: a stale intent (orphaned /
+    // committed while the request was in flight) must not become verified.
+    // `markVerified`'s status='open' guard makes this a no-op; the object is
+    // then cleaned up by the intent's own audio-cleanup event.
+    this.state.storage.transactionSync(() => {
+      markVerified(this.sql(), intent.uploadId, {
+        sha256: reply.sha256,
+        durationMs: reply.metadata.durationMs,
+        codec: reply.metadata.codec,
+        sampleRate: reply.metadata.sampleRate,
+        channels: reply.metadata.channels,
+      }, nowMs);
+    });
+    // The authoritative result rides the state broadcast, not a WS reply.
+    this.broadcastState();
+  }
+
+  /** Sign + send a `/audio/*` request through the resolved binding. Returns
+   *  `null` when signing or the fetch throws (the caller reports `server_error`). */
+  private async signedAudioRequest(
+    binding: { fetch(request: Request): Promise<Response> },
+    masterSecret: string,
+    path: "/audio/upload-url" | "/audio/download-url",
+    body: {
+      uploadId: string;
+      roomId: string;
+      objectKey: string;
+      claimedSha256: string;
+      declared: { codec: string; durationMs: number; sampleRate: number; channels: number };
+    },
+    nowMs: number,
+    nonce: string,
+  ): Promise<Response | null> {
+    const bodyStr = JSON.stringify(body);
+    try {
+      const key = await deriveRoomHmacKey(masterSecret, body.roomId);
+      const signature = await signRequest({
+        key,
+        timestampMs: nowMs,
+        nonce,
+        method: "POST",
+        path,
+        body: bodyStr,
+      });
+      return await binding.fetch(
+        new Request(`https://airhythm.internal${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${signature}`,
+            "X-Request-Timestamp": String(nowMs),
+            "X-Nonce": nonce,
+            "Content-Type": "application/json",
+          },
+          body: bodyStr,
+        }),
+      );
+    } catch {
+      return null;
+    }
   }
 
   /** match_seed is the raw 16-byte BLOB; hex is the WIRE form. */

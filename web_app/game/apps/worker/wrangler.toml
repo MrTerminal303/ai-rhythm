@@ -20,3 +20,42 @@ class_name = "RoomDO"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["RoomDO"]
+
+# W5 T10 — the NonceDO: durable nonce replay-detection + the durable
+# per-room rate limit (P0-6/G3). Singleton handle:
+# `env.NONCE_DO.getByName("nonce")`.
+[[durable_objects.bindings]]
+name = "NONCE_DO"
+class_name = "NonceDO"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["NonceDO"]
+
+# W5 T10 (P0-2 R13 + P0 R18 + P1-6 R19) — the DO→Worker internal transport:
+# the Service Binding (a top-level routing directive, NOT a Durable Object
+# binding, NOT a [[migrations]] row). The DO's audio_acked handler resolves
+# env.SELF and calls env.SELF.fetch(request) instead of a public-URL
+# self-fetch (Cloudflare blocks self-routing with error 1042/1019; a Worker
+# Service Binding is the documented internal mechanism).
+#
+# P1-3 R23-B — the SELF self-target is ASSUMED, not yet a documented
+# Cloudflare topology (the examples describe Worker A → Worker B). G3 gate:
+# `wrangler deploy --dry-run` must accept the stanza + the generated env
+# must carry `SELF: Service` + the workerd audio-lifecycle test must be
+# green. If any gate fails, the operator-approved fallback (DECISIONS) is
+# the DEDICATED audio Worker + `[[services]] binding="AUDIO"
+# service="airhythm-audio-worker"` — NOT a public-URL fetch.
+#
+# P1-2 R31 — the T10 commit carries NO `[[services]]` row at the T10 stage
+# for the AUDIO branch; the AUDIO row is added in T22 Stage 3 (after the
+# audio Worker is deployed). This SELF row is the SELF-proven branch.
+[[services]]
+binding = "SELF"
+service = "airhythm-worker"
+
+# W5 T10 — the nightly audio backstop sweep (`.github/workflows/audio-sweep.yml`
+# is the 24 h staleness monitor; the cron itself fires the Worker's
+# `scheduled()` handler → `runAudioSweep`).
+[triggers]
+crons = ["43 3 * * *"]

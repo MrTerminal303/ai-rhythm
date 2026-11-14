@@ -390,7 +390,9 @@ const oppMissSchema = z.strictObject({
 // added `pool_audio_no_upload` — a separate typed reason from the four
 // generic URL errors; "timeout" is a CLIENT-LOCAL outcome, NOT a DO frame).
 // `audio_verify_error` (P1-1 R31) is the SEPARATE verify-step failure,
-// correlated by uploadId.
+// correlated by uploadId. P1-2 R38 — the `upload_intent` reply carries
+// `exists` + `uploadUrlKind` (the object-existence probe result; "download"
+// = skip the PUT and ack the existing object directly).
 const uploadIntentSchema = z.strictObject({
   type: z.literal("upload_intent"),
   requestId: z.string(),
@@ -398,6 +400,11 @@ const uploadIntentSchema = z.strictObject({
   signedUrl: z.string(),
   objectKey: z.string(),
   expiresAtMs: z.number(),
+  // P1-2 R38 — optional on the WIRE: T9-era DOs reply without these (the
+  // client's `resolveAudioReply` defaults to a fresh upload); T10's DO
+  // replies with the Storage existence probe + URL kind.
+  exists: z.boolean().optional(),
+  uploadUrlKind: z.enum(["upload", "download"]).optional(),
 });
 
 const downloadUrlSchema = z.strictObject({

@@ -383,7 +383,6 @@ export default function RoomPage() {
   // joined and the server assigned us a slot). The create/join form renders
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
-  const isHost = room.mySlot === 1;
   // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the
   // upload-audio path's claim in flight (the upload-audio pick routes through
   // pickSelection + progress("upload", 100), never selectedPoolId).

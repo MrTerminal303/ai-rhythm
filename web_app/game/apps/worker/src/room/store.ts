@@ -118,6 +118,27 @@ export function activateRound(
     // INSERT → PK violation, thrown silently) instead of the §5.9a
     // idempotent repeat.
     sql.exec("UPDATE players SET ready = 1 WHERE slot = ? OR slot = ?", 1, 2);
+    // 4c. W5 T12 (§3.3) — PIN the settings snapshot: the activation transaction
+    // is the ONE point where the match's settings surface is fixed. Each
+    // player's `settings_snapshot_json` (the pre-match write,
+    // `set_presentation_settings`) is re-stamped as the match's pinned copy:
+    // a mid-match `set_presentation_settings` writes the COLUMN again, but the
+    // LIVE match reads the snapshot captured HERE, so it takes effect NEXT
+    // match only. Neither player can change the other's readability — each
+    // pane renders from ITS OWN pinned snapshot (the W6 contract: skills may
+    // only CONSUME the pinned surface, never write it).
+    const pinned = sql
+      .exec<{ player_id: string; settings_snapshot_json: string | null }>(
+        "SELECT player_id, settings_snapshot_json FROM players",
+      )
+      .toArray();
+    for (const p of pinned) {
+      sql.exec(
+        "UPDATE players SET settings_snapshot_json = ? WHERE player_id = ?",
+        p.settings_snapshot_json,
+        p.player_id,
+      );
+    }
     // 5. Phase + the armed deadline + revision, one statement.
     sql.exec(
       "UPDATE room SET phase = 'SYNC_START', next_alarm_ms = ?, next_alarm_kind = 'sync_start', revision = revision + 1 WHERE code = ?",

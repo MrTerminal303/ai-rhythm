@@ -43,6 +43,13 @@ import {
 import { syncPhysicalAlarm } from "./room/alarm.js";
 import { deleteObject as storageDeleteObject } from "./supabase-storage.js";
 import { audioCleanupApply } from "./room/audio-cleanup.js";
+import {
+  resolveForfeitArbitration,
+  forfeitMatch,
+  leaveRoom,
+  requestRematch,
+  finalizeMatch,
+} from "./room/match-flow.js";
 
 import { teardown } from "./room/expiry.js";
 import {
@@ -393,6 +400,18 @@ export class RoomDO extends DurableObject<unknown> {
           return;
         case "audio_acked":
           await this.handleAudioAcked(socket, msg, rowAfter);
+          return;
+        // W5 T12 — the match-terminal / lifecycle frames. ONE `transactionSync`
+        // each (persist-before-broadcast): the terminal result is committed
+        // BEFORE any frame leaves the DO.
+        case "forfeit_match":
+          await this.handleForfeitMatch(socket, msg, rowAfter);
+          return;
+        case "leave_room":
+          await this.handleLeaveRoom(socket, msg, rowAfter);
+          return;
+        case "request_rematch":
+          await this.handleRequestRematch(socket, msg, rowAfter);
           return;
         case "ping":
           // W4 T17 — the clock service's pong is a REAL frame: the DO answers
@@ -831,6 +850,87 @@ export class RoomDO extends DurableObject<unknown> {
     });
   }
 
+  // --- W5 T12 — the match-terminal / lifecycle handlers (persist-before-broadcast)
+
+  /** `forfeit_match` (P0-6 trigger 1/4): the G4 arbitration-window op. ONE
+   *  `transactionSync` — the DO re-reads the attachment's slot, runs
+   *  `forfeitMatch` (which either opens the window, finalizes a double, or
+   *  no-ops). Post-commit, the `state` broadcast carries the new phase +
+   *  any `match_result_json`. */
+  private async handleForfeitMatch(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const room = this.roomRow();
+    if (room === null) return;
+    // The sender's slot (the attachment carries it).
+    const slot = att.slot;
+    const now = this.nowMs();
+    this.state.storage.transactionSync(() => {
+      forfeitMatch(this.sql(), { row: room, forfeitingSlot: slot, nowMs: now });
+    });
+    // Post-commit: the state broadcast carries the new phase + result.
+    this.broadcastState();
+  }
+
+  /** `leave_room` (P0-6 trigger 5/6): host mid-match → DIRECT finalize
+   *  (`host_left`) + EXPIRED, all in ONE tx (persist-before-expires); a
+   *  non-host mid-match → round-level forfeit (the match continues); after
+   *  MATCH_RESULT → plain EXPIRED. */
+  private async handleLeaveRoom(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const room = this.roomRow();
+    if (room === null) return;
+    const isHost = room.host_id !== null && room.host_id === att.playerId;
+    const now = this.nowMs();
+    this.state.storage.transactionSync(() => {
+      leaveRoom(this.sql(), { row: room, leavingSlot: att.slot, isHost, nowMs: now });
+    });
+    // Post-commit: if the room EXPIRED, the teardown already ran; otherwise
+    // the state broadcast carries the new phase.
+    this.broadcastState();
+  }
+
+  /** `request_rematch` (P0-6 trigger 6): from MATCH_RESULT only. Mints a
+   *  FRESH matchId, resets the series, phase → PICKING. A duplicate serves
+   *  the PERSISTED match id (minted once). The DO refuses non-MATCH_RESULT. */
+  private async handleRequestRematch(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const room = this.roomRow();
+    if (room === null) return;
+    // Refuse: only from MATCH_RESULT (P1-01 — the fresh-match init).
+    if (room.phase !== "MATCH_RESULT") {
+      socket.send(JSON.stringify({ type: "error", code: "round_closed" }));
+      return;
+    }
+    const now = this.nowMs();
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      // Re-read the room's PERSISTED match state (a duplicate may have
+      // already minted the fresh match id; serve it, don't re-mint).
+      const cur = sql.exec<RoomRow>("SELECT * FROM room WHERE code = ?", this.code()).one();
+      if (cur.phase !== "MATCH_RESULT" || cur.match_result_json !== null) {
+        // Already rematched (or a racing op finalized) — no-op.
+        return;
+      }
+      requestRematch(sql, { row: cur, nowMs: now });
+    });
+    this.broadcastState();
+  }
+
   /** `client_ready` (spec §5.9a): the §5.4b selectionId guard, the hash
    *  verification, the three-case forfeit table, and activation (both
    *  players ready → the one-transaction activation + `start_at`). */
@@ -1197,9 +1297,32 @@ export class RoomDO extends DurableObject<unknown> {
       const phase = room.phase as Parameters<typeof audioCleanupApply>[3];
       return audioCleanupApply(tx, e, now, phase);
     }
-    // `forfeit`: T12 owns — no-op here (the scheduler's own retry
-    // machinery handles cleanup_retry; forfeit transitions are T12's).
-    if (e.kind === "forfeit") return { kind: "obsolete" };
+    // `forfeit` — T12 owns: the G4 arbitration-window re-entry (P1-1 dispatch
+    // contract). Resolve it in the SAME tx; `apply` is invoked inside
+    // `processDueEvents`' `transactionSync`, so the finalization commit and
+    // the event's own `processed` update are ATOMIC. The P1-1 five-condition
+    // check (match-scoped id + persisted deadline) makes a stale event an
+    // `obsolete` no-op (the scheduler marks it `processed`).
+    if (e.kind === "forfeit") {
+      const room = this.roomRowOf(tx);
+      if (room === null) return { kind: "obsolete" };
+      const p = e.payload as { matchId?: string; playerId?: string; expectedDeadlineMs?: number };
+      const matchId = typeof p.matchId === "string" ? p.matchId : "";
+      const playerId = typeof p.playerId === "string" ? p.playerId : "";
+      const expectedDeadlineMs = typeof p.expectedDeadlineMs === "number" ? p.expectedDeadlineMs : 0;
+      if (matchId === "" || playerId === "") return { kind: "obsolete" };
+      const { outcome } = resolveForfeitArbitration(tx, {
+        row: room,
+        matchId,
+        playerId,
+        expectedDeadlineMs,
+        nowMs: now,
+      });
+      // The finalization already armed `reconcileOverdue`'s post-commit
+      // re-arm via `finalizeMatch`'s `scheduleEvent` calls; the scheduler's
+      // own `processed` update + re-arm follows.
+      return outcome.kind === "no-op-already-terminal" ? { kind: "obsolete" } : { kind: "applied", effects: [{ type: "state" }] };
+    }
     const phase = e.payload.phase;
     const room = this.roomRowOf(tx);
     if (room === null) return { kind: "obsolete" };
@@ -1376,15 +1499,18 @@ export class RoomDO extends DurableObject<unknown> {
     if (decision.kind === "winner" || decision.kind === "no_winner") {
       const endReason = decision.kind === "winner" ? "clinch" : "no_winner";
       const idleMs = now + IDLE_EXPIRY_MS;
-      tx.exec(
-        `UPDATE room SET phase = 'MATCH_RESULT', match_end_reason = ?,
-           next_alarm_ms = ?, next_alarm_kind = 'idle',
-           revision = revision + 1
-         WHERE code = ? AND phase = 'ROUND_RESULT'`,
+      // W5 T12 — the terminal result is PERSISTED by `finalizeMatch` (the
+      // ONLY writer of a terminal MATCH result, P1-7) inside this same tx:
+      // `match_result_json` + `match_end_reason` + the committed-upload
+      // retention events + the phase move, atomically. The `match_result`
+      // frame broadcast happens AFTER this transaction commits (the caller's
+      // post-commit `broadcastState`).
+      finalizeMatch(tx, {
+        row: room,
+        winner: decision.kind === "winner" ? decision.winner : null,
         endReason,
-        idleMs,
-        this.code(),
-      );
+        nowMs: now,
+      });
       this.armAlarm(tx);
     } else {
       const scheduledRounds = room.format === "BO3" ? 3 : 5;
@@ -1783,6 +1909,24 @@ export class RoomDO extends DurableObject<unknown> {
         selectedPoolId: row.selected_pool_id ?? "",
         selectedContentHash: row.selected_content_hash ?? "",
         selectionId: row.round_attempt_id,
+        // W5 T12 — the match-series fields the client's `useRoom` reads
+        // (`matchResultJson` re-offers the PERSISTED terminal result on a
+        // re-join; `matchEndReason` / the win counters are the live series).
+        format: row.format,
+        matchId: row.match_id,
+        player1Wins: row.player1_wins,
+        player2Wins: row.player2_wins,
+        matchEndReason: row.match_end_reason,
+        matchResultJson: row.match_result_json,
+        pickerSlot: row.picker_slot,
+        pickDeadlineMs: row.pick_attempt_deadline_ms,
+        clientReadyCount: (() => {
+          const c = this.sql().exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM audio_readiness",
+          ).one().n;
+          return c >= 2 ? 2 : c;
+        })(),
+        selection: null,
       },
       round,
       deadlineKind: row.next_alarm_kind,

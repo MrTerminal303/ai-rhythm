@@ -58,6 +58,8 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     player2Wins: 0,
     matchId: null,
     clientReadyCount: 0,
+    // W5 T12 — no terminal result yet.
+    matchResult: null,
   };
   const store: E2ERoomStore = {
     anchor,
@@ -76,6 +78,10 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     audioAcked: () => undefined,
     progress: () => undefined,
     clientReady: () => undefined,
+    // W5 T12 — the match-terminal / lifecycle senders: no-op stubs.
+    forfeitMatch: () => undefined,
+    leaveRoom: () => undefined,
+    requestRematch: () => undefined,
     requestUploadIntent: () => Promise.reject(new Error("e2e fixture: no live socket")),
     requestDownloadUrl: () => Promise.reject(new Error("e2e fixture: no live socket")),
     setReady: () => undefined,

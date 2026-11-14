@@ -98,6 +98,30 @@ export interface RoomSnapshot {
   player2Wins: number;
   matchId: string | null;
   clientReadyCount: 0 | 1 | 2;
+  /** W5 T12 — the PERSISTED terminal match result (the `match_result` wire
+   *  frame), re-offered on a re-join (the DO's snapshot `matchResultJson`).
+   *  `null` until the match finalizes. */
+  matchResult: {
+    matchId: string;
+    format: MatchFormat;
+    winner: "p1" | "p2" | null;
+    endReason: "clinch" | "no_winner" | "forfeit" | "forfeit_double" | "host_left";
+    player1Wins: number;
+    player2Wins: number;
+    rounds: Array<{
+      roundId: string;
+      songKey: string;
+      winner: "p1" | "p2" | "draw";
+      forfeitedSlots: ("p1" | "p2")[];
+      players: Array<{
+        playerId: string;
+        score: number;
+        accuracy: number;
+        maxCombo: number;
+        judgements: { perfect: number; great: number; good: number; miss: number };
+      }>;
+    }>;
+  } | null;
 }
 
 export interface RoomConnectionOptions {
@@ -332,6 +356,8 @@ export class RoomConnection {
       player2Wins: 0,
       matchId: null,
       clientReadyCount: 0,
+      // W5 T12 — the persisted terminal result (null until MATCH_RESULT).
+      matchResult: null,
     };
   }
 
@@ -646,6 +672,12 @@ export class RoomConnection {
       player2Wins: snap.room.player2Wins,
       matchId: snap.room.matchId,
       clientReadyCount: snap.room.clientReadyCount,
+      // W5 T12 — the persisted terminal match result (the DO's snapshot
+      // `matchResultJson`, a JSON-stringified `match_result` frame).
+      matchResult:
+        snap.room.matchResultJson !== null && snap.room.matchResultJson !== undefined
+          ? (JSON.parse(snap.room.matchResultJson) as RoomSnapshot["matchResult"])
+          : null,
       round: snap.round
         ? {
             roundId: snap.round.roundId,
@@ -1054,6 +1086,30 @@ export class RoomConnection {
       ...(a.poolId !== undefined ? { poolId: a.poolId } : {}),
       ...(a.format !== undefined ? { format: a.format } : {}),
     });
+  }
+
+  // -- W5 T12 — the match-terminal / lifecycle senders --------------------------------
+
+  /** `forfeit_match` — the G4 arbitration-window trigger (P0-6). The DO sets
+   *  `pending_forfeit=1` + arms `forfeit-arbitration-<matchId>-<playerId>`
+   *  and RETURNS without finalizing; the window expiry (or the opponent's
+   *  timely forfeit) finalizes. */
+  forfeitMatch(): void {
+    this.send({ type: "forfeit_match" });
+  }
+
+  /** `leave_room` — host departure finalizes DIRECTLY (`host_left`, no
+   *  arbitration window); a non-host leaves mid-match as a round-level
+   *  forfeit (the match continues, slot reserved). */
+  leaveRoom(): void {
+    this.send({ type: "leave_room" });
+  }
+
+  /** `request_rematch` — from MATCH_RESULT only; mints a FRESH matchId +
+   *  resets the series (phase → PICKING). A duplicate serves the persisted
+   *  match id. */
+  requestRematch(): void {
+    this.send({ type: "request_rematch" });
   }
 
   /** `client_ready` with EXPLICIT dual hashes (P0-5 pair invariant). The W4

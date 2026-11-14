@@ -41,6 +41,13 @@ export type UseRoom = RoomSnapshot & {
   clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
   requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
   requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
+  /** W5 T12 — the G4 arbitration-window trigger (P0-6). */
+  forfeitMatch(): void;
+  /** W5 T12 — host departure finalizes DIRECTLY; a non-host leaves as a
+   *  round-level forfeit (the match continues). */
+  leaveRoom(): void;
+  /** W5 T12 — from MATCH_RESULT only; mints a FRESH match. */
+  requestRematch(): void;
   /** Switch rooms: closes the current socket and reopens against the new code. */
   join(code: string): void;
   /** Remaining time until `startAt`, projected through the connection's
@@ -68,6 +75,11 @@ export interface UseRoomStore {
   clientReady(a: { selectionId: string; songKey: string; beatmapContentHash: string; audioContentHash: string }): void;
   requestUploadIntent(ext: "mp3" | "webm"): Promise<UploadIntentResult>;
   requestDownloadUrl(selectionId: string): Promise<DownloadUrlResult>;
+  // W5 T12 — the match-terminal / lifecycle senders (the RoomConnection
+  // satisfies these; the EMPTY stand-in no-ops them).
+  forfeitMatch(): void;
+  leaveRoom(): void;
+  requestRematch(): void;
   subscribe(fn: () => void): () => void;
   getSnapshot(): RoomSnapshot | null;
   join(code: string): void;
@@ -97,9 +109,13 @@ const EMPTY: UseRoom = {
   player2Wins: 0,
   matchId: null,
   clientReadyCount: 0,
+  matchResult: null,
   ready() {},
   pick() {},
   setMatchSettings() {},
+  forfeitMatch() {},
+  leaveRoom() {},
+  requestRematch() {},
   pickSelection() {},
   audioAcked() {},
   progress() {},
@@ -165,6 +181,10 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   );
   const requestUploadIntent = useCallback((ext: "mp3" | "webm") => store.requestUploadIntent(ext), [store]);
   const requestDownloadUrl = useCallback((selectionId: string) => store.requestDownloadUrl(selectionId), [store]);
+  // W5 T12 — the match-terminal / lifecycle senders.
+  const forfeitMatch = useCallback(() => store.forfeitMatch(), [store]);
+  const leaveRoom = useCallback(() => store.leaveRoom(), [store]);
+  const requestRematch = useCallback(() => store.requestRematch(), [store]);
 
   return useMemo(
     () => ({
@@ -181,7 +201,11 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       clientReady,
       requestUploadIntent,
       requestDownloadUrl,
+      // W5 T12 — the match-terminal / lifecycle senders.
+      forfeitMatch,
+      leaveRoom,
+      requestRematch,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl],
+    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, forfeitMatch, leaveRoom, requestRematch],
   );
 }

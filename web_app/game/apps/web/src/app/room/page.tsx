@@ -39,6 +39,9 @@ import { RoomConnection, handOffRoomConnection, acquireRoomConnection } from "..
 import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
 import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 import { TerminalNotice } from "../../components/terminal-notice.js";
+import { Background } from "../../components/background.js";
+import { getSetting } from "../../settings/settings.js";
+import { normalizeBackgroundRule } from "../../settings/background-rule.js";
 import { PickPanel } from "../../components/pick-panel.js";
 import { MatchScore } from "../../components/match-score.js";
 import { uploadSelectionAudio } from "../../multiplayer/audio-transfer.js";
@@ -107,6 +110,11 @@ function defaultStoreFactory(fatalSink: (code: ErrorCode) => void): UseRoomStore
     () => {},
     undefined,
     fatalSink,
+    undefined,
+    // W5 T16 (D42) — MY background rule, pushed once to the DO so the
+    // match-start snapshot (§3.3) carries it. Each player's own pane uses
+    // their OWN rule; the host never overrides the opponent's.
+    normalizeBackgroundRule(getSetting("backgroundRule")),
   );
 }
 
@@ -383,6 +391,9 @@ export default function RoomPage() {
   // joined and the server assigned us a slot). The create/join form renders
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
+  // W5 T16 (D42) — MY menù background rule (the lobby is the single-player
+  // menu context; the in-match panes carry their OWN rules).
+  const lobbyRule = normalizeBackgroundRule(getSetting("backgroundRule"));
   // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the
   // upload-audio path's claim in flight (the upload-audio pick routes through
   // pickSelection + progress("upload", 100), never selectedPoolId).
@@ -397,6 +408,13 @@ export default function RoomPage() {
       className="flex min-h-screen flex-col items-center justify-center gap-6 p-6"
       style={{ background: "var(--bg)", color: "var(--text)" }}
     >
+      {/* W5 T16 (D42) — the room lobby's background. The lobby uses MY rule
+          (the single-player menu context); the in-match panes use their own. */}
+      <Background
+        style={lobbyRule.style}
+        dim={lobbyRule.dim}
+        motion={lobbyRule.motion}
+      />
       {/* W4 T16 Stage 1B hydration marker: a hidden sentinel rendered by React
        *  after the client component has mounted and handlers are attached.
        *  Test-only, gated behind NEXT_PUBLIC_E2E — production renders nothing. */}

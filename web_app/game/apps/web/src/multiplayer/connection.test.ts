@@ -138,6 +138,8 @@ interface HarnessOpts {
   rttMs?: number;
   serverOffsetMs?: number;
   resumeToken?: string;
+  /** W5 T16 — the sender's own background rule (pushed on the first state_self). */
+  backgroundRule?: import("../settings/background-rule.js").BackgroundRule;
   onMessage?: (m: import("@airhythm/shared").ServerMessage) => void;
   onStatus?: (s: "connecting" | "open" | "closed" | "error") => void;
 }
@@ -1146,3 +1148,63 @@ describe("requestUploadIntent / requestDownloadUrl — requestId correlation (W5
   });
 });
 
+
+// ---------------------------------------------------------------------------
+// W5 T16 (D42) — the per-player presentation rule: each player's own pane
+// uses their OWN background rule. The sender pushes it ONCE on the first
+// `state_self` (the DO pins the match-start snapshot, §3.3); a resume does
+// not re-push. The frame carries NO slot field — the DO routes it to the
+// sender's own row, so neither player can change the other's readability.
+// ---------------------------------------------------------------------------
+describe("setPresentationSettings — the sender's own background rule (W5 T16)", () => {
+  it("pushes backgroundRule once on the first state_self, with no slot field", async () => {
+    const h = makeHarness({ backgroundRule: { style: "grid", dim: 50, motion: false } });
+    await h.conn.open;
+    h.socket.server({
+      type: "state_self",
+      playerId: "p1",
+      resumeToken: "tok",
+      expectedSeq: 1,
+      audioContentHash: null,
+      beatmapContentHash: null,
+    });
+    const pushed = h.frames().filter((f) => (f as { type?: string }).type === "set_presentation_settings");
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({
+      type: "set_presentation_settings",
+      backgroundRule: { style: "grid", dim: 50, motion: false },
+    });
+    // No slot field — the DO routes the write to the SENDER's own row.
+    expect(pushed[0]).not.toHaveProperty("slot");
+  });
+
+  it("does not re-push on a later state_self (the match-start snapshot is pinned)", async () => {
+    const h = makeHarness({ backgroundRule: { style: "solid", dim: 0, motion: true } });
+    await h.conn.open;
+    const self = {
+      type: "state_self",
+      playerId: "p1",
+      resumeToken: "tok",
+      expectedSeq: 1,
+      audioContentHash: null,
+      beatmapContentHash: null,
+    } as const;
+    h.socket.server(self);
+    h.socket.server(self);
+    expect(h.frames().filter((f) => (f as { type?: string }).type === "set_presentation_settings")).toHaveLength(1);
+  });
+
+  it("no backgroundRule option → no presentation frame at all", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.socket.server({
+      type: "state_self",
+      playerId: "p1",
+      resumeToken: "tok",
+      expectedSeq: 1,
+      audioContentHash: null,
+      beatmapContentHash: null,
+    });
+    expect(h.frames().filter((f) => (f as { type?: string }).type === "set_presentation_settings")).toHaveLength(0);
+  });
+});

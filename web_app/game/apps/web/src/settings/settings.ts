@@ -8,6 +8,7 @@
 //   2. `deviceCalibrationOffsetMs` — a device-domain CALIBRATION value, not a setting in the
 //      C10 sense; stored here for portability, applied only in `judgeDt` (input path).
 import { SCROLL_PX_PER_MS } from "../engine/renderer-webgl.js";
+import { DEFAULT_BACKGROUND_RULE, type BackgroundRule } from "./background-rule.js";
 
 export const SETTINGS_KEY = "duelbeat.settings";
 /** highest `rev` observed at the last sync — local edits rebase from it (§4 B5) */
@@ -35,6 +36,9 @@ export interface DefaultSettings {
    *  input path (C10). */
   visualOffsetMs: number;
   keybinds: Keybinds;
+  // W5 T16 — the menù background rule (style / dim / motion). PRESENTATION
+  // only (C10): it drives the Background layer, never the input path.
+  backgroundRule: BackgroundRule;
 }
 
 export interface SettingEnvelope<T> {
@@ -57,6 +61,8 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   downscroll: false,
   visualOffsetMs: 0,
   keybinds: { lanes: ["d", "f", "j", "k"] },
+  // W5 T16 — the menù background rule (D42).
+  backgroundRule: { ...DEFAULT_BACKGROUND_RULE },
 };
 
 function storage(): Storage | null {

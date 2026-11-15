@@ -9,6 +9,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { deleteChart, importChartWithAudio, listCharts, type ChartRecord, type AudioMeta } from "../../library/db.js";
+import { Background } from "../../components/background.js";
+import { getSetting } from "../../settings/settings.js";
+import { normalizeBackgroundRule } from "../../settings/background-rule.js";
 
 // W3 T19 (B2) E2E seam — same NEXT_PUBLIC_E2E gate as the calibrate page's __calibrateTest
 // and the play page's __w2 hook (inlined at build; the Playwright webServer sets it, prod
@@ -33,6 +36,10 @@ export default function LibraryPage() {
   useEffect(() => {
     void listCharts().then(setRows);
   }, []);
+  // W5 T16 (D42) — MY menù background rule (the single-player menu context).
+  // The song-aware `art` variant only resolves the BUNDLED pool's keys, so a
+  // user-imported song never feeds it (W11 cosmetics are a separate feature).
+  const rule = normalizeBackgroundRule(getSetting("backgroundRule"));
   // E2E seam — stable importChartWithAudio reference, registered once per mount.
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_E2E === "1") {
@@ -55,23 +62,31 @@ export default function LibraryPage() {
 
   if (rows === null) {
     return (
-      <main data-testid="library-list">
-        <p style={{ color: "var(--text-dim)" }}>Loading…</p>
-      </main>
+      <>
+        <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
+        <main data-testid="library-list">
+          <p style={{ color: "var(--text-dim)" }}>Loading…</p>
+        </main>
+      </>
     );
   }
 
   if (rows.length === 0) {
     return (
-      <main>
-        <p data-testid="library-empty">No songs yet.</p>
-        <Link href="/import">Import a song</Link>
-      </main>
+      <>
+        <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
+        <main>
+          <p data-testid="library-empty">No songs yet.</p>
+          <Link href="/import">Import a song</Link>
+        </main>
+      </>
     );
   }
 
   return (
-    <main data-testid="library-list">
+    <>
+      <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
+      <main data-testid="library-list">
       {rows.map((r) => {
         const unplayable = r.state === "damaged";
         return (
@@ -97,5 +112,6 @@ export default function LibraryPage() {
         );
       })}
     </main>
+    </>
   );
 }

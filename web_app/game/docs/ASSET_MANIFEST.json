@@ -1,7 +1,8 @@
 {
-  "$schema-note": "W5 T5 — the INITIAL renderer-critical ASSET_MANIFEST (P1-2). T7 consumes this; T16 EXTENDS it with background and screen-specific assets. Foundation-phase deliverable: the bundled atlas frames actually shipped in apps/web/public/atlas/.",
-  "version": "w5-1",
+  "$schema-note": "W5 T5 — the INITIAL renderer-critical ASSET_MANIFEST (P1-2). W5 T16 EXTENDED it with the background/screen-specific entries (P1-2). One file, two writers, T5 first. The bundled atlas frames actually shipped in apps/web/public/atlas/.",
+  "version": "w5-2",
   "generated": "2026-11-11",
+  "extended": "2026-11-15",
   "source": "apps/web/public/atlas/ (sprites.png + atlas.json, built by pnpm build:atlas from packages/assets)",
   "budgetKb": 400,
   "frames": [
@@ -18,9 +19,26 @@
     "noteReceptorFrames": "ui/button_rectangle_flat, ui/input_rectangle (code-drawn quads are the fallback when a slice is absent — renderer-webgl.ts)",
     "particleSheets": "ui/slide_horizontal_grey_section_wide + the Kenney particle-pack source frames (assets/src/particle-pack)"
   },
+  "background": {
+    "component": "apps/web/src/components/background.tsx",
+    "layer": "CSS (background.css), NOT a Pixi canvas — menus are UI-time-driven (§6.6.1)",
+    "grid": "1px lines at 4% opacity over a 48px tile (§6.3)",
+    "gradients": "3 radial gradients (cyan --you / magenta --opp / energy --energy), each <= 8% opacity, 48s drift loop",
+    "songAware": {
+      "variant": "art",
+      "source": "the BUNDLED pool's own CC0 backdrop tile; `songKey` resolves ONLY the pool's keys (BACKDROP_BY_SONG_KEY)",
+      "userUploads": "NONE in W5 — a user-uploaded song never becomes a backdrop (W11 cosmetics is a separate feature)",
+      "dim": "0-100; 100 fully veils the tile, 0 exposes it"
+    }
+  },
+  "screenSpecific": {
+    "menùBackground": "apps/web/public/atlas/sprites.png (the whole atlas sheet, cover-fit, dimmed) — the field behind landing / library / room lobby / settings",
+    "gameplayField": "the engine's own renderer (renderer-webgl.ts / renderer-pixi.ts) — a separate, quieter layer, never the living menù field (§3.3)"
+  },
   "license": "CC0 (Kenney UI + Particle + Pattern packs, assets/ASSETS.csv)",
   "notes": [
-    "T16 extends this manifest with background (menù background, D42) and screen-specific assets.",
-    "T7 consumes the manifest for load paths + the initAtlas fetch; this file is the evidence pack, not the atlas itself."
+    "T7 consumes the manifest for load paths + the initAtlas fetch; this file is the evidence pack, not the atlas itself.",
+    "T16's background entries are the `background` + `screenSpecific` blocks above (P1-2)."
   ]
 }
+

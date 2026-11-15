@@ -87,6 +87,9 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     // W5 T14 — the fixture has no live socket, so no `restore` frame was ever
     // received: the EMPTY stand-in's own shape (a first join's own shape).
     getRestore: () => null,
+    // W5 T16 — the fixture has no sender rule (the e2e path renders the
+    // menu field from the settings envelope instead).
+    getBackgroundRule: () => null,
     setReady: () => undefined,
     join: () => undefined,
     // the hook's type requires it; the fixture has no countdown to project (honest null)

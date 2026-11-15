@@ -1,0 +1,130 @@
+/* W5 T16 — the menù background (spec §3.2, D42).
+ *
+ * ONE CSS layer (not a Pixi canvas): menus are UI-time-driven (§6.6.1) and a
+ * CSS layer is cheaper — no GL context, no second renderer, no atlas fetch.
+ * The layer is pure decoration: the component renders it aria-hidden with
+ * pointer-events:none.
+ *
+ * §8.5 static-equivalent: the drift is a single CSS custom property,
+ * `--bg-drift` (an angle) that reduce-motion and motion:false both leave at
+ * its initial 0deg. Every gradient position is a function of that ONE token
+ * and each layer's opacity is a function of the dim token alone — so motion
+ * on at t=0 and motion off render the IDENTICAL obstruction set; only the
+ * oscillation stops. The class `db-bg--motion` is the ONLY thing the motion
+ * flag adds, and it is what the animation is scoped to.
+ *
+ * Dim: the component publishes `--bg-dim` (0–1 = dim/100) as the field's
+ * obstruction multiplier. The song-aware `art` variant publishes the INVERTED
+ * value (1 − dim/100) — the veil's opacity — so dim=100 hides the tile.
+ */
+
+.db-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1; /* behind the route shell; never intercepts a pointer */
+  overflow: hidden;
+  /* pointer-events:none is declared HERE and re-published inline by the
+   * component, so a bare-DOM read (no CSS applied) still sees it. */
+  pointer-events: none;
+  background: var(--bg);
+  --bg-dim: 1;
+  --bg-drift: 0deg;
+}
+
+/* Drift: a slow 48 s turn of the gradient field (the 30–60 s band). Under
+ * reduce-motion the animation never runs: the field stays pinned at t=0 and
+ * is identical to a motion frame at t=0 (§8.5). */
+@media (prefers-reduced-motion: no-preference) {
+  .db-bg--motion {
+    animation: db-bg-drift 48s linear infinite;
+  }
+
+  @keyframes db-bg-drift {
+    from {
+      --bg-drift: 0deg;
+    }
+    to {
+      --bg-drift: 360deg;
+    }
+  }
+}
+
+/* -- the ambient field layers ------------------------------------------- */
+
+/* 1 px grid at 4% opacity (§6.3). A pseudo-element keeps the DOM flat. */
+.db-bg__grid {
+  position: absolute;
+  inset: 0;
+  opacity: calc(0.04 * var(--bg-dim, 1));
+  background-image:
+    linear-gradient(to right, var(--text) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--text) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* The three radial gradients — §6.1 cyan / magenta / energy, each 8%
+ * opacity (the field's obstruction ceiling). Each gradient's CENTRE sits on
+ * the circumference of a fixed-radius circle at an angle derived from
+ * --bg-drift; as the angle advances the centres orbit, which reads as a slow
+ * drift. Each layer's opacity is a static `calc()` of the dim token — NEVER
+ * of the drift. */
+.db-bg__g {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 160vmax;
+  height: 160vmax;
+  margin: -80vmax 0 0 -80vmax; /* centre the box on the viewport's 50/50 */
+  opacity: calc(0.08 * var(--bg-dim, 1));
+  background-repeat: no-repeat;
+}
+
+.db-bg__g--cyan {
+  background: radial-gradient(
+    circle 25vmax at
+      calc(50% + 35vmax * cos(var(--bg-drift)))
+      calc(50% - 20vmax * sin(var(--bg-drift))),
+    var(--you) 0%,
+    transparent 100%
+  );
+}
+
+.db-bg__g--magenta {
+  background: radial-gradient(
+    circle 28vmax at
+      calc(50% + 38vmax * cos(calc(var(--bg-drift) + 140deg)))
+      calc(50% - 22vmax * sin(calc(var(--bg-drift) + 140deg))),
+    var(--opp) 0%,
+    transparent 100%
+  );
+}
+
+.db-bg__g--energy {
+  background: radial-gradient(
+    circle 30vmax at
+      calc(50% + 33vmax * cos(calc(var(--bg-drift) + 250deg)))
+      calc(50% - 24vmax * sin(calc(var(--bg-drift) + 250deg))),
+    var(--energy) 0%,
+    transparent 100%
+  );
+}
+
+/* -- the song-aware art variant ------------------------------------------
+ * The bundled pool's CC0 backdrop tile (apps/web/public/atlas/sprites.png —
+ * Kenney Pattern Pack, CC0). It is NEVER a user upload: `songKey` resolves
+ * through `BACKDROP_BY_SONG_KEY` (the pool's own keys), and an unknown key
+ * falls back to a plain `solid` field (the component decides that).
+ *
+ * The tile is painted by a child <div> (background-image); this layer is the
+ * veil — a solid --bg wash whose opacity IS the dim value. dim=100 fully
+ * hides the tile; dim=0 exposes it. */
+.db-bg__art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg);
+  /* The veil's opacity is the dim value (the component publishes 1 −
+   * dim/100 for the art variant): dim=100 → veil fully opaque (tile hidden);
+   * dim=0 → veil clear (tile fully exposed). */
+  opacity: calc(1 - var(--bg-dim, 0));
+}

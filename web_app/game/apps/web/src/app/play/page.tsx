@@ -37,6 +37,8 @@ import { takeAudioHandoff, storeAudioHandoff, type AudioHandoff } from "../../mu
 import type { NoteState, Renderer } from "../../engine/types.js";
 import { RoundResult, type RoundResultFrame } from "../../components/round-result.js";
 import { MatchResult, type MatchResultFrame } from "../../components/match-result.js";
+import { Background } from "../../components/background.js";
+import { normalizeBackgroundRule } from "../../settings/background-rule.js";
 import { computeProbeEntry, type InputProbeEntry } from "./input-probe.js";
 import { makeE2ERoomStore, E2E_START_DELAY_MS } from "./e2e-room-fixture.js";
 
@@ -1256,6 +1258,9 @@ function RoomPlayPage({ code }: { code: string }) {
       (m) => {
         restoreRef.current = m;
       },
+      // W5 T16 (D42) — MY background rule (the match-start snapshot carries
+      // it; each pane renders from its OWN rule, never the opponent's).
+      normalizeBackgroundRule(getSetting("backgroundRule")),
     );
     connRef.current = conn;
     return conn;
@@ -1794,10 +1799,24 @@ function RoomPlayPage({ code }: { code: string }) {
         ? Math.max(0, room.deadlineMs - serverNowMs(connRef.current.anchor, performance.now()))
         : RESULT_ADVANCE_MS
       : RESULT_ADVANCE_MS;
+  // W5 T16 (D42) — the sender's OWN background rule (the menu field the page
+  // paints behind the playfield). `null` until the connection's own rule is
+  // supplied (a fresh join pushes it to the DO's snapshot).
+  const ownRule = room.getBackgroundRule();
   const router = useRouter();
 
   return (
     <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+      {/* W5 T16 (D42) — the in-match field. NOT the living menù field: the
+          gameplay background is a separate, quieter layer (§3.3). Each pane
+          renders from the SENDER's OWN rule (P1-2) — the sender's rule is
+          the one this connection owns; the opponent's is theirs. */}
+      <Background
+        style={ownRule?.style ?? "solid"}
+        dim={ownRule?.dim ?? 100}
+        motion={ownRule?.motion ?? false}
+        songKey={ownRule?.style === "art" ? (room.round?.poolId === "taps" ? "file:w1-fixture" : "file:w4-short") : undefined}
+      />
       {/* W5 T2 — terminal state: a fatal code replaced the whole playfield.
           ONE control (Leave room), copy exact per code. */}
       {graphicsUnsupported ? (

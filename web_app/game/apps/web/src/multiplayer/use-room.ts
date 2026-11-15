@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import type { MatchFormat, PickSelectionInput, PoolId } from "@airhythm/shared";
 import type { RoomSnapshot, UploadIntentResult, DownloadUrlResult, RestoreMsg } from "./connection.js";
 import type { UploadOutcome } from "./audio-transfer.js";
+import type { BackgroundRule } from "../settings/background-rule.js";
 
 // ---------------------------------------------------------------------------
 // Snapshot shape — the protocol's own fields, verbatim.
@@ -28,6 +29,10 @@ export type UseRoom = RoomSnapshot & {
    *  join returns `null`). The /play page's re-anchor reads it via the
    *  store's `getRestore()` (the EMPTY stand-in returns `null`). */
   getRestore(): RestoreMsg | null;
+  /** W5 T16 (D42) — MY own background rule (the sender's; the /play page
+   *  renders the menu field from it). `null` when the caller supplied no
+   *  rule. */
+  getBackgroundRule(): BackgroundRule | null;
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
@@ -92,6 +97,9 @@ export interface UseRoomStore {
   // join returns `null`). The /play page's re-anchor reads it via the
   // store's `getRestore()` (the EMPTY stand-in returns `null`).
   getRestore(): RestoreMsg | null;
+  // W5 T16 (D42) — the sender's own background rule (the EMPTY stand-in
+  // returns `null`).
+  getBackgroundRule(): BackgroundRule | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -129,6 +137,7 @@ const EMPTY: UseRoom = {
   progress() {},
   clientReady() {},
   getRestore: () => null, // the EMPTY has no socket — the first-join's own shape
+  getBackgroundRule: () => null, // the EMPTY has no sender rule
   requestUploadIntent: async () => {
     throw new Error("no room connection");
   },
@@ -178,6 +187,7 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   );
   const join = useCallback((code: string) => store.join(code), [store]);
   const remainingMs = useCallback(() => store.remainingMs(), [store]);
+  const getBackgroundRule = useCallback(() => store.getBackgroundRule(), [store]);
   // W5 T9 — audio transfer lobby actions: thin delegations to the connection
   // (the store IS a RoomConnection in production; the mock/EMPTY no-op them).
   const pickSelection = useCallback((sel: PickSelectionInput) => store.pickSelection(sel), [store]);
@@ -215,11 +225,12 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       requestUploadIntent,
       requestDownloadUrl,
       getRestore,
+      getBackgroundRule,
       // W5 T12 — the match-terminal / lifecycle senders.
       forfeitMatch,
       leaveRoom,
       requestRematch,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, forfeitMatch, leaveRoom, requestRematch],
+    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, getBackgroundRule, forfeitMatch, leaveRoom, requestRematch],
   );
 }

@@ -14,6 +14,8 @@ import {
   validateKeybinds,
   type Keybinds,
 } from "../../settings/settings.js";
+import { normalizeBackgroundRule, type BackgroundRule } from "../../settings/background-rule.js";
+import { Background } from "../../components/background.js";
 import { saveCalibration } from "../../calibration-store.js";
 import { isAuthenticated, syncSettingsNow } from "../../auth/auth.js";
 
@@ -30,6 +32,7 @@ export default function SettingsPage() {
     downscroll: getSetting("downscroll"),
     visualOffsetMs: getSetting("visualOffsetMs"),
     keybinds: getSetting("keybinds"),
+    backgroundRule: normalizeBackgroundRule(getSetting("backgroundRule")),
   });
   const [settings, setSettings] = useState(readAll);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -81,6 +84,8 @@ export default function SettingsPage() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6">
+      {/* W5 T16 (D42) — /settings previews the background rule it edits. */}
+      <Background style={settings.backgroundRule.style} dim={settings.backgroundRule.dim} motion={settings.backgroundRule.motion} />
       <h1 className="text-4xl font-semibold tracking-tight">Settings</h1>
 
       <section className="flex flex-col items-center gap-3" aria-label="Audio">
@@ -212,6 +217,52 @@ export default function SettingsPage() {
         >
           Reset to defaults
         </button>
+      </section>
+
+      {/* W5 T16 — the menù background rule (D42). PRESENTATION only (C10):
+          the rule never reaches the input path. In multiplayer the sender's
+          own rule rides `set_presentation_settings` — each pane renders from
+          its OWN rule. */}
+      <section className="flex flex-col items-center gap-3" aria-label="Background">
+        <h2 className="text-lg">Background</h2>
+        <label className="flex items-center gap-3 text-sm">
+          Style
+          <select
+            data-testid="background-style"
+            value={settings.backgroundRule.style}
+            onChange={(e) => write("backgroundRule", { ...settings.backgroundRule, style: e.target.value as BackgroundRule["style"] })}
+            className="rounded-[6px] border px-3 py-1"
+            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+          >
+            <option value="solid">Solid</option>
+            <option value="grid">Grid + gradients</option>
+            <option value="art">Song art</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-3 text-sm">
+          Dim
+          <input
+            type="range"
+            min={0}
+            max={100}
+            data-testid="background-dim"
+            value={settings.backgroundRule.dim}
+            onChange={(e) => write("backgroundRule", { ...settings.backgroundRule, dim: Number(e.target.value) })}
+          />
+          <span style={{ color: "var(--text-dim)" }}>{settings.backgroundRule.dim}</span>
+        </label>
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            data-testid="background-motion"
+            checked={settings.backgroundRule.motion}
+            onChange={(e) => write("backgroundRule", { ...settings.backgroundRule, motion: e.target.checked })}
+          />
+          Drift animation
+        </label>
+        <p className="max-w-md text-center text-xs" style={{ color: "var(--text-dim)" }}>
+          Your background is yours — it never changes your opponent&apos;s screen.
+        </p>
       </section>
 
       <section className="flex flex-col items-center gap-3" aria-label="Sync">

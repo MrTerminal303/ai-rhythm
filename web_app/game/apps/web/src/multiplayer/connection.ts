@@ -51,6 +51,7 @@ import {
   type TargetKind,
 } from "@airhythm/shared";
 import { workerWsUrl } from "./worker-origin.js";
+import type { BackgroundRule } from "../settings/background-rule.js";
 import type { UploadOutcome } from "./audio-transfer.js";
 
 // ---------------------------------------------------------------------------
@@ -147,6 +148,11 @@ export interface RoomConnectionOptions {
    *  (the input gate is the `ResyncController`'s "aligned" report, not
    *  this frame). */
   onRestore?: (m: RestoreMsg) => void;
+  /** W5 T16 (D42) — the SENDER's OWN background rule, pushed once on the
+   *  first `state_self` so the DO's match-start snapshot carries it (§3.3).
+   *  Each player's own pane uses their own rule; the host never overrides the
+   *  opponent's readability. */
+  backgroundRule?: BackgroundRule;
   webSocketFactory?: (url: string) => WebSocket;
   /** Test seam: defaults to `performance.now`. */
   nowMs?: () => number;
@@ -260,6 +266,7 @@ export function acquireRoomConnection(
   onStatus?: RoomConnectionOptions["onStatus"],
   onFatalError?: RoomConnectionOptions["onFatalError"],
   onRestore?: RoomConnectionOptions["onRestore"],
+  backgroundRule?: BackgroundRule,
 ): RoomConnection {
   if (handoffConn !== null && handoffConn.code === code) {
     const conn = handoffConn;
@@ -273,6 +280,7 @@ export function acquireRoomConnection(
     onStatus: onStatus ?? (() => {}),
     ...(onFatalError !== undefined ? { onFatalError } : {}),
     ...(onRestore !== undefined ? { onRestore } : {}),
+    ...(backgroundRule !== undefined ? { backgroundRule } : {}),
   });
   return conn;
 }
@@ -650,6 +658,8 @@ export class RoomConnection {
 
   private myPlayerId: string | null = null;
   private lastMyPlayerId: string | null = null;
+  /** W5 T16 — the one-shot guard for the sender's own presentation push. */
+  private presentationSent = false;
 
   private onState(m: StateMsg): void {
     const snap = m.snapshot;
@@ -720,6 +730,15 @@ export class RoomConnection {
     // Persist the server's session token for the next reconnect.
     this.persistResumeToken(m.resumeToken);
     this.onExpectedSeq(m.expectedSeq);
+    // W5 T16 (D42): a fresh join has no pinned snapshot yet — push the
+    // sender's OWN local rule to the DO so the match-start snapshot carries
+    // it (§3.3; the host never writes the opponent's row). A resume that
+    // already has a row is left alone: re-pushing would overwrite the
+    // pinned copy with a local edit.
+    if (!this.presentationSent && this.options.backgroundRule !== undefined) {
+      this.setPresentationSettings({ backgroundRule: this.options.backgroundRule });
+      this.presentationSent = true;
+    }
     this.options.onMessage(m);
   }
 
@@ -738,6 +757,14 @@ export class RoomConnection {
    *  join yet (a first join sends no `restore`). */
   getRestore(): RestoreMsg | null {
     return this.restore;
+  }
+
+  /** W5 T16 (D42) — MY own background rule (the SENDER's, from the options).
+   *  It is NOT a snapshot field: the wire `state_self` carries no rule, and
+   *  each player's own pane renders from their OWN rule, so the sender's
+   *  local rule is the only one this connection owns. */
+  getBackgroundRule(): BackgroundRule | null {
+    return this.options.backgroundRule ?? null;
   }
 
   private onStartAt(m: StartAtMsg): void {
@@ -1120,6 +1147,18 @@ export class RoomConnection {
       type: "set_match_settings",
       ...(a.poolId !== undefined ? { poolId: a.poolId } : {}),
       ...(a.format !== undefined ? { format: a.format } : {}),
+    });
+  }
+
+  /** W5 T16 (D42) — `set_presentation_settings` (P1-1 R10 / P1-2): MY own
+   *  presentation rule. The DO writes it to the SENDER's
+   *  `players.settings_snapshot_json` row ONLY — the frame carries no slot
+   *  field, so neither player can change the OTHER's background. Each pane
+   *  renders from its own pinned match-start snapshot (§3.3). */
+  setPresentationSettings(a: { backgroundRule?: BackgroundRule }): void {
+    this.send({
+      type: "set_presentation_settings",
+      ...(a.backgroundRule !== undefined ? { backgroundRule: a.backgroundRule } : {}),
     });
   }
 

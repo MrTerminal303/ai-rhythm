@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import w1Chart from "../../../fixtures/w1-chart.json";
 import benchChart from "../../../fixtures/w1-benchmark-chart.json";
-import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, findPoolSlotBySongKey, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
+import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, findPoolSlotBySongKey, RESULT_ADVANCE_MS, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
 import { PerfMonitor, RENDER_BUDGET_MS, buildPerfReport } from "../../engine/perf.js";
 import { GameEngine } from "../../engine/engine.js";
 import { AudioClock } from "../../engine/audio-clock.js";
@@ -35,6 +35,8 @@ import { TerminalNotice } from "../../components/terminal-notice.js";
 import { useRoom, type UseRoom } from "../../multiplayer/use-room.js";
 import { takeAudioHandoff, storeAudioHandoff, type AudioHandoff } from "../../multiplayer/audio-handoff.js";
 import type { NoteState, Renderer } from "../../engine/types.js";
+import { RoundResult, type RoundResultFrame } from "../../components/round-result.js";
+import { MatchResult, type MatchResultFrame } from "../../components/match-result.js";
 import { computeProbeEntry, type InputProbeEntry } from "./input-probe.js";
 import { makeE2ERoomStore, E2E_START_DELAY_MS } from "./e2e-room-fixture.js";
 
@@ -1217,6 +1219,13 @@ function RoomPlayPage({ code }: { code: string }) {
   const [fatal, setFatal] = useState<ErrorCode | null>(null);
   const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
 
+  // W5 T15 — the results overlays. The `round_result` frame opens the round
+  // overlay; the `match_result` frame replaces it on the terminal phase. A
+  // reconnect lands on the terminal phase with no live frame, so the
+  // snapshot's persisted `matchResult` (T12) is the re-join authority.
+  const [roundResult, setRoundResult] = useState<RoundResultFrame | null>(null);
+  const [matchResultFrame, setMatchResultFrame] = useState<MatchResultFrame | null>(null);
+
   const room = useRoom(() => {
     // E2E build only: the fixture store supplies the observable `state` a real socket would
     // (see e2e-room-fixture.ts). Production always builds a RoomConnection.
@@ -1233,6 +1242,10 @@ function RoomPlayPage({ code }: { code: string }) {
         // nothing here can reach the score path.
         if (m.type === "opp_judge") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: m.grade });
         else if (m.type === "opp_miss") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: "miss" });
+        // W5 T15 — the results frames open their overlays (presentation only;
+        // the server's absolute `result_advance` alarm owns all advancement).
+        else if (m.type === "round_result") setRoundResult(m);
+        else if (m.type === "match_result") setMatchResultFrame(m);
       },
       undefined,
       (c) => setFatal(c),
@@ -1272,6 +1285,22 @@ function RoomPlayPage({ code }: { code: string }) {
   // orphaned picker / pendingUpload picker).
   const restoreRef = useRef<ReturnType<RoomConnection["getRestore"]> | null>(null);
   if (restoreRef.current === null) restoreRef.current = room.getRestore?.() ?? null;
+
+  // W5 T15 — re-join recovery: a reconnect lands ON the terminal phase with
+  // no live `match_result` frame (the T12 DO re-serves the persisted result
+  // through the snapshot's `matchResult` instead) → reopen the overlay from
+  // the snapshot. A FRESH `matchId` (a T12 `request_rematch` minted a new
+  // series, phase back to PICKING) closes the stale overlay.
+  useEffect(() => {
+    const persisted = room.matchResult;
+    if (persisted !== null) setMatchResultFrame(persisted as MatchResultFrame);
+    if (persisted === null && matchResultFrame !== null && room.phase !== "MATCH_RESULT") setMatchResultFrame(null);
+  }, [room.matchResult, room.phase, matchResultFrame]);
+  // A live `match_result` (or the match going terminal) supersedes the round
+  // overlay: the terminal frame always owns the screen last.
+  useEffect(() => {
+    if (room.phase === "MATCH_RESULT") setRoundResult(null);
+  }, [room.phase]);
 
   // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
   // so the /room → /play shared socket actually tears down.
@@ -1750,6 +1779,21 @@ function RoomPlayPage({ code }: { code: string }) {
 
   const own = room.players.find((p) => p.slot === room.mySlot) ?? null;
   const opp = room.players.find((p) => p.slot !== room.mySlot) ?? null;
+  const slotNames = useMemo(
+    () => ({ p1: room.players.find((p) => p.slot === 1)?.displayName ?? "Player 1", p2: room.players.find((p) => p.slot === 2)?.displayName ?? "Player 2" }),
+    [room.players],
+  );
+  // W5 T15 — the round overlay's countdown readout: project the server-domain
+  // `deadlineMs` (the `result_advance` alarm instant) through the connection's
+  // ClockAnchor into the client's perf domain. PRESENTATION only — the server
+  // advances on its absolute alarm. While the anchor is unsynced, the full
+  // RESULT_ADVANCE_MS window renders (the countdown is cosmetic then).
+  const roundResultRemainingMs =
+    room.deadlineMs !== null
+      ? connRef.current?.anchor !== null && connRef.current?.anchor !== undefined
+        ? Math.max(0, room.deadlineMs - serverNowMs(connRef.current.anchor, performance.now()))
+        : RESULT_ADVANCE_MS
+      : RESULT_ADVANCE_MS;
   const router = useRouter();
 
   return (
@@ -1792,6 +1836,46 @@ function RoomPlayPage({ code }: { code: string }) {
           </span>
         </div>
       </div>
+
+      {/* W5 T15 — the results overlays. The round overlay is the `round_result`
+          frame (score + accuracy + winner + the PRESENTATION-only 4 s
+          RESULT_ADVANCE_MS countdown; the server's absolute `result_advance`
+          alarm advances the match). The match overlay is the `match_result`
+          frame / the snapshot's persisted terminal result (the T12 re-join
+          authority) with its two controls: Rematch (T12 `request_rematch`
+          → a FRESH match, phase → PICKING) and Leave (`leave_room`). */}
+      {matchResultFrame !== null && (
+        <MatchResult
+          matchId={matchResultFrame.matchId}
+          format={matchResultFrame.format}
+          winner={matchResultFrame.winner}
+          player1Wins={matchResultFrame.player1Wins}
+          player2Wins={matchResultFrame.player2Wins}
+          rounds={matchResultFrame.rounds}
+          slotNames={{ p1: slotNames.p1, p2: slotNames.p2 }}
+          onRematch={() => {
+            room.requestRematch();
+            // A rematch mints a FRESH matchId: the round overlay and the
+            // terminal match overlay both reset to the next series.
+            setMatchResultFrame(null);
+            setRoundResult(null);
+          }}
+          onLeave={() => {
+            room.leaveRoom();
+            router.push("/room");
+          }}
+        />
+      )}
+      {matchResultFrame === null && roundResult !== null && room.round !== null && (
+        <RoundResult
+          roundId={roundResult.roundId}
+          winner={roundResult.winner}
+          forfeitBy={roundResult.forfeitBy}
+          players={roundResult.players}
+          remainingMs={roundResultRemainingMs}
+          slotNames={{ p1: slotNames.p1, p2: slotNames.p2 }}
+        />
+      )}
 
       {!adopted && (
         <div data-testid="room-audio-gate" className="absolute inset-0 flex flex-col items-center justify-center gap-4" style={{ background: "var(--bg)" }}>

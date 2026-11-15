@@ -14,6 +14,7 @@
 
 import { useState } from "react";
 import { POOL, type PickSelectionInput } from "@airhythm/shared";
+import { Dialog } from "./dialog.js";
 
 export interface PickPanelProps {
   pickerSlot: "p1" | "p2";
@@ -55,25 +56,29 @@ export function PickPanel(p: PickPanelProps) {
   // -- watcher view -------------------------------------------------------
   if (!isPicker) {
     return (
-      <section data-testid="pick-panel" className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
-        <p className="text-sm" style={{ color: "var(--text-dim)" }}>
-          Player is choosing…
-        </p>
-        <div
-          data-testid="pick-watcher-progress"
-          aria-label="Player is choosing"
-          className="h-2 w-full overflow-hidden rounded-full"
-          style={{ background: "var(--surface)" }}
-        >
+      // The watcher view is the SAME Dialog (M-03): the picker is a modal the
+      // opponent drives, so the room behind is inert for this player too.
+      <Dialog open labelledBy="pick-watcher-title" data-testid="pick-panel">
+        <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
+          <p id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
+            Player is choosing…
+          </p>
           <div
-            className="h-full rounded-full"
-            style={{
-              width: p.opponentProgress === null ? "0%" : `${Math.max(0, Math.min(100, p.opponentProgress))}%`,
-              background: "var(--you)",
-            }}
-          />
-        </div>
-      </section>
+            data-testid="pick-watcher-progress"
+            aria-label="Player is choosing"
+            className="h-2 w-full overflow-hidden rounded-full"
+            style={{ background: "var(--surface)" }}
+          >
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: p.opponentProgress === null ? "0%" : `${Math.max(0, Math.min(100, p.opponentProgress))}%`,
+                background: "var(--you)",
+              }}
+            />
+          </div>
+        </section>
+      </Dialog>
     );
   }
 
@@ -94,8 +99,15 @@ export function PickPanel(p: PickPanelProps) {
   };
 
   return (
-    <section data-testid="pick-panel" className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
+    // W5 T17 (M-03/M-07) — the pick overlay is a Dialog: focus-in, the opaque
+    // panel, and the rest of the room inert. Escape is NOT wired (the picker
+    // has no Escape action — the deadline owns the exit).
+    <Dialog open labelledBy="pick-title" data-testid="pick-panel">
+    <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
       {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
+      <p id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
+        {p.mySlot === null ? "Player is choosing…" : "Pick a track"}
+      </p>
       <div role="tablist" aria-label="Pick a track" className="flex gap-1">
         {TABS.map((t) => (
           <button
@@ -241,5 +253,6 @@ export function PickPanel(p: PickPanelProps) {
         </span>
       )}
     </section>
+    </Dialog>
   );
 }

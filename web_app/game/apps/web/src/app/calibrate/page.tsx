@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import Link from "next/link";
 import { associateTaps, computeCalibration, saveCalibration, CALIBRATION_KEY } from "../../calibration-store.js";
 import { ClockPairKeeper } from "../../engine/clock-pair.js";
 import { audioClockSeconds } from "../../engine/time-math.js";
 import { asPerfMs } from "../../engine/branded.js";
+import { RouteShell } from "../../components/route-shell.js";
 
 // A9 test seam: let a unit test drive the page to a done-with-result state without running
 // the metronome (AudioContext/keydown aren't expressible in jsdom). No-op in production.
@@ -185,8 +185,7 @@ export default function CalibratePage() {
   };
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-6">
-      <h1 className="text-4xl font-semibold tracking-tight">Calibrate</h1>
+    <RouteShell title="Calibrate" backHref="/">
       <p className="text-sm" style={{ color: "var(--text-dim)" }}>
         Tap D F J K in time with the click — 20 beats
       </p>
@@ -262,9 +261,6 @@ export default function CalibratePage() {
         </button>
       )}
 
-      <Link href="/" className="text-sm" style={{ color: "var(--text-dim)" }}>
-        Back
-      </Link>
-    </main>
+    </RouteShell>
   );
 }

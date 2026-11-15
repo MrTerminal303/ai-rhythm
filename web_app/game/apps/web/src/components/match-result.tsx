@@ -8,12 +8,12 @@
 // and Leave (`conn.leaveRoom`). `round_done` is NOT a client control — the
 // server advances on its own alarm.
 //
-// T17 will swap the `role="dialog"` shell for the shared dialog wrapper;
-// until then the a11y contract is the inline `role="dialog"` +
-// `aria-labelledby` (the W3 song-end results screen's shell, F-05).
+// T17 — the `role="dialog"` shell is the shared Dialog (focus-in/trap/restore,
+// inert backdrop, opaque panel, M-03 + M-07 + P1-5).
 
 import type { ReactElement } from "react";
 import type { ServerMessage } from "@airhythm/shared";
+import { Dialog } from "./dialog.js";
 
 // The T5 `match_result` frame's per-round entry, verbatim (the wire shape).
 export interface RoundSummary {
@@ -56,13 +56,7 @@ export function MatchResult(p: MatchResultProps): ReactElement {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-labelledby="match-result-title"
-      data-testid="match-result-overlay"
-      className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6"
-      style={{ background: "var(--bg)" }}
-    >
+    <Dialog open labelledBy="match-result-title" data-testid="match-result-overlay">
       <p id="match-result-title" data-testid="match-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
         Match result
       </p>
@@ -119,7 +113,7 @@ export function MatchResult(p: MatchResultProps): ReactElement {
           Leave room
         </button>
       </div>
-    </div>
+    </Dialog>
   );
 }
 

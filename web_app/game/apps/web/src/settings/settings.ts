@@ -39,6 +39,10 @@ export interface DefaultSettings {
   // W5 T16 — the menù background rule (style / dim / motion). PRESENTATION
   // only (C10): it drives the Background layer, never the input path.
   backgroundRule: BackgroundRule;
+  // W5 T17 (M-04) — the playfield's near-field read. PRESENTATION only (C10):
+  // both reach the renderer through PresentationSettings, never the input path.
+  dividers: boolean;
+  keyIndicators: boolean;
 }
 
 export interface SettingEnvelope<T> {
@@ -63,6 +67,9 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   keybinds: { lanes: ["d", "f", "j", "k"] },
   // W5 T16 — the menù background rule (D42).
   backgroundRule: { ...DEFAULT_BACKGROUND_RULE },
+  // W5 T17 (M-04) — the playfield's near-field read. Presentation only (C10).
+  dividers: true,
+  keyIndicators: true,
 };
 
 function storage(): Storage | null {

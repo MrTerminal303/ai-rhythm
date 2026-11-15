@@ -16,6 +16,7 @@
 // `aria-labelledby` (the W3 song-end results screen's shell, F-05).
 
 import { useEffect, useState, type ReactElement } from "react";
+import { Dialog } from "./dialog.js";
 import type { ServerMessage } from "@airhythm/shared";
 
 // The W4 `round_result` frame's player entry, verbatim (the wire shape).
@@ -42,10 +43,6 @@ export interface RoundResultProps {
   slotNames: { p1: string; p2: string };
 }
 
-// The fade-in window: pure presentation, driven by `round_result` arrival
-// (the server has no fade obligation).
-const FADE_MS = 3000;
-
 const JUDGE_LABEL = { perfect: "Perfect", great: "Great", good: "Good", miss: "Miss" } as const;
 
 function playerFor(players: RoundResultPlayer[], index: 0 | 1): RoundResultPlayer {
@@ -58,27 +55,23 @@ function playerFor(players: RoundResultPlayer[], index: 0 | 1): RoundResultPlaye
 /** The 4 s auto-advance countdown. PRESENTATION ONLY: it never advances the
  *  phase — the server's absolute `result_advance` alarm does. The client
  *  just renders the number from `remainingMs`. */
-function useAutoAdvanceCountdown(remainingMs: number): { seconds: number; faded: boolean } {
+function useAutoAdvanceCountdown(remainingMs: number): { seconds: number } {
   const [seconds, setSeconds] = useState(() => Math.max(1, Math.ceil(remainingMs / 1000)));
-  const [faded, setFaded] = useState(false);
   useEffect(() => {
     const t0 = performance.now();
-    setFaded(false);
     setSeconds(Math.max(0, Math.ceil(remainingMs / 1000)));
-    const fadeTimer = window.setTimeout(() => setFaded(true), FADE_MS);
     const tick = window.setInterval(() => {
       setSeconds(Math.max(0, Math.ceil((t0 + remainingMs - performance.now()) / 1000)));
     }, 250);
     return () => {
-      window.clearTimeout(fadeTimer);
       window.clearInterval(tick);
     };
   }, [remainingMs]);
-  return { seconds, faded };
+  return { seconds };
 }
 
 export function RoundResult(p: RoundResultProps): ReactElement {
-  const { seconds, faded } = useAutoAdvanceCountdown(p.remainingMs);
+  const { seconds } = useAutoAdvanceCountdown(p.remainingMs);
   const a = playerFor(p.players, 0);
   const b = playerFor(p.players, 1);
   // P1-14 — the double-forfeit round: winner="draw" + forfeitBy=null.
@@ -106,18 +99,7 @@ export function RoundResult(p: RoundResultProps): ReactElement {
   );
 
   return (
-    <div
-      role="dialog"
-      aria-labelledby="round-result-title"
-      data-testid="round-result-overlay"
-      className="absolute inset-0 flex flex-col items-center justify-center gap-4"
-      style={{
-        background: "var(--bg)",
-        opacity: faded ? 0 : 1,
-        transition: `opacity ${FADE_MS / 1000}s linear`,
-        pointerEvents: "none",
-      }}
-    >
+    <Dialog open labelledBy="round-result-title" data-testid="round-result-overlay">
       <p id="round-result-title" data-testid="round-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
         Round result
       </p>
@@ -136,7 +118,7 @@ export function RoundResult(p: RoundResultProps): ReactElement {
       <p data-testid="round-result-countdown" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
         Next round in {seconds}s
       </p>
-    </div>
+    </Dialog>
   );
 }
 

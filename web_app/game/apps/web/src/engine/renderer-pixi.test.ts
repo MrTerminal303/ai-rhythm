@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Beatmap } from "@airhythm/shared";
 import { PixiRenderer } from "./renderer-pixi.js";
 import { noteY } from "./note-y.js";
+import { SCROLL_PX_PER_MS } from "./renderer-webgl.js";
 import type { NoteState } from "./types.js";
 
 vi.mock("pixi.js", () => ({
@@ -235,6 +236,38 @@ describe("dispose: releases every filter and destroys the app (P1-3 R12 B')", ()
     await renderer.whenReady();
     renderer.dispose();
     expect(parent.contains(canvasEl)).toBe(true); // still attached
+  });
+});
+
+// W5 T17 (M-04) — the lane dividers / key indicators toggles. Both are
+// PRESENTATION only (C10): the renderer resolves them from PresentationSettings
+// and the `appliedPresentation` readback reports what is on screen, so the
+// settings page and the play page agree on one source of truth.
+describe("M-04: dividers / key indicators toggle from PresentationSettings (C10)", () => {
+  it("defaults both on, and the readback reports the resolved values", async () => {
+    const renderer = new PixiRenderer(makeFakeCanvas(), chart, {});
+    await renderer.whenReady();
+    expect(renderer.appliedPresentation.dividers).toBe(true);
+    expect(renderer.appliedPresentation.keyIndicators).toBe(true);
+    renderer.dispose();
+  });
+
+  it("setPresentation({ dividers: false, keyIndicators: false }) resolves both off", async () => {
+    const renderer = new PixiRenderer(makeFakeCanvas(), chart, {});
+    await renderer.whenReady();
+    renderer.setPresentation({ intensity: "full", dividers: false, keyIndicators: false });
+    expect(renderer.appliedPresentation.dividers).toBe(false);
+    expect(renderer.appliedPresentation.keyIndicators).toBe(false);
+    renderer.dispose();
+  });
+
+  it("the toggles never touch the judging geometry (C10): scrollSpeed unchanged", async () => {
+    const renderer = new PixiRenderer(makeFakeCanvas(), chart, {});
+    await renderer.whenReady();
+    renderer.setPresentation({ intensity: "full", dividers: false, keyIndicators: false });
+    expect(renderer.appliedPresentation.scrollSpeed).toBe(SCROLL_PX_PER_MS);
+    expect(renderer.appliedPresentation.downscroll).toBe(false);
+    renderer.dispose();
   });
 });
 

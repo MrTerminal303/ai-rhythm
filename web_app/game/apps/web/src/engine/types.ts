@@ -43,6 +43,10 @@ export interface PresentationSettings {
   noteStyle?: "default" | "solid" | "glow";
   /** Show lane dividers between the 4 receptors. */
   dividers?: boolean;
+  /** W5 T17 (M-04): draw the key-cap indicator under each receptor (the D F J K
+   *  letters). Independent of `dividers` — a player can want the caps without
+   *  the lane rails. Presentation only (C10). */
+  keyIndicators?: boolean;
   // The WebGL baseline's historical shape (W3 T22 / W4) — kept on the SAME
   // interface so the frozen call sites (the /play page's startGame) stay
   // source-compatible with both renderers. Presentation-only (C10).

@@ -135,6 +135,17 @@ describe("AudioClock", () => {
     expect(() => c.startAtCtxTime(200)).toThrow(/startAtCtxTime from running/);
   });
 
+  it("isRunning(): false before start, true after start (W5 T14 fix-2 I3 guard)", () => {
+    const { ctx, keeper } = makeCtx();
+    const c = new AudioClock(ctx, keeper, () => 0);
+    c.load({}, asAudioOffsetMs(0));
+    expect(c.isRunning()).toBe(false);
+    c.start(0);
+    expect(c.isRunning()).toBe(true);
+    c.stop();
+    expect(c.isRunning()).toBe(false);
+  });
+
   // W4 T14 fix r2: a late gate click means the projected start is already in the past; Web Audio
   // throws RangeError for a `when` before currentTime. Clamp to now — the late start becomes
   // "start now", not a crash. W4 T16 flake-fix r5: a clamped start REPLAYS the song from the

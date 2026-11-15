@@ -35,6 +35,25 @@ describe("A11 resync transition table", () => {
     expect(c.dispatch("device-change")).toBe("resyncing");
     expect(c.dispatch("alignment-ok")).toBe("aligned"); // continuity held → nothing else happened
   });
+
+  // W5 T14 fix-2 I3 — from `recovery-paused` the clock stays suspended;
+  // the `begin()` wait loop must NOT auto-dispatch `user-resume` +
+  // `alignment-ok`. The `onEnableAudio` overlay click is the ONLY
+  // sanctioned re-entry path. This test pins the transition-table
+  // invariant: `alignment-ok` is ILLEGAL from `recovery-paused` (it can
+  // only fire from `resyncing`), so an auto-dispatch would throw.
+  it("alignment-ok is illegal from recovery-paused (no auto-dispatch; user gesture required)", () => {
+    const c = new ResyncController("recovery-paused");
+    // The I2 fix: `begin()` must NOT dispatch `alignment-ok` from
+    // `recovery-paused`. The transition table enforces this: `alignment-ok`
+    // is not a legal event from `recovery-paused` (only `interruption`
+    // and `user-resume` are). A buggy auto-dispatch would throw here.
+    expect(() => c.dispatch("alignment-ok")).toThrow(/illegal resync transition/);
+    // The only sanctioned path: `user-resume` (the overlay click) →
+    // `resyncing`, then `alignment-ok` → `aligned`.
+    expect(c.dispatch("user-resume")).toBe("resyncing");
+    expect(c.dispatch("alignment-ok")).toBe("aligned");
+  });
 });
 
 describe("A11 judgement continuity: resync dispatches never touch engine state", () => {

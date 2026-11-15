@@ -627,12 +627,10 @@ export class RoomDO extends DurableObject<unknown> {
         // check is on the room row (the resume's own read).
         const curPhase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
         const terminal = curPhase === "MATCH_RESULT" || curPhase === "EXPIRED";
-        // M1 fix: call buildRestoreBundle instead of duplicating its logic inline.
-        // The public state is the snapshot built by broadcastState (the join's
-        // committing transaction); the `self` slice + checkpoint come from the
-        // durable read. The caller's `publicState` is a placeholder here —
-        // `buildRestoreBundle` only reads the `self` slice + checkpoint, which
-        // is what the `restore` frame serializes.
+        // M-publicState fix: `publicState` is a placeholder (`{}`) on the
+        // reconnect path — `buildRestoreBundle` only reads the `self` slice
+        // + checkpoint, which is what the `restore` frame serializes. The
+        // `publicState` field on the bundle is unused on this path.
         if (!terminal) {
           const bundle = buildRestoreBundle(sql, {
             row,

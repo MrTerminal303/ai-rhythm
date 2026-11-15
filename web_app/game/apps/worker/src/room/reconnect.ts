@@ -149,8 +149,10 @@ export function cancelDisconnectForfeit(tx: SqlLike, a: { row: RoomRow; slot: 1 
 }
 
 /** Build the FULL restore bundle for a rejoining player. The public state is
- *  the caller's snapshot (built inside the join's committing transaction);
- *  the `self` slice carries the private recovery metadata + the source-aware
+ *  the caller's snapshot; on the reconnect path the caller passes a placeholder
+ *  (`{}`) because the `publicState` slice is unused on the reconnect path —
+ *  the `restore` frame serializes only the `self` slice + checkpoint. The
+ *  `self` slice carries the private recovery metadata + the source-aware
  *  audio fields. */
 export function buildRestoreBundle(
   tx: SqlLike,

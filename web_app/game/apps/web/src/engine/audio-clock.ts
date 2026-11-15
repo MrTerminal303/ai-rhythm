@@ -46,6 +46,14 @@ export class AudioClock implements GameClock {
     this.pendingBuffer = buffer;
   }
 
+  /** True when the source is live (started, not yet stopped/paused). A
+   *  re-entrant `startAtCtxTime` call (the 100 ms `begin()` retry loop)
+   *  must NOT re-start a running source — the second call throws
+   *  `startAtCtxTime from running`. Callers use this as a guard. */
+  isRunning(): boolean {
+    return this.state === "running";
+  }
+
   /**
    * W4 T14: start the source at an EXPLICIT ctx-time instant — the room's `startAt`, projected
    * ONCE through the shared clock math (`startCtxTimeSeconds`) by the page. The Web Audio clock

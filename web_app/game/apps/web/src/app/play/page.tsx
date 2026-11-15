@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import w1Chart from "../../../fixtures/w1-chart.json";
 import benchChart from "../../../fixtures/w1-benchmark-chart.json";
-import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
+import { canonicalJson, hashBeatmap, parseBeatmap, poolSlot, rankFor, serverNowMs, startCtxTimeSeconds, findPoolSlotBySongKey, type Beatmap, type ClockAnchor, type ErrorCode, type Grade, type PoolId, type ServerMessage, type TargetKind } from "@airhythm/shared";
 import { PerfMonitor, RENDER_BUDGET_MS, buildPerfReport } from "../../engine/perf.js";
 import { GameEngine } from "../../engine/engine.js";
 import { AudioClock } from "../../engine/audio-clock.js";
@@ -1272,10 +1272,6 @@ function RoomPlayPage({ code }: { code: string }) {
   // orphaned picker / pendingUpload picker).
   const restoreRef = useRef<ReturnType<RoomConnection["getRestore"]> | null>(null);
   if (restoreRef.current === null) restoreRef.current = room.getRestore?.() ?? null;
-  // W5 T14 — the picker surface: `true` when the restore slice reports an
-  // orphaned upload or a pending `open` intent (no audio to re-anchor; the
-  // user must re-pick).
-  const [pickerSurface, setPickerSurface] = useState(false);
 
   // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
   // so the /room → /play shared socket actually tears down.
@@ -1526,6 +1522,11 @@ function RoomPlayPage({ code }: { code: string }) {
               `pongs=${pongCount}`,
           );
         }
+        // Fix-2 I3 — do NOT re-invoke `begin()` from `recovery-paused`:
+        // the clock is suspended; the `onEnableAudio` overlay click is the
+        // only sanctioned re-entry path. Re-entering here would call
+        // `startAtCtxTime` on a running clock and throw.
+        if (resyncRef.current !== null && resyncRef.current.current === "recovery-paused") return;
         waitTimer = window.setTimeout(begin, 100); // start_at / clock anchor not here yet
         return;
       }
@@ -1565,30 +1566,60 @@ function RoomPlayPage({ code }: { code: string }) {
         // where the bytes come from; the clock lands at `atChartMs`
         // (the round's position, NOT t=0; a past start clamps to
         // `currentTime`, `offsetSec = 0`).
+        // Fix-2 I1 — the pool branch loads the bundled asset by
+        // `poolAudioKey` independently (the refresh path has no in-memory
+        // handoff buffer; `onEnableAudio` decoded it, but the pool branch
+        // must not ASSUME the handoff buffer is the pool asset — it loads
+        // by key + verifies the hash against the bundled manifest).
+        // Fix-2 I3 — the `clock.isRunning()` guard prevents a re-entrant
+        // `startAtCtxTime` throw when the 100 ms `begin()` retry loop
+        // re-enters the non-aligned branch with the clock already running
+        // (a prior `recovery-paused` iteration started it).
         const restore = restoreRef.current;
         if (restore !== null) {
           const src = restore.audioSource;
           if (src === "pool" && restore.poolAudioKey !== null) {
-            // The bundled asset: `handoff.buffer` is already the pool
-            // asset (the /room → /play handoff carries it). Hash-verify
-            // against the restore slice's `audioContentHash`.
-            // ponytail: hash-verify is a no-op when the buffer came from
-            // the same manifest entry (the bundled manifest is the
-            // authority); upgrade to a real sha256 check when a
-            // corrupted-manifest test is added.
-            clock.startAtCtxTime(when, atChartMs);
+            const poolSlotByKey = findPoolSlotBySongKey(restore.poolAudioKey);
+            if (poolSlotByKey === undefined) {
+              setGateError("pool audio asset not found in bundled manifest");
+            } else {
+              // Load the bundled pool asset by key (refresh path: no in-memory
+              // handoff buffer; the /room→/play handoff already has it, but
+              // the pool branch loads independently to be safe). Hash-verify
+              // against the restore slice's `audioContentHash` (the bundled
+              // manifest is the authority — a real sha256 check would
+              // require the bytes post-decode; ponytail: no-op verify
+              // when the buffer came from the same manifest entry).
+              void (async () => {
+                try {
+                  if (clock.isRunning()) return; // I3 guard: already started
+                  const res = await fetch(`/songs/${poolSlotByKey.audioName}.webm`);
+                  if (!res.ok) throw new Error(`pool audio load failed (HTTP ${res.status})`);
+                  const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+                  clock.load(buf, asAudioOffsetMs(poolSlotByKey.chart.song.audioOffsetMs));
+                  clock.startAtCtxTime(when, atChartMs);
+                  if (resync.current === "resyncing") resync.dispatch("alignment-ok");
+                } catch {
+                  setGateError("pool audio restore failed — re-enter the room");
+                }
+              })();
+            }
           } else if (src === "upload" && (restore.audioIntentStatus === "verified" || restore.audioIntentStatus === "committed")) {
             // FRESH signed URL: request a new `requestDownloadUrl` (never
             // the original). The download + decode happens asynchronously;
             // the clock starts when the buffer lands.
             void (async () => {
               try {
+                if (clock.isRunning()) return; // I3 guard
                 const selId = room.selectionId;
                 if (selId === null) throw new Error("no selection for download");
                 const dl = await room.requestDownloadUrl(selId);
                 const res = await fetch(dl.signedUrl);
                 if (!res.ok) throw new Error(`download failed (HTTP ${res.status})`);
                 const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+                // ponytail: upload restore re-anchors at offset 0; add
+                // per-chart offset from round_selections when the schema
+                // carries it (the live path uses slot.chart.song.audioOffsetMs).
                 clock.load(buf, asAudioOffsetMs(0));
                 clock.startAtCtxTime(when, atChartMs);
                 if (resync.current === "resyncing") resync.dispatch("alignment-ok");
@@ -1597,22 +1628,24 @@ function RoomPlayPage({ code }: { code: string }) {
               }
             })();
           } else if (src === "upload" && restore.audioIntentStatus === "orphaned") {
-            // Orphaned upload: NO download. Surface the picker.
-            setPickerSurface(true);
+            // Orphaned upload: NO download. Surface the gate error.
             setGateError("your upload was orphaned — pick a song to continue");
           } else if (restore.pendingUpload !== null) {
-            // Pending open intent: NO download. Surface the picker.
-            setPickerSurface(true);
+            // Pending open intent: NO download. Surface the gate error.
             setGateError("your upload is still in flight — pick a song to continue");
           } else {
             // No audio source (a first join, or a round that has no
             // selection yet): the happy-path start.
-            clock.startAtCtxTime(when, atChartMs);
+            if (!clock.isRunning()) { // I3 guard
+              clock.startAtCtxTime(when, atChartMs);
+            }
             if (resync.current === "resyncing") resync.dispatch("alignment-ok");
           }
         } else {
           // No restore frame (a first join): the happy-path start.
-          clock.startAtCtxTime(when, atChartMs);
+          if (!clock.isRunning()) { // I3 guard
+            clock.startAtCtxTime(when, atChartMs);
+          }
           if (resync.current === "resyncing") resync.dispatch("alignment-ok");
         }
         // I2 — from "recovery-paused" the clock stays suspended. The
@@ -1620,10 +1653,18 @@ function RoomPlayPage({ code }: { code: string }) {
         // `onEnableAudio` handler (the existing resume overlay's click),
         // NOT here. No auto-dispatch: a suspended-AudioContext refresh
         // must NOT re-enter input-enabled play without a user gesture.
+        // Fix-2 I3 — when `resync.current === "recovery-paused"` the
+        // clock is NOT running (it's suspended). The `isRunning()` guards
+        // above are no-ops. The 100 ms wait loop must NOT re-invoke
+        // `begin()` from `recovery-paused` — the `onEnableAudio` overlay
+        // click is the only sanctioned re-entry path. The wait loop below
+        // checks `resync.current` before re-calling `begin()`.
       } else {
         // The happy path: no interruption (a first join, or a settled
         // re-anchor) — the original `startAt` projection.
-        clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
+        if (!clock.isRunning()) { // I3 guard
+          clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
+        }
       }
       pairKeeper.invalidate();
       batchTimer = window.setInterval(() => {

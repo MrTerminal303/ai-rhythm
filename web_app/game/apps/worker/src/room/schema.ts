@@ -272,7 +272,7 @@ const W4_PLAYERS_DDL = `CREATE TABLE IF NOT EXISTS players (
 // W5 T4 — the durable scheduler.
 const SCHEDULED_EVENTS_DDL = `CREATE TABLE IF NOT EXISTS scheduled_events (
   id            TEXT PRIMARY KEY,
-  kind          TEXT NOT NULL CHECK (kind IN ('state','forfeit','audio_cleanup','cleanup_retry')),
+  kind          TEXT NOT NULL CHECK (kind IN ('state','forfeit','audio_cleanup','cleanup_retry','disconnect_forfeit')),
   due_ms        INTEGER NOT NULL,
   payload_json  TEXT NOT NULL,
   status        TEXT NOT NULL CHECK (status IN ('pending','deletion_pending','processed','failed')),

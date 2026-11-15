@@ -141,6 +141,12 @@ export interface RoomConnectionOptions {
    * "retry or pick another" notice and the user can re-pick. Separate from
    * `onFatalError` by design. */
   onAudioVerifyError?: (a: { uploadId: string; message: string }) => void;
+  /** W5 T14 — fires on a `restore` frame (the RESUME path only; a first
+   *  join never sends one). The page's source-aware re-anchor path reads
+   *  the `self` slice's audio branch + the compact checkpoint through it
+   *  (the input gate is the `ResyncController`'s "aligned" report, not
+   *  this frame). */
+  onRestore?: (m: RestoreMsg) => void;
   webSocketFactory?: (url: string) => WebSocket;
   /** Test seam: defaults to `performance.now`. */
   nowMs?: () => number;
@@ -150,6 +156,8 @@ export interface RoomConnectionOptions {
 // the exact zod-inferred members, so handlers stay type-safe against the wire.
 type StateMsg = Extract<ServerMessage, { type: "state" }>;
 type StateSelfMsg = Extract<ServerMessage, { type: "state_self" }>;
+/** W5 T14 — the source-aware restore frame (the RESUME path only). */
+export type RestoreMsg = Extract<ServerMessage, { type: "restore" }>;
 type StartAtMsg = Extract<ServerMessage, { type: "start_at" }>;
 type JudgeAckMsg = Extract<ServerMessage, { type: "judge_ack" }>;
 type RoundResultMsg = Extract<ServerMessage, { type: "round_result" }>;
@@ -608,6 +616,14 @@ export class RoomConnection {
         this.options.onAudioVerifyError?.({ uploadId: m.uploadId, message: m.message });
         this.options.onMessage(m);
         return;
+      // W5 T14 — the source-aware restore frame (the RESUME path only; a
+      // first join never receives it). The page's re-anchor path reads it
+      // via `getRestore()` + the `onRestore` option (the input gate is the
+      // `ResyncController`'s "aligned" report, not this frame).
+      case "restore":
+        this.onRestore(m);
+        this.options.onMessage(m);
+        return;
       default:
         this.options.onMessage(m);
     }
@@ -703,6 +719,23 @@ export class RoomConnection {
     this.persistResumeToken(m.resumeToken);
     this.onExpectedSeq(m.expectedSeq);
     this.options.onMessage(m);
+  }
+
+  // W5 T14 — the source-aware restore frame. The `restore` field is the LAST
+  // resume frame the socket received (a re-join after a terminal round sends
+  // NONE — the page's re-anchor path re-reads it on each resume join).
+  private restore: RestoreMsg | null = null;
+
+  private onRestore(m: RestoreMsg): void {
+    this.restore = m;
+    this.options.onRestore?.(m);
+  }
+
+  /** The last `restore` frame received (the resume's source-aware slice +
+   *  compact checkpoint). `null` when the socket has not seen a resume
+   *  join yet (a first join sends no `restore`). */
+  getRestore(): RestoreMsg | null {
+    return this.restore;
   }
 
   private onStartAt(m: StartAtMsg): void {

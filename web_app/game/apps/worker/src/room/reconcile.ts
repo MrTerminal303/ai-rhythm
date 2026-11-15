@@ -354,12 +354,23 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
   {
     const cur = roomRow(db, code)!;
     if (cur.phase === "PLAYING" && cur.round_attempt_id !== null) {
+      // W5 T14 — the rounds row is present only for ACTIVATED rounds. A
+      // forced-phase test (or a forfeit that moved the room to a round
+      // phase with no `rounds` row) has no chart to sweep: the transition
+      // is not owed. The `sweep` fallback (a disconnected player's
+      // per-second sweep) still runs via the disconnect arm; the chart-end
+      // transition itself is the round's own alarm's business.
       const startAtRow = db
         .exec<{ start_at_ms: number; chart_end_ms: number }>(
           "SELECT start_at_ms, chart_end_ms FROM rounds WHERE round_id = ?",
           cur.round_attempt_id,
         )
         .toArray();
+      if (startAtRow.length === 0) {
+        // No rounds row: the chart-end deadline cannot fire — a PLAYING
+        // phase without an activated round is the disconnect-forfeit's
+        // territory (T14's absolute deadline owns it).
+      }
       if (startAtRow.length > 0) {
         const { start_at_ms: startMs, chart_end_ms: chartEndMs } = startAtRow[0]!;
         const { chartEndDeadlineMs } = deriveDeadlines(startMs, chartEndMs);

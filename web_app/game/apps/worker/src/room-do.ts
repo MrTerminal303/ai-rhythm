@@ -42,6 +42,7 @@ import {
 } from "./room/reconcile.js";
 import { syncPhysicalAlarm } from "./room/alarm.js";
 import { onVisibility, visibilityForfeitDue } from "./room/visibility.js";
+import { armDisconnectForfeit, cancelDisconnectForfeit, buildCheckpoint } from "./room/reconnect.js";
 import { deleteObject as storageDeleteObject } from "./supabase-storage.js";
 import { audioCleanupApply } from "./room/audio-cleanup.js";
 import {
@@ -522,6 +523,10 @@ export class RoomDO extends DurableObject<unknown> {
           this.sanitize(displayName, slot),
           slot,
         );
+        // W5 T14 — the rejoin inside the 30 s window CANCELS the armed
+        // disconnect forfeit (the persisted event is deleted; a fired one is
+        // already terminal and is left for the scheduler's obsolete path).
+        cancelDisconnectForfeit(sql, { row, slot });
       } else {
         // First join: mint the player row.
         playerId = crypto.randomUUID();
@@ -585,6 +590,9 @@ export class RoomDO extends DurableObject<unknown> {
       // constant: an activated round continues its sequence space
       // (`last_seq + 1`); a fresh / unactivated selection (including a
       // post-forfeit next selection) starts at 1.
+      // W5 T14 — a RESUME additionally carries the source-aware restore frame
+      // (dual hashes + the source branch + the compact checkpoint); the dual
+      // hashes ride state_self for the ready-recovery path (T5).
       const attempt = sql.exec<{ round_attempt_id: string | null }>(
         "SELECT round_attempt_id FROM room WHERE code = ?",
         this.code(),
@@ -600,14 +608,59 @@ export class RoomDO extends DurableObject<unknown> {
       )
         .one()
         .last_seq;
+      const sel = attempt !== null ? getRoundSelection(sql, attempt) : null;
       socket.send(
         JSON.stringify({
           type: "state_self",
           playerId,
           resumeToken: tokenValue,
           expectedSeq: roundActivated ? (myLastSeq ?? 0) + 1 : 1,
+          audioContentHash: sel === null ? null : sel.audioContentHash,
+          beatmapContentHash: sel === null ? null : sel.beatmapContentHash,
         }),
       );
+      if (resumeOf !== null) {
+        // W5 T14 — the LATE rejoin (the round is already terminal:
+        // MATCH_RESULT / EXPIRED) sends the W4 `state_self` shape ONLY —
+        // no `restore` frame (a rejoin NEVER replays a forfeited round's
+        // state; a fresh selection starts fresh). The terminal-phase
+        // check is on the room row (the resume's own read).
+        const curPhase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
+        const terminal = curPhase === "MATCH_RESULT" || curPhase === "EXPIRED";
+        let audioIntentStatus: "verified" | "orphaned" | "committed" | null = null;
+        let pendingUpload: { uploadId: string; audioContentHash: string | null } | null = null;
+        if (sel !== null && sel.audioSource === "upload") {
+          const intent = getAudioIntent(sql, sel.uploadId);
+          const st = intent?.status;
+          if (st === "verified" || st === "orphaned" || st === "committed") audioIntentStatus = st;
+        } else if (sel === null) {
+          const pendingRows = sql
+            .exec<{ upload_id: string; verified_sha256: string | null }>(
+              "SELECT upload_id, verified_sha256 FROM audio_intents WHERE room_id = ? AND player_id = ? AND status = 'open' ORDER BY created_ms LIMIT 1",
+              this.code(),
+              playerId,
+            )
+            .toArray();
+          if (pendingRows.length > 0) {
+            pendingUpload = { uploadId: pendingRows[0]!.upload_id, audioContentHash: pendingRows[0]!.verified_sha256 };
+          }
+        }
+        // The LATE rejoin (a terminal round) carries no `restore` — the
+        // checkpoint is the forfeited round's own state, never a replay.
+        if (!terminal) {
+          socket.send(
+            JSON.stringify({
+              type: "restore",
+              playerId,
+              audioSource: sel === null ? null : sel.audioSource,
+              poolAudioKey: sel !== null && sel.audioSource === "pool" ? sel.poolAudioKey : null,
+              audioIntentStatus,
+              pendingUpload,
+              checkpoint: attempt !== null ? buildCheckpoint(sql, { roundId: attempt, playerId }) : null,
+            }),
+          );
+        }
+      }
     });
     // state → every eligible recipient (the joiner, post-commit, included).
     this.broadcastState();
@@ -1336,6 +1389,45 @@ export class RoomDO extends DurableObject<unknown> {
       const outcome = visibilityForfeitDue(tx, e);
       return outcome.kind === "applied" ? { kind: "applied", effects: outcome.effects } : { kind: "obsolete" };
     }
+    // W5 T14 — `disconnect-forfeit-<roundId>-<slot>` (the 30 s disconnect
+    // forfeit; payload carries roundId + slot, NOT matchId): BOTH players
+    // dropped before any rejoin → a double-forfeit (no-winner) round,
+    // then the match advances only when §2.2 says it is decidable.
+    if (e.kind === "disconnect_forfeit") {
+      const p = e.payload as { roundId?: string; slot?: 1 | 2; expectedDeadlineMs?: number };
+      const roundId = typeof p.roundId === "string" ? p.roundId : "";
+      const slot = p.slot === 1 || p.slot === 2 ? p.slot : 1;
+      const expectedDeadlineMs = typeof p.expectedDeadlineMs === "number" ? p.expectedDeadlineMs : 0;
+      const room = this.roomRowOf(tx);
+      // The round must still be ACTIVE (a reconnect or a finalize already
+      // moved on → the deadline is obsolete).
+      if (room === null || roundId === "" || now < expectedDeadlineMs || room.round_attempt_id !== roundId) {
+        return { kind: "obsolete" };
+      }
+      // The absolute deadline won; the player did not rejoin in time.
+      const other = slot === 1 ? 2 : 1;
+      const otherRow = tx
+        .exec<{ connected: 0 | 1; pending_forfeit: 0 | 1 }>(
+          "SELECT connected, pending_forfeit FROM players WHERE slot = ?",
+          other,
+        )
+        .toArray();
+      // The opponent is ALSO disconnected (the drop set `connected = 0` +
+      // the forfeit flag) → a double-forfeit (no-winner, §2.2: a
+      // double-forfeit NEVER auto-awards a round). Otherwise the single
+      // forfeit (the opponent wins the round; the remaining player
+      // finishing alone gets that round recorded).
+      const otherDropped =
+        otherRow.length > 0 &&
+        otherRow[0]!.connected === 0 &&
+        otherRow[0]!.pending_forfeit === 1;
+      if (otherDropped) {
+        finalizeMatch(tx, { row: room, winner: null, endReason: "forfeit_double", nowMs: now });
+      } else {
+        finalizeMatch(tx, { row: room, winner: slot === 1 ? "p2" : "p1", endReason: "forfeit", nowMs: now });
+      }
+      return { kind: "applied", effects: [{ type: "state" }] };
+    }
     const phase = e.payload.phase;
     const room = this.roomRowOf(tx);
     if (room === null) return { kind: "obsolete" };
@@ -1822,6 +1914,14 @@ export class RoomDO extends DurableObject<unknown> {
         att.slot,
         att.socketGen,
       );
+      // W5 T14 — record the drop: bump the slot's disconnect generation,
+      // and — when a round is active — arm the ABSOLUTE 30 s forfeit
+      // deadline (the persisted event is the authority; a rejoin inside the
+      // window deletes it).
+      // The drop generation bump + the 30 s forfeit arm live in
+      // `armDisconnectForfeit` (one writer, in-tx): the generation proves
+      // "a new drop landed" for the rejoin's cancel guard.
+      armDisconnectForfeit(sql, { row, slot: att.slot, nowMs: this.nowMs(), roundId: null });
     });
     // T11: the close re-reads the reconciled phase + re-arms the alarm
     // (its own pass sees the new phase; the re-arm is the close's arm,

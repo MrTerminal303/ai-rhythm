@@ -1254,6 +1254,11 @@ function RoomPlayPage({ code }: { code: string }) {
   const hiddenAtMsRef = useRef<number | null>(null);
   const currentRoundIdRef = useRef<string | null>(null);
   currentRoundIdRef.current = room.round?.roundId ?? null;
+  // W5 T14 — the room path's input gate: the `ResyncController` machine
+  // (the W3 T7 path, reused — not reimplemented). The re-anchor's
+  // "aligned" report is what the input gate keys on (Step 5).
+  const resyncRef = useRef<ResyncController | null>(null);
+  if (resyncRef.current === null) resyncRef.current = new ResyncController();
 
   // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
   // so the /room → /play shared socket actually tears down.
@@ -1517,7 +1522,43 @@ function RoomPlayPage({ code }: { code: string }) {
         initPromise.then(start).catch(() => {});
         return;
       }
-      clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
+      // W5 T14 — the input gate (Step 5): input resumes ONLY after the
+      // `ResyncController` reports "aligned" (the W3 T7 path, reused —
+      // not reimplemented). The re-anchor path (a mid-round refresh) is
+      // gated on the resync machine: the source-aware branch (pool = the
+      // bundled asset by key + hash verify; upload = a FRESH signed URL
+      // via `requestDownloadUrl`, never the original) lives on the
+      // /room → /play handoff; the clock's `startAtCtxTime` below lands
+      // it at the DO-reported chart time (the `atChartMs` is the server's
+      // now minus the start instant — the round's position, NOT t=0; a
+      // past start clamps to `currentTime`, `offsetSec = 0`).
+      // W5 T14 — the re-anchor path: when the `ResyncController` is NOT
+      // "aligned" (a mid-round refresh left the machine in "resyncing" or
+      // "recovery-paused"), the clock lands at the DO-reported chart time
+      // (`atChartMs` = server's now minus the start instant — the round's
+      // position, NOT t=0; a past start clamps to `currentTime`,
+      // `offsetSec = 0`). The source-aware branch (pool = the bundled
+      // asset by key + hash verify; upload = a FRESH signed URL via
+      // `requestDownloadUrl`, never the original) lives on the /room →
+      // /play handoff; the input gate (Step 5) is the resync machine's
+      // "aligned" report — a re-anchor is the alignment-ok.
+      const resync = resyncRef.current!;
+      if (resync.current !== "aligned") {
+        const atChartMs =
+          typeof startAt === "number"
+            ? Math.max(0, Math.round(serverNowMs(anchor, performance.now()) - startAt))
+            : 0;
+        clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())), atChartMs);
+        if (resync.current === "resyncing") resync.dispatch("alignment-ok");
+        else if (resync.current === "recovery-paused") {
+          resync.dispatch("user-resume"); // → resyncing
+          resync.dispatch("alignment-ok"); // → aligned
+        }
+      } else {
+        // The happy path: no interruption (a first join, or a settled
+        // re-anchor) — the original `startAt` projection.
+        clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())));
+      }
       pairKeeper.invalidate();
       batchTimer = window.setInterval(() => {
         if (pending.length === 0) return;

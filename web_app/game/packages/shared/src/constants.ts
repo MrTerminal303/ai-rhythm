@@ -44,6 +44,10 @@ export const FORFEIT_ARBITRATION_WINDOW_MS = 10_000; // G4: single-vs-double for
 // client-side — background tabs throttle JS timers). Misses still accrue
 // while hidden; this is the FORFEIT clock, not a pause.
 export const VISIBILITY_FORFEIT_MS = 20_000;
+// W5 T14 — the disconnect forfeit: a dropped socket during an active round
+// owes an ABSOLUTE 30 s deadline; a rejoin inside the window cancels it.
+// Independent from the 20 s visibility clock — the sooner wins.
+export const DISCONNECT_FORFEIT_MS = 30_000;
 export const MIN_POOL_SONGS = 6; // spec §2.2: the deterministic final pick needs a pool floor
 export const MAX_BEATMAP_INLINE_BYTES = 2_000_000; // P2-1 R25: DO-side pre-parse cap
 

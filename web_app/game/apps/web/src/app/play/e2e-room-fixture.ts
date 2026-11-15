@@ -84,6 +84,9 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     requestRematch: () => undefined,
     requestUploadIntent: () => Promise.reject(new Error("e2e fixture: no live socket")),
     requestDownloadUrl: () => Promise.reject(new Error("e2e fixture: no live socket")),
+    // W5 T14 — the fixture has no live socket, so no `restore` frame was ever
+    // received: the EMPTY stand-in's own shape (a first join's own shape).
+    getRestore: () => null,
     setReady: () => undefined,
     join: () => undefined,
     // the hook's type requires it; the fixture has no countdown to project (honest null)

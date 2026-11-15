@@ -17,7 +17,7 @@ import type { SqlLike } from "./schema.js";
 import { syncPhysicalAlarm, type StorageLike } from "./alarm.js";
 import type { RoomRow } from "./schema.js";
 
-export type ScheduledKind = "state" | "forfeit" | "audio_cleanup" | "cleanup_retry";
+export type ScheduledKind = "state" | "forfeit" | "audio_cleanup" | "cleanup_retry" | "disconnect_forfeit";
 export type ScheduledStatus = "pending" | "deletion_pending" | "processed" | "failed";
 
 /** P1-1 R8 — the audio-cleanup intent a Stage-1 success hands to the

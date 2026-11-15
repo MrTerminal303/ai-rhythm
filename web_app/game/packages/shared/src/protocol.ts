@@ -348,6 +348,35 @@ const stateSelfSchema = z.strictObject({
   beatmapContentHash: z.string().nullable(),
 });
 
+// W5 T14 — the RESUME-only restore frame: the source-aware audio branch +
+// the compact checkpoint (spec §2.4 five-step). The plain first join sends
+// NONE of these — the `state_self` wire shape above is unchanged.
+const restoreSchema = z.strictObject({
+  type: z.literal("restore"),
+  playerId: z.string(),
+  audioSource: z.union([z.literal("pool"), z.literal("upload")]).nullable(),
+  poolAudioKey: z.string().nullable(),
+  audioIntentStatus: z.enum(["verified", "orphaned", "committed"]).nullable(),
+  pendingUpload: z
+    .strictObject({
+      uploadId: z.string(),
+      audioContentHash: z.string().nullable(),
+    })
+    .nullable(),
+  checkpoint: z
+    .strictObject({
+      roundId: z.string().nullable(),
+      entries: z.array(
+        z.strictObject({
+          noteId: z.number(),
+          kind: z.enum(["tap", "head", "tail"]),
+          state: z.enum(["live", "settled"]),
+          grade: z.enum(["perfect", "great", "good", "miss"]).nullable(),
+        }),
+      ),
+    }),
+});
+
 const startAtSchema = z.strictObject({
   type: z.literal("start_at"),
   serverTimeMs: z.number(),
@@ -457,11 +486,12 @@ const audioVerifyErrorSchema = z.strictObject({
   message: z.string(),
 });
 
-export { roundResultPlayerSchema, snapshotSchema, stateSelfSchema, roundResultSchema };
+export { roundResultPlayerSchema, snapshotSchema, stateSelfSchema, restoreSchema, roundResultSchema };
 
 export const serverMessageSchema = z.discriminatedUnion("type", [
   stateSchema,
   stateSelfSchema,
+  restoreSchema,
   startAtSchema,
   judgeAckSchema,
   oppJudgeSchema,

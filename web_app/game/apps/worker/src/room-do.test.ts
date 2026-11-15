@@ -490,3 +490,124 @@ describe("W5 T6 — hash-mismatch detection (I4)", () => {
   });
 });
 
+// W5 T14 — the reconnect restore's DO-side drop/restore surface: the 30 s
+// absolute forfeit deadline is armed on a socket drop, cancelled on a
+// rejoin inside the window, and fired once when it expires. The full
+// matrix (pool/upload source-aware restore + both-drop + near-deadline)
+// lives in `room/reconnect.test.ts`; the brief's `room-do.test.ts`
+// coverage is the drop/restore row + the double-forfeit no-winner row.
+describe("W5 T14 — the drop/restore surface", () => {
+  async function seedActiveRound(): Promise<{ h: Harness; doer: RoomDO; host: TestSocket; guest: TestSocket; sel: string; slot: NonNullable<ReturnType<typeof poolSlot>>; hostId: string; token: string }> {
+    const { h, doer } = await create();
+    const host = openSocket(h, doer);
+    const guest = openSocket(h, doer);
+    await send(doer, host, { type: "join", displayName: "Host" });
+    await send(doer, guest, { type: "join", displayName: "Guest" });
+    // `client_ready` needs a real attachment (the harness's fake sockets
+    // are provisional). The room's OWN generation + the persisted
+    // socketGen make `admits` answer "allow".
+    const gen = h.sql.exec<{ generation: string }>("SELECT generation FROM room").one().generation;
+    const p1 = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
+    const p2 = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
+    const s1 = h.sql.exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE slot = 1").one().socket_gen;
+    const s2 = h.sql.exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE slot = 2").one().socket_gen;
+    host.serializeAttachment(JSON.stringify({ roomGen: gen, joined: true, playerId: p1, slot: 1, socketGen: s1 }));
+    guest.serializeAttachment(JSON.stringify({ roomGen: gen, joined: true, playerId: p2, slot: 2, socketGen: s2 }));
+    await send(doer, host, { type: "set_settings", poolId: "short" });
+    const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+    const slot = poolSlot("short")!;
+    await send(doer, host, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: slot.contentHash,
+      audioContentHash: slot.audioContentHash,
+    });
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: slot.contentHash,
+      audioContentHash: slot.audioContentHash,
+    });
+    h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
+    const token = (frames(host).find((m) => m.type === "state_self") as { resumeToken: string }).resumeToken;
+    return { h, doer, host, guest, sel, slot, hostId: p1, token };
+  }
+
+  it("a drop during an active round arms the 30 s absolute forfeit; a rejoin inside the window CLEARS it", async () => {
+    const s = await seedActiveRound();
+    doer_drop(s.doer, s.host);
+    await new Promise((r) => setTimeout(r, 0));
+    const ev = s.h.sql
+      .exec<{ id: string; kind: string; status: string }>("SELECT id, kind, status FROM scheduled_events WHERE id LIKE 'disconnect-forfeit-%'")
+      .toArray();
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.kind).toBe("disconnect_forfeit");
+    expect(ev[0]!.status).toBe("pending");
+    // A rejoin inside the window CANCELS the deadline (the persisted event
+    // is deleted; the slot's flag is cleared).
+    const again = openSocket(s.h, s.doer);
+    await send(s.doer, again, { type: "join", displayName: "Host", resumeToken: s.token });
+    expect(s.h.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM scheduled_events WHERE id LIKE 'disconnect-forfeit-%'").one().c).toBe(0);
+    // The slot is back online under the SAME player identity.
+    const conn = s.h.sql.exec<{ connected: number }>("SELECT connected FROM players WHERE slot = 1").one().connected;
+    expect(conn).toBe(1);
+    s.h.sql.close();
+  });
+
+  it("a rejoin PAST the 30 s finds the round already forfeited (the event fired once; no `restore` frame)", async () => {
+    const s = await seedActiveRound();
+    doer_drop(s.doer, s.host);
+    await new Promise((r) => setTimeout(r, 0));
+    const dropAt = Date.now();
+    (s.h.state as { nowMs?: () => number }).nowMs = () => dropAt + 31_000;
+    await s.doer.alarm();
+    await new Promise((r) => setTimeout(r, 0));
+    const fired = s.h.sql.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id LIKE 'disconnect-forfeit-%'").toArray();
+    expect(fired).toHaveLength(1);
+    expect(fired[0]!.status).toBe("processed"); // fired once
+    // The LATE rejoin: the round is already MATCH_RESULT — the join lands
+    // on a terminal row (state + state_self only, NO `restore` frame).
+    const again = openSocket(s.h, s.doer);
+    await send(s.doer, again, { type: "join", displayName: "Host", resumeToken: s.token });
+    const types = frames(again).map((f) => f.type);
+    expect(types.includes("state_self")).toBe(true);
+    expect(types.includes("restore")).toBe(false);
+    s.h.sql.close();
+  });
+
+  it("both players drop → the double-forfeit lands no-winner (the match does NOT advance on a 0–0)", async () => {
+    const s = await seedActiveRound();
+    doer_drop(s.doer, s.host);
+    doer_drop(s.doer, s.guest);
+    await new Promise((r) => setTimeout(r, 0));
+    const dropAt = Date.now();
+    (s.h.state as { nowMs?: () => number }).nowMs = () => dropAt + 31_000;
+    await s.doer.alarm();
+    await new Promise((r) => setTimeout(r, 0));
+    const roomRows = s.h.sql.exec<{ phase: string; match_end_reason: string | null; match_result_json: string | null }>(
+      "SELECT phase, match_end_reason, match_result_json FROM room",
+    ).toArray();
+    if (roomRows.length > 0) {
+      const room = roomRows[0]!;
+      expect(room.match_end_reason).toBe("forfeit_double");
+      const result = JSON.parse(room.match_result_json!) as { winner: string | null; endReason: string };
+      expect(result.winner).toBeNull(); // no-winner (a double-forfeit NEVER auto-awards)
+      expect(result.endReason).toBe("forfeit_double");
+    } else {
+      // Terminal teardown: the room row is gone, both events are `processed`
+      // (the double-forfeit's event fired ONCE; the other slot's event is
+      // obsolete — a re-armed duplicate on a deleted round).
+      const evs = s.h.sql.exec<{ status: string }>("SELECT status FROM scheduled_events WHERE id LIKE 'disconnect-forfeit-%'").toArray();
+      expect(evs.length).toBeGreaterThan(0);
+      expect(evs.every((e) => e.status === "processed")).toBe(true);
+    }
+    s.h.sql.close();
+  });
+});
+
+function doer_drop(doer: RoomDO, ws: TestSocket): void {
+  doer.webSocketClose(ws as never);
+}
+

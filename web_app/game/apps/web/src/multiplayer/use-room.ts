@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { MatchFormat, PickSelectionInput, PoolId } from "@airhythm/shared";
-import type { RoomSnapshot, UploadIntentResult, DownloadUrlResult } from "./connection.js";
+import type { RoomSnapshot, UploadIntentResult, DownloadUrlResult, RestoreMsg } from "./connection.js";
 import type { UploadOutcome } from "./audio-transfer.js";
 
 // ---------------------------------------------------------------------------
@@ -24,6 +24,10 @@ export type UseRoom = RoomSnapshot & {
   player2Wins: number;
   matchId: string | null;
   clientReadyCount: 0 | 1 | 2;
+  /** W5 T14 — the source-aware restore slice (the RESUME path only; a first
+   *  join returns `null`). The /play page's re-anchor reads it via the
+   *  store's `getRestore()` (the EMPTY stand-in returns `null`). */
+  getRestore(): RestoreMsg | null;
   ready(): void;
   pick(poolId: PoolId): void;
   setReady(): void;
@@ -84,6 +88,10 @@ export interface UseRoomStore {
   getSnapshot(): RoomSnapshot | null;
   join(code: string): void;
   remainingMs(): number | null;
+  // W5 T14 — the source-aware restore slice (the RESUME path only; a first
+  // join returns `null`). The /play page's re-anchor reads it via the
+  // store's `getRestore()` (the EMPTY stand-in returns `null`).
+  getRestore(): RestoreMsg | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -120,6 +128,7 @@ const EMPTY: UseRoom = {
   audioAcked() {},
   progress() {},
   clientReady() {},
+  getRestore: () => null, // the EMPTY has no socket — the first-join's own shape
   requestUploadIntent: async () => {
     throw new Error("no room connection");
   },
@@ -181,6 +190,10 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   );
   const requestUploadIntent = useCallback((ext: "mp3" | "webm") => store.requestUploadIntent(ext), [store]);
   const requestDownloadUrl = useCallback((selectionId: string) => store.requestDownloadUrl(selectionId), [store]);
+  // W5 T14 — the source-aware restore slice (the /play page's re-anchor reads
+  // it; the EMPTY stand-in's `getRestore` returns `null` — the first-join's
+  // own shape, no `restore` frame was ever received).
+  const getRestore = useCallback(() => store.getRestore(), [store]);
   // W5 T12 — the match-terminal / lifecycle senders.
   const forfeitMatch = useCallback(() => store.forfeitMatch(), [store]);
   const leaveRoom = useCallback(() => store.leaveRoom(), [store]);
@@ -201,11 +214,12 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       clientReady,
       requestUploadIntent,
       requestDownloadUrl,
+      getRestore,
       // W5 T12 — the match-terminal / lifecycle senders.
       forfeitMatch,
       leaveRoom,
       requestRematch,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, forfeitMatch, leaveRoom, requestRematch],
+    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, forfeitMatch, leaveRoom, requestRematch],
   );
 }

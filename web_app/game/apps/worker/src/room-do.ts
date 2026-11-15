@@ -42,7 +42,7 @@ import {
 } from "./room/reconcile.js";
 import { syncPhysicalAlarm } from "./room/alarm.js";
 import { onVisibility, visibilityForfeitDue } from "./room/visibility.js";
-import { armDisconnectForfeit, cancelDisconnectForfeit, buildCheckpoint } from "./room/reconnect.js";
+import { armDisconnectForfeit, cancelDisconnectForfeit, buildRestoreBundle } from "./room/reconnect.js";
 import { deleteObject as storageDeleteObject } from "./supabase-storage.js";
 import { audioCleanupApply } from "./room/audio-cleanup.js";
 import {
@@ -627,36 +627,28 @@ export class RoomDO extends DurableObject<unknown> {
         // check is on the room row (the resume's own read).
         const curPhase = sql.exec<{ phase: string }>("SELECT phase FROM room WHERE code = ?", this.code()).one().phase;
         const terminal = curPhase === "MATCH_RESULT" || curPhase === "EXPIRED";
-        let audioIntentStatus: "verified" | "orphaned" | "committed" | null = null;
-        let pendingUpload: { uploadId: string; audioContentHash: string | null } | null = null;
-        if (sel !== null && sel.audioSource === "upload") {
-          const intent = getAudioIntent(sql, sel.uploadId);
-          const st = intent?.status;
-          if (st === "verified" || st === "orphaned" || st === "committed") audioIntentStatus = st;
-        } else if (sel === null) {
-          const pendingRows = sql
-            .exec<{ upload_id: string; verified_sha256: string | null }>(
-              "SELECT upload_id, verified_sha256 FROM audio_intents WHERE room_id = ? AND player_id = ? AND status = 'open' ORDER BY created_ms LIMIT 1",
-              this.code(),
-              playerId,
-            )
-            .toArray();
-          if (pendingRows.length > 0) {
-            pendingUpload = { uploadId: pendingRows[0]!.upload_id, audioContentHash: pendingRows[0]!.verified_sha256 };
-          }
-        }
-        // The LATE rejoin (a terminal round) carries no `restore` — the
-        // checkpoint is the forfeited round's own state, never a replay.
+        // M1 fix: call buildRestoreBundle instead of duplicating its logic inline.
+        // The public state is the snapshot built by broadcastState (the join's
+        // committing transaction); the `self` slice + checkpoint come from the
+        // durable read. The caller's `publicState` is a placeholder here —
+        // `buildRestoreBundle` only reads the `self` slice + checkpoint, which
+        // is what the `restore` frame serializes.
         if (!terminal) {
+          const bundle = buildRestoreBundle(sql, {
+            row,
+            playerId,
+            resumeToken: tokenValue,
+            publicState: {},
+          });
           socket.send(
             JSON.stringify({
               type: "restore",
               playerId,
-              audioSource: sel === null ? null : sel.audioSource,
-              poolAudioKey: sel !== null && sel.audioSource === "pool" ? sel.poolAudioKey : null,
-              audioIntentStatus,
-              pendingUpload,
-              checkpoint: attempt !== null ? buildCheckpoint(sql, { roundId: attempt, playerId }) : null,
+              audioSource: bundle.self.audioSource,
+              poolAudioKey: bundle.self.poolAudioKey,
+              audioIntentStatus: bundle.self.audioIntentStatus,
+              pendingUpload: bundle.self.pendingUpload,
+              checkpoint: bundle.checkpoint.roundId !== null ? bundle.checkpoint : null,
             }),
           );
         }

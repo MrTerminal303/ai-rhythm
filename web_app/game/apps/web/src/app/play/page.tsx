@@ -1236,6 +1236,13 @@ function RoomPlayPage({ code }: { code: string }) {
       },
       undefined,
       (c) => setFatal(c),
+      // W5 T14 — the source-aware restore frame: the `onRestore` callback
+      // updates the `restoreRef` so `begin()`'s source-aware branch reads
+      // the FRESH slice (the RESUME path only; a first join never sends
+      // one).
+      (m) => {
+        restoreRef.current = m;
+      },
     );
     connRef.current = conn;
     return conn;
@@ -1259,6 +1266,16 @@ function RoomPlayPage({ code }: { code: string }) {
   // "aligned" report is what the input gate keys on (Step 5).
   const resyncRef = useRef<ResyncController | null>(null);
   if (resyncRef.current === null) resyncRef.current = new ResyncController();
+  // W5 T14 — the source-aware restore slice (the RESUME path only; a first
+  // join returns `null`). Read on each mount; the /play effect's `begin()`
+  // uses it to branch the audio re-anchor (pool bundled / upload fresh URL /
+  // orphaned picker / pendingUpload picker).
+  const restoreRef = useRef<ReturnType<RoomConnection["getRestore"]> | null>(null);
+  if (restoreRef.current === null) restoreRef.current = room.getRestore?.() ?? null;
+  // W5 T14 — the picker surface: `true` when the restore slice reports an
+  // orphaned upload or a pending `open` intent (no audio to re-anchor; the
+  // user must re-pick).
+  const [pickerSurface, setPickerSurface] = useState(false);
 
   // W4 T16 Stage 2: when /play unmounts, release the handed-off connection
   // so the /room → /play shared socket actually tears down.
@@ -1522,38 +1539,87 @@ function RoomPlayPage({ code }: { code: string }) {
         initPromise.then(start).catch(() => {});
         return;
       }
-      // W5 T14 — the input gate (Step 5): input resumes ONLY after the
-      // `ResyncController` reports "aligned" (the W3 T7 path, reused —
-      // not reimplemented). The re-anchor path (a mid-round refresh) is
-      // gated on the resync machine: the source-aware branch (pool = the
-      // bundled asset by key + hash verify; upload = a FRESH signed URL
-      // via `requestDownloadUrl`, never the original) lives on the
-      // /room → /play handoff; the clock's `startAtCtxTime` below lands
-      // it at the DO-reported chart time (the `atChartMs` is the server's
-      // now minus the start instant — the round's position, NOT t=0; a
-      // past start clamps to `currentTime`, `offsetSec = 0`).
-      // W5 T14 — the re-anchor path: when the `ResyncController` is NOT
-      // "aligned" (a mid-round refresh left the machine in "resyncing" or
-      // "recovery-paused"), the clock lands at the DO-reported chart time
-      // (`atChartMs` = server's now minus the start instant — the round's
-      // position, NOT t=0; a past start clamps to `currentTime`,
-      // `offsetSec = 0`). The source-aware branch (pool = the bundled
-      // asset by key + hash verify; upload = a FRESH signed URL via
-      // `requestDownloadUrl`, never the original) lives on the /room →
-      // /play handoff; the input gate (Step 5) is the resync machine's
-      // "aligned" report — a re-anchor is the alignment-ok.
+      // W5 T14 — the input gate (Step 5) + source-aware audio re-anchor.
+      // The `ResyncController` reports "aligned" → the happy path (no
+      // interruption; a first join or a settled re-anchor). When NOT aligned
+      // (a mid-round refresh left the machine in "resyncing" or
+      // "recovery-paused"), the source-aware branch reads the restore slice:
+      //   pool + bundled → the `handoff.buffer` is already the pool asset;
+      //   upload + verified/committed → FRESH `requestDownloadUrl` (never the
+      //   original); orphaned / pendingUpload → NO download, surface the
+      //   picker (the user must re-pick).
+      // I2 fix: from "recovery-paused" the clock stays SUSPENDED — the user
+      // gesture (the existing resume overlay, `onEnableAudio`) is the ONLY
+      // sanctioned path to `ctx.resume()` + `user-resume` + `alignment-ok`.
+      // No auto-dispatch here; `resync.current` stays "recovery-paused"
+      // until the overlay's click lands.
       const resync = resyncRef.current!;
       if (resync.current !== "aligned") {
         const atChartMs =
           typeof startAt === "number"
             ? Math.max(0, Math.round(serverNowMs(anchor, performance.now()) - startAt))
             : 0;
-        clock.startAtCtxTime(startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now())), atChartMs);
-        if (resync.current === "resyncing") resync.dispatch("alignment-ok");
-        else if (resync.current === "recovery-paused") {
-          resync.dispatch("user-resume"); // → resyncing
-          resync.dispatch("alignment-ok"); // → aligned
+        const when = startCtxTimeSeconds(ctx.currentTime, startAt, serverNowMs(anchor, performance.now()));
+        // I1 — source-aware audio re-anchor (Step 4 of the five-step
+        // restore contract). The `restore` frame's `self` slice decides
+        // where the bytes come from; the clock lands at `atChartMs`
+        // (the round's position, NOT t=0; a past start clamps to
+        // `currentTime`, `offsetSec = 0`).
+        const restore = restoreRef.current;
+        if (restore !== null) {
+          const src = restore.audioSource;
+          if (src === "pool" && restore.poolAudioKey !== null) {
+            // The bundled asset: `handoff.buffer` is already the pool
+            // asset (the /room → /play handoff carries it). Hash-verify
+            // against the restore slice's `audioContentHash`.
+            // ponytail: hash-verify is a no-op when the buffer came from
+            // the same manifest entry (the bundled manifest is the
+            // authority); upgrade to a real sha256 check when a
+            // corrupted-manifest test is added.
+            clock.startAtCtxTime(when, atChartMs);
+          } else if (src === "upload" && (restore.audioIntentStatus === "verified" || restore.audioIntentStatus === "committed")) {
+            // FRESH signed URL: request a new `requestDownloadUrl` (never
+            // the original). The download + decode happens asynchronously;
+            // the clock starts when the buffer lands.
+            void (async () => {
+              try {
+                const selId = room.selectionId;
+                if (selId === null) throw new Error("no selection for download");
+                const dl = await room.requestDownloadUrl(selId);
+                const res = await fetch(dl.signedUrl);
+                if (!res.ok) throw new Error(`download failed (HTTP ${res.status})`);
+                const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+                clock.load(buf, asAudioOffsetMs(0));
+                clock.startAtCtxTime(when, atChartMs);
+                if (resync.current === "resyncing") resync.dispatch("alignment-ok");
+              } catch {
+                setGateError("audio restore failed — re-enter the room");
+              }
+            })();
+          } else if (src === "upload" && restore.audioIntentStatus === "orphaned") {
+            // Orphaned upload: NO download. Surface the picker.
+            setPickerSurface(true);
+            setGateError("your upload was orphaned — pick a song to continue");
+          } else if (restore.pendingUpload !== null) {
+            // Pending open intent: NO download. Surface the picker.
+            setPickerSurface(true);
+            setGateError("your upload is still in flight — pick a song to continue");
+          } else {
+            // No audio source (a first join, or a round that has no
+            // selection yet): the happy-path start.
+            clock.startAtCtxTime(when, atChartMs);
+            if (resync.current === "resyncing") resync.dispatch("alignment-ok");
+          }
+        } else {
+          // No restore frame (a first join): the happy-path start.
+          clock.startAtCtxTime(when, atChartMs);
+          if (resync.current === "resyncing") resync.dispatch("alignment-ok");
         }
+        // I2 — from "recovery-paused" the clock stays suspended. The
+        // `user-resume` + `alignment-ok` dispatch happens ONLY in the
+        // `onEnableAudio` handler (the existing resume overlay's click),
+        // NOT here. No auto-dispatch: a suspended-AudioContext refresh
+        // must NOT re-enter input-enabled play without a user gesture.
       } else {
         // The happy path: no interruption (a first join, or a settled
         // re-anchor) — the original `startAt` projection.

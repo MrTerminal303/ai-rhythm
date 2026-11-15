@@ -259,6 +259,7 @@ export function acquireRoomConnection(
   onMessage: (m: ServerMessage) => void,
   onStatus?: RoomConnectionOptions["onStatus"],
   onFatalError?: RoomConnectionOptions["onFatalError"],
+  onRestore?: RoomConnectionOptions["onRestore"],
 ): RoomConnection {
   if (handoffConn !== null && handoffConn.code === code) {
     const conn = handoffConn;
@@ -271,6 +272,7 @@ export function acquireRoomConnection(
     onMessage,
     onStatus: onStatus ?? (() => {}),
     ...(onFatalError !== undefined ? { onFatalError } : {}),
+    ...(onRestore !== undefined ? { onRestore } : {}),
   });
   return conn;
 }

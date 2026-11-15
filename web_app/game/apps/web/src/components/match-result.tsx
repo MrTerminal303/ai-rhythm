@@ -57,9 +57,9 @@ export function MatchResult(p: MatchResultProps): ReactElement {
 
   return (
     <Dialog open labelledBy="match-result-title" data-testid="match-result-overlay">
-      <p id="match-result-title" data-testid="match-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
+      <h2 id="match-result-title" data-testid="match-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
         Match result
-      </p>
+      </h2>
       <p data-testid="match-result-headline" style={{ color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: "1.5rem" }}>
         {headline}
       </p>

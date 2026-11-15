@@ -3,7 +3,8 @@
 // Back control, the living Background behind it. The contract under test:
 //   1. exactly one h1, and it carries the shell's title,
 //   2. exactly one Back control (present when backHref is set, absent otherwise),
-//   3. the shared Background field renders behind the content.
+//   3. the shell does NOT mount its own Background — T16's MenuBackground owns
+//      the ONE field, and a second opaque layer would paint over it (I-1).
 
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -55,12 +56,15 @@ describe("RouteShell — F-06", () => {
     expect(main!.contains(screen.getByText("body"))).toBe(true);
   });
 
-  it("the living Background field renders behind the shell", () => {
-    render(
+  it("does NOT mount a second Background (T16's MenuBackground owns the ONE field)", () => {
+    const { container } = render(
       <RouteShell title="Room" backHref="/">
         <p>body</p>
       </RouteShell>,
     );
-    expect(screen.getByTestId("background")).toBeTruthy();
+    // I-1: the shell renders no [data-testid="background"] — a second opaque
+    // .db-bg later in DOM order would cover the layout's field (and hide the
+    // `art` tile the layout alone resolves).
+    expect(container.querySelector('[data-testid="background"]')).toBeNull();
   });
 });

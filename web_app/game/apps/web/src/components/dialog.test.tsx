@@ -8,6 +8,7 @@
 //   6. Escape is PER-SCREEN and opt-in: `closeOnEscape` runs `onClose`; without it
 //      Escape does nothing (the lobby/pick screens define no Escape behaviour).
 
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Dialog } from "./dialog.js";
@@ -16,6 +17,9 @@ afterEach(() => cleanup());
 
 const HEADING = "Pause";
 
+// The a11y contract: `aria-labelledby` points at a HEADING (the brief's
+// contract), so the harness's title element is an h2 — the RouteShell owns the
+// single h1 on a route.
 function Harness({ closeOnEscape = false, onClose }: { closeOnEscape?: boolean; onClose?: () => void } = {}) {
   return (
     <div>
@@ -23,7 +27,7 @@ function Harness({ closeOnEscape = false, onClose }: { closeOnEscape?: boolean; 
         Open
       </button>
       <Dialog open labelledBy="dialog-title" closeOnEscape={closeOnEscape} onClose={onClose}>
-        <p id="dialog-title">{HEADING}</p>
+        <h2 id="dialog-title">{HEADING}</h2>
         <button type="button">First</button>
         <button type="button">Last</button>
       </Dialog>
@@ -63,7 +67,7 @@ describe("Dialog — P1-5 focus lifecycle", () => {
             Open
           </button>
           <Dialog open={open} labelledBy="dialog-title">
-            <p id="dialog-title">{HEADING}</p>
+            <h2 id="dialog-title">{HEADING}</h2>
             <button type="button">Only</button>
           </Dialog>
         </div>
@@ -83,7 +87,7 @@ describe("Dialog — P1-5 focus lifecycle", () => {
   it("when the dialog has no focusable control, focus lands on the dialog panel itself", async () => {
     render(
       <Dialog open labelledBy="dialog-title">
-        <p id="dialog-title">{HEADING}</p>
+        <h2 id="dialog-title">{HEADING}</h2>
         <p>Read-only copy.</p>
       </Dialog>,
     );
@@ -101,25 +105,69 @@ describe("Dialog — a11y shell (M-03)", () => {
     expect(screen.getByRole("dialog", { name: HEADING })).toBeTruthy();
   });
 
-  it("marks the page backdrop inert while open and removes it on close", async () => {
+  it("inerts the panel's PARENT — the page wrapper the panel overlays — while open, and clears it on close", async () => {
+    // The C1 contract: the inert element must be the panel's SIBLING (or, when
+    // the panel is the wrapper's only child, its PARENT — the element that owns
+    // the page's interactive surface), NEVER the panel itself or a node that
+    // contains the panel. In a route the Dialog is a direct child of the page's
+    // `<main>`, so the panel's parent is that wrapper; inerting it makes every
+    // other control on the page unreachable while the panel (the wrapper's
+    // child, NOT the inert node) stays focusable.
     function Harness({ open }: { open: boolean }) {
       return (
-        <div data-testid="host">
-          <button type="button" data-testid="trigger">
-            Open
-          </button>
-          <Dialog open={open} labelledBy="dialog-title">
-            <p id="dialog-title">{HEADING}</p>
-          </Dialog>
+        <div data-testid="page">
+          <main data-testid="host">
+            <button type="button" data-testid="trigger">
+              Open
+            </button>
+            <Dialog open={open} labelledBy="dialog-title">
+              <h2 id="dialog-title">{HEADING}</h2>
+            </Dialog>
+          </main>
         </div>
       );
     }
     const { rerender } = render(<Harness open />);
     const host = screen.getByTestId("host");
     await waitFor(() => expect(host.hasAttribute("inert")).toBe(true));
+    expect(screen.getByTestId("page").hasAttribute("inert")).toBe(false); // the page itself is not inert
 
     rerender(<Harness open={false} />);
     await waitFor(() => expect(host.hasAttribute("inert")).toBe(false));
+  });
+
+  it("honours `inertHost`: the named SIBLING goes inert, the panel's ancestors stay clear", async () => {
+    // The C1 fix's core assertion. jsdom does not implement inert semantics, so
+    // the DOM relationship is the contract: the panel must sit OUTSIDE the inert
+    // node — a panel inside an inert subtree is unfocusable/non-interactive per
+    // WHATWG/MDN and the focus-in above would no-op.
+    // The host node is captured through a callback ref on the first mount, then
+    // the open render passes it as `inertHost` — the named SIBLING.
+    function Harness({ open, hostEl }: { open: boolean; hostEl?: HTMLElement }) {
+      return (
+        <div data-testid="page">
+          <div data-testid="host">
+            <button type="button" data-testid="outside">
+              Outside
+            </button>
+          </div>
+          <Dialog open={open} labelledBy="dialog-title" inertHost={hostEl}>
+            <h2 id="dialog-title">{HEADING}</h2>
+            <button type="button">Inside</button>
+          </Dialog>
+        </div>
+      );
+    }
+    const { rerender } = render(<Harness open={false} />);
+    const hostNode = screen.getByTestId("host");
+    rerender(<Harness open hostEl={hostNode} />);
+    const host = screen.getByTestId("host");
+    await waitFor(() => expect(host.hasAttribute("inert")).toBe(true));
+    const inside = screen.getByRole("button", { name: "Inside" });
+    // the panel's OWN ancestors must be clear — only the named sibling is inert
+    expect(inside.closest("[inert]")).toBeNull();
+    fireEvent.click(inside);
+    expect(document.activeElement?.textContent).toBe("Inside");
   });
 });
 
@@ -150,7 +198,7 @@ describe("Dialog — Escape is PER-SCREEN and opt-in", () => {
           Open
         </button>
         <Dialog open={false} labelledBy="dialog-title" closeOnEscape onClose={onClose}>
-          <p id="dialog-title">{HEADING}</p>
+          <h2 id="dialog-title">{HEADING}</h2>
           <button type="button">First</button>
         </Dialog>
       </div>,

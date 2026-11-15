@@ -13,9 +13,6 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Background } from "./background.js";
-import { getSetting } from "../settings/settings.js";
-import { normalizeBackgroundRule } from "../settings/background-rule.js";
 
 export interface RouteShellProps {
   /** The screen's title — the one h1. */
@@ -27,27 +24,24 @@ export interface RouteShellProps {
 }
 
 export function RouteShell(p: RouteShellProps): React.JSX.Element {
-  // MY background rule (D42) — the living field behind the shell. The layout
-  // also mounts one globally; this shell owns the rule read so a route that
-  // renders outside the layout mount still carries the field (and the rule is
-  // read once, at mount, matching the T16 MenuBackground discipline).
-  const rule = normalizeBackgroundRule(getSetting("backgroundRule"));
+  // The living Background is NOT rendered here: T16's MenuBackground mounts it
+  // ONCE in layout.tsx behind every route. A second <Background> here would be
+  // a later-in-DOM opaque `.db-bg` (background: var(--bg)) painted over the
+  // layout's copy — for `style: "art"` the art tile the layout mounts would be
+  // covered by this one's plain field.
   return (
-    <>
-      <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
-      <main className="relative z-[1] mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-6 p-6">
-        <h1 className="text-4xl font-semibold tracking-tight">{p.title}</h1>
-        <div className="flex w-full flex-col items-center gap-6">{p.children}</div>
-        {p.backHref !== undefined && (
-          <Link
-            href={p.backHref}
-            className="rounded-[10px] border px-6 py-3 text-sm transition-colors hover:border-[var(--you)]"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-          >
-            Back
-          </Link>
-        )}
-      </main>
-    </>
+    <main className="relative z-[1] mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-6 p-6">
+      <h1 className="text-4xl font-semibold tracking-tight">{p.title}</h1>
+      <div className="flex w-full flex-col items-center gap-6">{p.children}</div>
+      {p.backHref !== undefined && (
+        <Link
+          href={p.backHref}
+          className="rounded-[10px] border px-6 py-3 text-sm transition-colors hover:border-[var(--you)] hover:text-[var(--text)]"
+          style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+        >
+          Back
+        </Link>
+      )}
+    </main>
   );
 }

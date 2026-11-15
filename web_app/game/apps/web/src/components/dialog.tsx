@@ -15,13 +15,21 @@
 // M-07: the panel is OPAQUE (--bg), never a translucent wash over the playfield
 // — text always sits on a solid surface.
 //
-// Inert: set imperatively on the panel's PARENT (the page host), NOT on the
-// panel's siblings — the host is the inert owner and the panel (its child)
-// stays interactive. A React re-render cannot clear an imperatively-set
-// attribute, so the clear must also be imperative, on the open→false render
-// (the render effect runs against the host that is still in the document).
+// Inert (M-03): `inert` makes a whole SUBTREE unfocusable and non-interactive
+// (WHATWG/MDN), so the inert element must be a SIBLING of the panel, never an
+// ancestor of it — the panel must stay focusable, because the focus-in below
+// depends on it. The `host` prop names that sibling: the element in the
+// panel's own parent that carries the page's interactive surface (the play
+// page's canvas + HUD, the trigger button). The Dialog inerts `host` itself,
+// and the panel — `host`'s sibling — stays live. A screen that renders the
+// Dialog as the page wrapper's only child omits `host`; the fallback inerts the
+// panel's PARENT (the wrapper), which is a sibling of whatever else the page
+// renders there — the same relationship. Both the set and the clear are
+// imperative: a React re-render cannot clear an imperatively-set attribute, so
+// the clear runs on the open→false render — `hostRef` survives the panel's
+// detach because the Dialog component itself never unmounts.
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 export const TOP_FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -37,23 +45,24 @@ export interface DialogProps {
   /** An overlay's own test id — forwarded onto the panel so a screen keeps its
    *  stable hook (`pause-overlay`, `round-result-overlay`, …). */
   "data-testid"?: string;
+  /** Forwarded onto the panel (`style`) — the RoundResult fade (D37) rides on
+   *  the panel itself, over the Dialog's own opaque background. */
+  style?: CSSProperties;
+  /** M-03: the element to `inert` while the dialog is open — the page's own
+   *  container (a sibling of the panel, carrying the canvas/HUD/controls),
+   *  never the panel itself. The play page passes its canvas+HUD wrapper; a
+   *  screen that renders the Dialog as the page wrapper's only child omits it
+   *  and the Dialog falls back to inerting the panel's PARENT. */
+  inertHost?: HTMLElement;
   children: ReactNode;
-}
-
-function markHostInert(panel: HTMLElement | null, inert: boolean): void {
-  // The host is the panel's PARENT. When the panel is null (the closed render)
-  // the caller passes the host directly — the ref persists across the render.
-  const host = panel === null ? null : panel.parentElement;
-  if (host === null) return;
-  if (inert) host.setAttribute("inert", "");
-  else host.removeAttribute("inert");
 }
 
 export function Dialog(p: DialogProps): React.JSX.Element {
   const panelRef = useRef<HTMLDivElement>(null);
-  // The panel's PARENT, captured at the last open render — the inert host
-  // survives the panel's detach on the open→false render, and that is where
-  // the clear runs (the focus effect's cleanup runs after the detach).
+  // The panel's PARENT, captured at the last open render — the element the
+  // FALLBACK inert path targets (the `inertHost` prop names a different one).
+  // It survives the panel's detach on the open→false render, which is where the
+  // clear runs (the focus effect's cleanup runs after the detach).
   const hostRef = useRef<HTMLElement | null>(null);
   // What held focus when the dialog opened — the close path returns to it.
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -83,20 +92,20 @@ export function Dialog(p: DialogProps): React.JSX.Element {
     };
   }, [p.open]);
 
-  // The inert mark: set on open, cleared on the open→false RENDER (not the
-  // effect cleanup — the cleanup runs after the render that detached the panel
-  // and its parent is already stale).
+  // The inert mark (M-03): set on open, cleared on the open→false RENDER (not
+  // the effect cleanup — the cleanup runs after the render that detached the
+  // panel). `hostRef` lives through the open→false render (the component does
+  // not unmount), so the element is still addressable even though the panel is
+  // detached.
   useEffect(() => {
-    if (p.open) {
-      markHostInert(panelRef.current, true);
-      return;
-    }
-    // The host is the panel's parent captured at the open render. `hostRef`
-    // lives through the open→false render (the component does not unmount), so
-    // the host is still addressable even though the panel is detached.
-    const host = hostRef.current;
-    if (host !== null) host.removeAttribute("inert");
-  });
+    // The `inertHost` prop is the panel's SIBLING backdrop (see the header);
+    // with no prop the panel's PARENT is the wrapper the page lives in.
+    const host = p.open ? panelRef.current?.parentElement : hostRef.current;
+    const inertTarget = p.inertHost ?? host ?? null;
+    if (inertTarget === null) return;
+    if (p.open) inertTarget.setAttribute("inert", "");
+    else inertTarget.removeAttribute("inert");
+  }, [p.open, p.inertHost]);
 
   // The Tab trap + the per-screen Escape handler: keyed on `open` +
   // `closeOnEscape` (the callback is read through the ref at event time).
@@ -142,7 +151,7 @@ export function Dialog(p: DialogProps): React.JSX.Element {
       data-dialog=""
       data-testid={p["data-testid"]}
       className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 outline-none"
-      style={{ background: "var(--bg)", color: "var(--text)" }}
+      style={{ background: "var(--bg)", color: "var(--text)", ...(p.style ?? {}) }}
     >
       {p.children}
     </div>

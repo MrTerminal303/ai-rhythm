@@ -151,6 +151,10 @@ function PlayRoute() {
 
 function SoloPlayPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // M-03: the page's own `<main>` — the overlays' Dialog inerts it, so the
+  // canvas + HUD (inside the `<>`) go unreachable while the panel (a sibling
+  // of the `<>`, but a child of `<main>`'s content) stays interactive.
+  const mainRef = useRef<HTMLElement>(null);
   const storeRef = useRef<SnapshotStore | null>(null);
   if (storeRef.current === null) storeRef.current = new SnapshotStore();
   const store = storeRef.current;
@@ -393,6 +397,11 @@ function SoloPlayPage() {
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
+        // W5 T17 fix round 1 (I-2): the mount-time init must match the
+        // startGame re-apply (and the room path) so an M-04 edit made between
+        // page load and the start click still lands.
+        dividers: getSetting("dividers"),
+        keyIndicators: getSetting("keyIndicators"),
         onContextLost: () => {
           // only a RUNNING game pauses; loss while paused/recovering/completed is renderer-internal
           // (phaseMachineRef is read-only here — the machine owns transitions; enterPause guards)
@@ -965,7 +974,7 @@ function SoloPlayPage() {
 
   const router = useRouter();
   return (
-    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main ref={mainRef} className="fixed inset-0" style={{ background: "var(--bg)" }}>
       {graphicsUnsupported ? (
         <UnsupportedDevice onLeave={() => router.push("/library")} />
       ) : (
@@ -980,7 +989,7 @@ function SoloPlayPage() {
           data-testid="pause-button"
           aria-label="Pause"
           onClick={pauseGame}
-          className="absolute left-4 top-4 flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border"
+          className="absolute left-4 top-4 flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border transition-colors hover:border-[var(--you)]"
           style={{ borderColor: "var(--line)", background: "var(--surface)" }}
         >
           <span aria-hidden className="flex gap-[3px]">
@@ -1026,14 +1035,14 @@ function SoloPlayPage() {
         </div>
       )}
       {!libraryError && phase === "completed" && (
-        <Dialog open labelledBy="results-title" data-testid="results-overlay">
-          <p
+        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={mainRef.current ?? undefined}>
+          <h2
             id="results-title"
             data-testid="results-title"
             style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}
           >
             Run complete
-          </p>
+          </h2>
           <p data-testid="results-score" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
             Score {snapshot?.score ?? 0}
           </p>
@@ -1073,15 +1082,15 @@ function SoloPlayPage() {
         </Dialog>
       )}
       {!libraryError && phase === "context-lost" && (
-        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay">
-          <p
+        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay" inertHost={mainRef.current ?? undefined}>
+          <h2
             id="context-lost-message"
             role="alert"
             data-testid="context-lost-message"
             style={{ color: "var(--text)", fontFamily: "var(--font-mono)", textAlign: "center" }}
           >
             Graphics context lost
-          </p>
+          </h2>
           <p style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", textAlign: "center" }}>
             Click to resume once the graphics context is restored.
           </p>
@@ -1103,6 +1112,7 @@ function SoloPlayPage() {
       {!libraryError && phase !== "playing" && phase !== "completed" && phase !== "context-lost" && (
         <Dialog
           open
+          inertHost={mainRef.current ?? undefined}
           labelledBy={
             phase === "paused" ? "pause-title" : phase === "recovering" ? "recovering-title" : "start-title"
           }
@@ -1113,28 +1123,28 @@ function SoloPlayPage() {
           onClose={phase === "paused" ? resumeGame : undefined}
         >
           {phase === "loading" && (
-            <p id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</p>
+            <h2 id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</h2>
           )}
           {(phase === "idle" || (phase === "countdown" && !resuming)) && (
-            <p id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Ready</p>
+            <h2 id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Ready</h2>
           )}
           {phase === "countdown" && (
-            <p
+            <h2
               id="start-title"
               data-testid="countdown"
               style={{ color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: "4rem", lineHeight: 1 }}
             >
               {countdown}
-            </p>
+            </h2>
           )}
           {(phase === "paused" || phase === "recovering") && (
             <>
-              <p
+              <h2
                 id={phase === "recovering" ? "recovering-title" : "pause-title"}
                 style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}
               >
                 {phase === "recovering" ? "Recovering" : "Paused"}
-              </p>
+              </h2>
               <button
                 type="button"
                 onClick={resumeGame}
@@ -1217,6 +1227,10 @@ function roomDisplayName(): string {
  *    `opp_judge`/`opp_miss` flashes (chart-time domain, cosmetic only).
  */
 function RoomPlayPage({ code }: { code: string }) {
+  // M-03: the room page's own `<main>` — the room's overlays (RoundResult /
+  // MatchResult) inert it, so the playfield goes unreachable while the panel
+  // stays interactive (the same relationship the solo page passes).
+  const mainRef = useRef<HTMLElement>(null);
   // E2E depth seam: `?e2eRoomSelection=<id>&e2eRoomPool=<poolId>` stands in for the DO's
   // `state`/`start_at` delivery, which no page fixture can produce (there is no local DO server).
   // Honoured ONLY when the debug/e2e build flag is on — a production build ignores it entirely
@@ -1436,6 +1450,11 @@ function RoomPlayPage({ code }: { code: string }) {
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
+        // W5 T17 fix round 1 (I-2): the room path was the ONLY init that did
+        // not carry the M-04 toggles — the 2-player playfield ignored the
+        // /settings lane dividers + key indicators entirely.
+        dividers: getSetting("dividers"),
+        keyIndicators: getSetting("keyIndicators"),
       },
     }).then((r) => {
       if (cancelled) { r.dispose(); return; }
@@ -1826,7 +1845,7 @@ function RoomPlayPage({ code }: { code: string }) {
   const router = useRouter();
 
   return (
-    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main ref={mainRef} className="fixed inset-0" style={{ background: "var(--bg)" }}>
       {/* W5 T16 (D42) — the in-match field. NOT the living menù field: the
           gameplay background is a separate, quieter layer (§3.3). Each pane
           renders from the SENDER's OWN rule (P1-2) — the sender's rule is
@@ -1907,6 +1926,10 @@ function RoomPlayPage({ code }: { code: string }) {
       )}
       {matchResultFrame === null && roundResult !== null && room.round !== null && (
         <RoundResult
+          // W5 T17 fix round 1 (C1): name the playfield's own wrapper as the
+          // inert target — the room's Dialog overlays the same `<>` the solo
+          // overlays use, so the shared M-03 contract needs the same sibling.
+          inertHost={mainRef.current ?? undefined}
           roundId={roundResult.roundId}
           winner={roundResult.winner}
           forfeitBy={roundResult.forfeitBy}

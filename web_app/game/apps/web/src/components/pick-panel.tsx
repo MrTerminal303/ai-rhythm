@@ -60,9 +60,9 @@ export function PickPanel(p: PickPanelProps) {
       // opponent drives, so the room behind is inert for this player too.
       <Dialog open labelledBy="pick-watcher-title" data-testid="pick-panel">
         <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
-          <p id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
+          <h2 id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
             Player is choosing…
-          </p>
+          </h2>
           <div
             data-testid="pick-watcher-progress"
             aria-label="Player is choosing"
@@ -105,9 +105,9 @@ export function PickPanel(p: PickPanelProps) {
     <Dialog open labelledBy="pick-title" data-testid="pick-panel">
     <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
       {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
-      <p id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
-        {p.mySlot === null ? "Player is choosing…" : "Pick a track"}
-      </p>
+      <h2 id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
+        Pick a track
+      </h2>
       <div role="tablist" aria-label="Pick a track" className="flex gap-1">
         {TABS.map((t) => (
           <button

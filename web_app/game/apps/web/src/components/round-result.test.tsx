@@ -91,3 +91,26 @@ describe("RoundResult 4 s countdown (presentation only)", () => {
     expect(screen.getByTestId("round-result-countdown").textContent).toContain("3s");
   });
 });
+
+describe("RoundResult D37 3 s fade (client-side presentation window)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
+
+  it("the panel is opaque and interactive at frame arrival, faded + inert after the 3 s window", () => {
+    render(<RoundResult {...BASE} remainingMs={4000} />);
+    const panel = screen.getByRole("dialog") as HTMLElement;
+    expect(panel.style.opacity).toBe("1"); // not faded yet — opaque, interactive
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    // The D37 fade: the panel goes transparent AND non-interactive over 3 s
+    // (the T15 `round_result`-arrival presentation window).
+    expect(panel.style.opacity).toBe("0");
+    expect(panel.style.pointerEvents).toBe("none");
+    // the transition reads the 3 s constant
+    expect(panel.style.transition).toContain("3s");
+  });
+});

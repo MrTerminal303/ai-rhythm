@@ -47,6 +47,8 @@ describe("MatchResult a11y + headline", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog.getAttribute("aria-labelledby")).toBe("match-result-title");
     expect(screen.getByTestId("match-result-headline").textContent).toContain("Ada wins 3–1");
+    // the T17 fix: aria-labelledby names the panel from a HEADING, not a <p>
+    expect(screen.getByRole("heading", { name: "Match result" })).toBeTruthy();
   });
 
   it("a DRAW headline when winner is null", () => {

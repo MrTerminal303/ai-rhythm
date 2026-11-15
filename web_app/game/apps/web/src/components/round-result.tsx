@@ -11,9 +11,10 @@
 // per-round forfeit state lives on the `match_result` frame's
 // `rounds[].forfeitedSlots` (the MatchResult overlay), not here.
 //
-// T17 will swap the `role="dialog"` shell for the shared dialog wrapper;
-// until then the a11y contract is the inline `role="dialog"` +
-// `aria-labelledby` (the W3 song-end results screen's shell, F-05).
+// T17 swapped the inline `role="dialog"` shell for the shared Dialog wrapper
+// (focus-in/trap/restore, inert backdrop, opaque panel — M-03 + M-07 + P1-5);
+// the 3 s fade below is the D37-recorded client-side presentation window and
+// composes with the opaque panel.
 
 import { useEffect, useState, type ReactElement } from "react";
 import { Dialog } from "./dialog.js";
@@ -41,7 +42,15 @@ export interface RoundResultProps {
    *  (presentation only — the server owns the advance). */
   remainingMs: number;
   slotNames: { p1: string; p2: string };
+  /** M-03: the playfield wrapper to `inert` while this overlay is open (the
+   *  Dialog's `inertHost`) — the room page passes its own `<main>`. */
+  inertHost?: HTMLElement;
 }
+
+// D37 — the 3 s client-side fade: the round_result presentation window. Pure
+// presentation (the server has no fade obligation), restored by the T17 fix
+// round after the Dialog adoption dropped it.
+const FADE_MS = 3000;
 
 const JUDGE_LABEL = { perfect: "Perfect", great: "Great", good: "Good", miss: "Miss" } as const;
 
@@ -55,23 +64,29 @@ function playerFor(players: RoundResultPlayer[], index: 0 | 1): RoundResultPlaye
 /** The 4 s auto-advance countdown. PRESENTATION ONLY: it never advances the
  *  phase — the server's absolute `result_advance` alarm does. The client
  *  just renders the number from `remainingMs`. */
-function useAutoAdvanceCountdown(remainingMs: number): { seconds: number } {
+function useAutoAdvanceCountdown(remainingMs: number): { seconds: number; faded: boolean } {
   const [seconds, setSeconds] = useState(() => Math.max(1, Math.ceil(remainingMs / 1000)));
+  // D37's fade: false while the frame is inside the presentation window, true
+  // after FADE_MS — the overlay's own opacity transition reads it.
+  const [faded, setFaded] = useState(false);
   useEffect(() => {
     const t0 = performance.now();
+    setFaded(false);
     setSeconds(Math.max(0, Math.ceil(remainingMs / 1000)));
+    const fadeTimer = window.setTimeout(() => setFaded(true), FADE_MS);
     const tick = window.setInterval(() => {
       setSeconds(Math.max(0, Math.ceil((t0 + remainingMs - performance.now()) / 1000)));
     }, 250);
     return () => {
+      window.clearTimeout(fadeTimer);
       window.clearInterval(tick);
     };
   }, [remainingMs]);
-  return { seconds };
+  return { seconds, faded };
 }
 
 export function RoundResult(p: RoundResultProps): ReactElement {
-  const { seconds } = useAutoAdvanceCountdown(p.remainingMs);
+  const { seconds, faded } = useAutoAdvanceCountdown(p.remainingMs);
   const a = playerFor(p.players, 0);
   const b = playerFor(p.players, 1);
   // P1-14 — the double-forfeit round: winner="draw" + forfeitBy=null.
@@ -99,10 +114,18 @@ export function RoundResult(p: RoundResultProps): ReactElement {
   );
 
   return (
-    <Dialog open labelledBy="round-result-title" data-testid="round-result-overlay">
-      <p id="round-result-title" data-testid="round-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
+    // D37: the 3 s fade rides on the panel (the Dialog owns the opaque
+    // background) — after FADE_MS the panel is transparent AND non-interactive.
+    <Dialog
+      open
+      labelledBy="round-result-title"
+      data-testid="round-result-overlay"
+      inertHost={p.inertHost}
+      style={{ opacity: faded ? 0 : 1, transition: `opacity ${FADE_MS / 1000}s linear`, pointerEvents: "none" }}
+    >
+      <h2 id="round-result-title" data-testid="round-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
         Round result
-      </p>
+      </h2>
       <p data-testid="round-result-headline" style={{ color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: "1.5rem" }}>
         {headline}
       </p>

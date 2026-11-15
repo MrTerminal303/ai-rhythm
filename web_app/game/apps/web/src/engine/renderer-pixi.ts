@@ -73,6 +73,11 @@ export interface PixiRendererOptions {
   scrollSpeed?: number;
   downscroll?: boolean;
   visualOffsetMs?: number;
+  /** W5 T17 fix round 1 (I-2): the M-04 toggles reach the renderer through the
+   *  SAME options object every call site already passes (the mount-time init
+   *  and the room path now set them; the constructor resolves them). */
+  dividers?: boolean;
+  keyIndicators?: boolean;
   /** Effects tier; "off" renders the SAME geometry as "full" with filters at
    *  identity uniforms (C10 static-equivalent). Default "full". */
   effectsIntensity?: EffectsIntensity;
@@ -140,6 +145,10 @@ export class PixiRenderer implements Renderer {
     this.downscroll = opts.downscroll ?? false;
     this.visualOffsetMs = opts.visualOffsetMs ?? 0;
     this.effectsIntensity = opts.effectsIntensity ?? "full";
+    // W5 T17 (M-04): the mount-time init resolves the toggles (the constructor
+    // runs before the first syncLayout, so buildScene draws them correctly).
+    this.dividersVisible = opts.dividers ?? true;
+    this.keyIndicatorsVisible = opts.keyIndicators ?? true;
 
     this.app = new Application();
     // C4: autoStart:false — the Ticker never runs; render() below is the ONLY draw path.

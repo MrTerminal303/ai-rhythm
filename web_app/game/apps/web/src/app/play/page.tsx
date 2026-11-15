@@ -38,6 +38,7 @@ import type { NoteState, Renderer } from "../../engine/types.js";
 import { RoundResult, type RoundResultFrame } from "../../components/round-result.js";
 import { MatchResult, type MatchResultFrame } from "../../components/match-result.js";
 import { Background } from "../../components/background.js";
+import { Dialog } from "../../components/dialog.js";
 import { normalizeBackgroundRule } from "../../settings/background-rule.js";
 import { computeProbeEntry, type InputProbeEntry } from "./input-probe.js";
 import { makeE2ERoomStore, E2E_START_DELAY_MS } from "./e2e-room-fixture.js";
@@ -114,6 +115,8 @@ declare global {
       // W3 T22 (B5): the presentation opts the renderer actually resolved — the committed
       // e2e asserts /settings values reach the playfield through this readback, not a screenshot
       appliedPresentation(): { scrollSpeed: number; downscroll: boolean; visualOffsetMs: number };
+      // W5 T17 (M-04): the lane dividers / key indicators the renderer resolved.
+      appliedVisual(): { dividers: boolean; keyIndicators: boolean };
       // W3 T26 (spec §7 journeys 1–4): RMS of the signal AT THE MASTER GAIN, pre-DAC.
       // FLOAT samples are already centred on 0 (getByteTimeDomainData centres near 128, so a
       // byte-domain mean reads ~128 even for silence — review P0). Silence reads ~0.
@@ -551,6 +554,13 @@ function SoloPlayPage() {
           const px = r as import("../../engine/renderer-pixi.js").PixiRenderer;
           return { scrollSpeed: px.appliedPresentation.scrollSpeed, downscroll: px.appliedPresentation.downscroll, visualOffsetMs: px.appliedPresentation.visualOffsetMs };
         },
+        // W5 T17 (M-04): the lane dividers / key indicators the renderer
+        // resolved — the page's own readback of what is actually on screen.
+        appliedVisual: () => {
+          const r = rendererRefLocal.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
+          if (r === null) return { dividers: true, keyIndicators: true };
+          return { dividers: r.appliedPresentation.dividers, keyIndicators: r.appliedPresentation.keyIndicators };
+        },
       };
     }
     const onResize = () => rendererRefLocal.current?.resize?.();
@@ -703,7 +713,7 @@ function SoloPlayPage() {
       // to the mount-time renderer; volumes shape the audio graph built just below; and the
       // keybind map is resolved once and shared by judging, held-lane tracking and the
       // input-latency probe (they must agree on what counts as a lane key).
-      const presentation = { intensity: "full" as const, scrollSpeed: getSetting("scrollSpeed"), downscroll: getSetting("downscroll"), visualOffsetMs: getSetting("visualOffsetMs") };
+      const presentation = { intensity: "full" as const, scrollSpeed: getSetting("scrollSpeed"), downscroll: getSetting("downscroll"), visualOffsetMs: getSetting("visualOffsetMs"), dividers: getSetting("dividers"), keyIndicators: getSetting("keyIndicators") };
       renderer.setPresentation?.(presentation);
       const volumes = {
         master: getSetting("masterVolume"),
@@ -1016,12 +1026,9 @@ function SoloPlayPage() {
         </div>
       )}
       {!libraryError && phase === "completed" && (
-        <div
-          className="absolute inset-0 flex flex-col items-center justify-center gap-4"
-          style={{ background: "var(--bg)" }}
-          data-testid="results-overlay"
-        >
+        <Dialog open labelledBy="results-title" data-testid="results-overlay">
           <p
+            id="results-title"
             data-testid="results-title"
             style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}
           >
@@ -1063,15 +1070,12 @@ function SoloPlayPage() {
           >
             Back to library
           </Link>
-        </div>
+        </Dialog>
       )}
       {!libraryError && phase === "context-lost" && (
-        <div
-          className="absolute inset-0 flex flex-col items-center justify-center gap-4"
-          style={{ background: "var(--bg)" }}
-          data-testid="context-lost-overlay"
-        >
+        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay">
           <p
+            id="context-lost-message"
             role="alert"
             data-testid="context-lost-message"
             style={{ color: "var(--text)", fontFamily: "var(--font-mono)", textAlign: "center" }}
@@ -1094,21 +1098,29 @@ function SoloPlayPage() {
           >
             Resume
           </button>
-        </div>
+        </Dialog>
       )}
       {!libraryError && phase !== "playing" && phase !== "completed" && phase !== "context-lost" && (
-        <div
-          className="absolute inset-0 flex flex-col items-center justify-center gap-4"
-          style={{ background: "var(--bg)" }}
+        <Dialog
+          open
+          labelledBy={
+            phase === "paused" ? "pause-title" : phase === "recovering" ? "recovering-title" : "start-title"
+          }
           data-testid={
             phase === "paused" ? "pause-overlay" : phase === "recovering" ? "recovering-overlay" : "start-overlay"
           }
+          closeOnEscape={phase === "paused"}
+          onClose={phase === "paused" ? resumeGame : undefined}
         >
           {phase === "loading" && (
-            <p style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</p>
+            <p id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</p>
+          )}
+          {(phase === "idle" || (phase === "countdown" && !resuming)) && (
+            <p id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Ready</p>
           )}
           {phase === "countdown" && (
             <p
+              id="start-title"
               data-testid="countdown"
               style={{ color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: "4rem", lineHeight: 1 }}
             >
@@ -1116,20 +1128,28 @@ function SoloPlayPage() {
             </p>
           )}
           {(phase === "paused" || phase === "recovering") && (
-            <button
-              type="button"
-              onClick={resumeGame}
-              data-testid={phase === "recovering" ? "recovering-resume-button" : undefined}
-              className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
-              style={{
-                borderColor: "var(--line)",
-                background: "var(--surface)",
-                color: "var(--text)",
-                fontFamily: "var(--font-mono)",
-              }}
-            >
-              {phase === "recovering" ? "Recovering — click to resume" : "Paused — click to resume"}
-            </button>
+            <>
+              <p
+                id={phase === "recovering" ? "recovering-title" : "pause-title"}
+                style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}
+              >
+                {phase === "recovering" ? "Recovering" : "Paused"}
+              </p>
+              <button
+                type="button"
+                onClick={resumeGame}
+                data-testid={phase === "recovering" ? "recovering-resume-button" : undefined}
+                className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
+                style={{
+                  borderColor: "var(--line)",
+                  background: "var(--surface)",
+                  color: "var(--text)",
+                  fontFamily: "var(--font-mono)",
+                }}
+              >
+                {phase === "recovering" ? "Recovering — click to resume" : "Paused — click to resume"}
+              </button>
+            </>
           )}
           {startError && (
             <p
@@ -1158,7 +1178,7 @@ function SoloPlayPage() {
               Click to start
             </button>
           )}
-        </div>
+        </Dialog>
       )}
       </>
       )}

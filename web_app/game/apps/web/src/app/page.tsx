@@ -1,10 +1,10 @@
 import { GAME_NAME } from "@airhythm/shared";
 import Link from "next/link";
+import { RouteShell } from "../components/route-shell.js";
 
 export default function Landing() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-6">
-      <h1 className="text-4xl font-semibold tracking-tight">{GAME_NAME}</h1>
+    <RouteShell title={GAME_NAME}>
       <Link
         href="/room"
         data-testid="landing-room"
@@ -59,6 +59,6 @@ export default function Landing() {
       <p className="text-sm" style={{ color: "var(--text-dim)" }}>
         4-key rhythm game — D F J K
       </p>
-    </main>
+    </RouteShell>
   );
 }

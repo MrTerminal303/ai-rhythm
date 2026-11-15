@@ -12,18 +12,19 @@ import {
   getSetting,
   setSetting,
   validateKeybinds,
+  type DefaultSettings,
   type Keybinds,
 } from "../../settings/settings.js";
 import { normalizeBackgroundRule, type BackgroundRule } from "../../settings/background-rule.js";
-import { Background } from "../../components/background.js";
+import { RouteShell } from "../../components/route-shell.js";
 import { saveCalibration } from "../../calibration-store.js";
 import { isAuthenticated, syncSettingsNow } from "../../auth/auth.js";
 
 const LANE_LABELS = ["Lane 1", "Lane 2", "Lane 3", "Lane 4"];
 
 export default function SettingsPage() {
-  /** the seven synced keys, read from the store — one definition for initial state and re-read */
-  const readAll = () => ({
+  /** the synced keys, read from the store — one definition for initial state and re-read */
+  const readAll = (): DefaultSettings => ({
     masterVolume: getSetting("masterVolume"),
     musicVolume: getSetting("musicVolume"),
     sfxVolume: getSetting("sfxVolume"),
@@ -33,6 +34,8 @@ export default function SettingsPage() {
     visualOffsetMs: getSetting("visualOffsetMs"),
     keybinds: getSetting("keybinds"),
     backgroundRule: normalizeBackgroundRule(getSetting("backgroundRule")),
+    dividers: getSetting("dividers"),
+    keyIndicators: getSetting("keyIndicators"),
   });
   const [settings, setSettings] = useState(readAll);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export default function SettingsPage() {
   const [syncing, setSyncing] = useState(false);
 
   /** every control writes its own envelope immediately — the local-first contract */
-  const write = <K extends keyof typeof settings>(key: K, value: (typeof settings)[K]): void => {
+  const write = <K extends keyof DefaultSettings>(key: K, value: DefaultSettings[K]): void => {
     setSetting(key, value);
     setSettings((cur) => ({ ...cur, [key]: value }));
   };
@@ -83,10 +86,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-6">
-      {/* W5 T16 (D42) — /settings previews the background rule it edits. */}
-      <Background style={settings.backgroundRule.style} dim={settings.backgroundRule.dim} motion={settings.backgroundRule.motion} />
-      <h1 className="text-4xl font-semibold tracking-tight">Settings</h1>
+    <RouteShell title="Settings" backHref="/">
 
       <section className="flex flex-col items-center gap-3" aria-label="Audio">
         <h2 className="text-lg">Audio</h2>
@@ -265,6 +265,30 @@ export default function SettingsPage() {
         </p>
       </section>
 
+      {/* W5 T17 (M-04) — the playfield's near-field read. Both toggles reach the
+          renderer through PresentationSettings (C10: presentation only). */}
+      <section className="flex flex-col items-center gap-3" aria-label="Playfield">
+        <h2 className="text-lg">Playfield</h2>
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            data-testid="setting-dividers"
+            checked={settings.dividers}
+            onChange={(e) => write("dividers", e.target.checked)}
+          />
+          Lane dividers
+        </label>
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            data-testid="setting-keyIndicators"
+            checked={settings.keyIndicators}
+            onChange={(e) => write("keyIndicators", e.target.checked)}
+          />
+          Key indicators
+        </label>
+      </section>
+
       <section className="flex flex-col items-center gap-3" aria-label="Sync">
         <h2 className="text-lg">Cloud</h2>
         <p data-testid="settings-account-state" className="text-sm" style={{ color: "var(--text-dim)" }}>
@@ -296,9 +320,6 @@ export default function SettingsPage() {
         </Link>
       </section>
 
-      <Link href="/" className="text-sm" style={{ color: "var(--text-dim)" }}>
-        Back
-      </Link>
-    </main>
+    </RouteShell>
   );
 }

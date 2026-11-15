@@ -7,6 +7,7 @@ import { importChartWithAudio, sha256Hex, type AudioMeta } from "../../library/d
 import { canonicalizeGeneratedChart } from "./generate-boundary.js";
 import { decideGenerateUi, GENERATE_TIMEOUT_MS, GENERATOR_ID, type GenerateUiDecision } from "./generate-q10.js";
 import { runFluxV1 } from "./generate-run.js";
+import { RouteShell } from "../../components/route-shell.js";
 
 type ImportWarning = { code: string; message: string };
 
@@ -383,9 +384,7 @@ export default function ImportPage() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col gap-4 p-8">
-      <h1 className="text-3xl font-semibold tracking-tight">Import</h1>
-
+    <RouteShell title="Import" backHref="/">
       <label className="flex flex-col gap-1 text-sm" style={{ color: "var(--text-dim)" }}>
         Audio file (.mp3 / .ogg / .wav / .m4a / .webm, ≤ 10 MB, ≤ 6:00)
         <input
@@ -393,7 +392,8 @@ export default function ImportPage() {
           accept={AUDIO_EXTENSIONS.join(",")}
           onChange={(e) => void onAudioChange(e)}
           data-testid="import-audio-input"
-          style={{ color: "var(--text)" }}
+          className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+          style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--surface)" }}
         />
       </label>
       <label className="flex flex-col gap-1 text-sm" style={{ color: "var(--text-dim)" }}>
@@ -403,7 +403,8 @@ export default function ImportPage() {
           accept=".osu,.osz"
           onChange={(e) => void onChartChange(e)}
           data-testid="import-file-input"
-          style={{ color: "var(--text)" }}
+          className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+          style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--surface)" }}
         />
       </label>
 
@@ -581,13 +582,6 @@ export default function ImportPage() {
         </div>
       )}
 
-      <Link
-        href="/"
-        className="w-fit rounded-[10px] border px-6 py-3 text-sm"
-        style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-      >
-        Back
-      </Link>
-    </main>
+    </RouteShell>
   );
 }

@@ -39,9 +39,9 @@ import { RoomConnection, handOffRoomConnection, acquireRoomConnection } from "..
 import { workerHttpOrigin } from "../../multiplayer/worker-origin.js";
 import { storeAudioHandoff } from "../../multiplayer/audio-handoff.js";
 import { TerminalNotice } from "../../components/terminal-notice.js";
-import { Background } from "../../components/background.js";
 import { getSetting } from "../../settings/settings.js";
 import { normalizeBackgroundRule } from "../../settings/background-rule.js";
+import { RouteShell } from "../../components/route-shell.js";
 import { PickPanel } from "../../components/pick-panel.js";
 import { MatchScore } from "../../components/match-score.js";
 import { uploadSelectionAudio } from "../../multiplayer/audio-transfer.js";
@@ -392,8 +392,8 @@ export default function RoomPage() {
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
   // W5 T16 (D42) — MY menù background rule (the lobby is the single-player
-  // menu context; the in-match panes carry their OWN rules).
-  const lobbyRule = normalizeBackgroundRule(getSetting("backgroundRule"));
+  // menu context; the in-match panes carry their OWN rules). Now read through
+  // the shell; the `lobbyRule` local is gone (the shell owns the rule).
   // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the
   // upload-audio path's claim in flight (the upload-audio pick routes through
   // pickSelection + progress("upload", 100), never selectedPoolId).
@@ -403,23 +403,11 @@ export default function RoomPage() {
   const slot2 = players.find((p) => p.slot === 2) ?? null;
 
   return (
-    <main
-      data-testid="room-screen"
-      className="flex min-h-screen flex-col items-center justify-center gap-6 p-6"
-      style={{ background: "var(--bg)", color: "var(--text)" }}
-    >
-      {/* W5 T16 (D42) — the room lobby's background. The lobby uses MY rule
-          (the single-player menu context); the in-match panes use their own. */}
-      <Background
-        style={lobbyRule.style}
-        dim={lobbyRule.dim}
-        motion={lobbyRule.motion}
-      />
+    <RouteShell title="Room" backHref="/">
       {/* W4 T16 Stage 1B hydration marker: a hidden sentinel rendered by React
        *  after the client component has mounted and handlers are attached.
        *  Test-only, gated behind NEXT_PUBLIC_E2E — production renders nothing. */}
       {process.env.NEXT_PUBLIC_E2E === "1" && <span data-testid="room-hydrated" hidden />}
-      <h1 className="text-3xl font-semibold tracking-tight">Room</h1>
 
       {/* W5 T2 — terminal state: a fatal code replaces the whole lobby.
           ONE control (Leave room), copy exact per code. */}
@@ -620,6 +608,6 @@ export default function RoomPage() {
       )}
       </>
       )}
-    </main>
+    </RouteShell>
   );
 }

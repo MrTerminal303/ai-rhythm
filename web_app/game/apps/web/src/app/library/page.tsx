@@ -6,12 +6,13 @@
 // verifyAudio=true): missing/corrupt audio bytes flip the row to "damaged" so the
 // unplayable badge renders from the hash-verified state, never a manual markDamaged
 // (review P0). Play links use T15's ?libraryChartId= scheme — never ?chart=.
+//
+// W5 T17 (F-06): the page renders inside the shared RouteShell — one h1, vertical
+// centering, ONE Back control. The living Background comes from the shell.
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { deleteChart, importChartWithAudio, listCharts, type ChartRecord, type AudioMeta } from "../../library/db.js";
-import { Background } from "../../components/background.js";
-import { getSetting } from "../../settings/settings.js";
-import { normalizeBackgroundRule } from "../../settings/background-rule.js";
+import { RouteShell } from "../../components/route-shell.js";
 
 // W3 T19 (B2) E2E seam — same NEXT_PUBLIC_E2E gate as the calibrate page's __calibrateTest
 // and the play page's __w2 hook (inlined at build; the Playwright webServer sets it, prod
@@ -36,10 +37,6 @@ export default function LibraryPage() {
   useEffect(() => {
     void listCharts().then(setRows);
   }, []);
-  // W5 T16 (D42) — MY menù background rule (the single-player menu context).
-  // The song-aware `art` variant only resolves the BUNDLED pool's keys, so a
-  // user-imported song never feeds it (W11 cosmetics are a separate feature).
-  const rule = normalizeBackgroundRule(getSetting("backgroundRule"));
   // E2E seam — stable importChartWithAudio reference, registered once per mount.
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_E2E === "1") {
@@ -60,58 +57,48 @@ export default function LibraryPage() {
     setRows(await listCharts());
   };
 
-  if (rows === null) {
-    return (
-      <>
-        <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
-        <main data-testid="library-list">
-          <p style={{ color: "var(--text-dim)" }}>Loading…</p>
-        </main>
-      </>
-    );
-  }
-
-  if (rows.length === 0) {
-    return (
-      <>
-        <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
-        <main>
+  return (
+    <RouteShell title="Library" backHref="/">
+      {rows === null && <p style={{ color: "var(--text-dim)" }}>Loading…</p>}
+      {rows !== null && rows.length === 0 && (
+        <>
           <p data-testid="library-empty">No songs yet.</p>
           <Link href="/import">Import a song</Link>
-        </main>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <Background style={rule.style} dim={rule.dim} motion={rule.motion} />
-      <main data-testid="library-list">
-      {rows.map((r) => {
-        const unplayable = r.state === "damaged";
-        return (
-          <div key={r.chartId} data-testid="library-row">
-            <span>{r.title}</span>
-            <span>{r.difficulty}</span>
-            <span>{r.nps.toFixed(1)} NPS</span>
-            <span>{r.noteCount} notes</span>
-            {unplayable && <span data-testid="unplayable-badge">unplayable</span>}
-            <Link
-              href={`/play?libraryChartId=${r.chartId}`}
-              aria-disabled={unplayable || undefined}
-              onClick={(e) => {
-                if (unplayable) e.preventDefault();
-              }}
-            >
-              Play
-            </Link>
-            <button type="button" onClick={() => void remove(r.chartId)}>
-              Delete
-            </button>
-          </div>
-        );
-      })}
-    </main>
-    </>
+        </>
+      )}
+      {rows !== null && rows.length > 0 && (
+        <div data-testid="library-list" className="flex w-full max-w-xl flex-col gap-2">
+          {rows.map((r) => {
+            const unplayable = r.state === "damaged";
+            return (
+              <div
+                key={r.chartId}
+                data-testid="library-row"
+                className="flex items-center gap-4 rounded-[10px] border px-4 py-3 text-sm"
+                style={{ borderColor: "var(--line)", background: "var(--surface)" }}
+              >
+                <span>{r.title}</span>
+                <span>{r.difficulty}</span>
+                <span>{r.nps.toFixed(1)} NPS</span>
+                <span>{r.noteCount} notes</span>
+                {unplayable && <span data-testid="unplayable-badge">unplayable</span>}
+                <Link
+                  href={`/play?libraryChartId=${r.chartId}`}
+                  aria-disabled={unplayable || undefined}
+                  onClick={(e) => {
+                    if (unplayable) e.preventDefault();
+                  }}
+                >
+                  Play
+                </Link>
+                <button type="button" onClick={() => void remove(r.chartId)}>
+                  Delete
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </RouteShell>
   );
 }

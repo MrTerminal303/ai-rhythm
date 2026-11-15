@@ -115,6 +115,9 @@ export class PixiRenderer implements Renderer {
   private hitLineY!: number;
   private dividersVisible = true;
   private laneAlpha = 1;
+  // W5 T17 (M-04): the key-cap indicators under the receptors are Graphics,
+  // drawn in syncLayout alongside the lane body.
+  private keyIndicatorsVisible = true;
   private disposed = false;
   private contextLost = false;
   private contextLostEventFired = false; // once-only guard (mirrors WebGLRenderer A7)
@@ -242,6 +245,8 @@ export class PixiRenderer implements Renderer {
     // renderer honours are the effects tier + dividers/lane-cover visuals.
     if (p.dividers !== undefined) this.dividersVisible = p.dividers;
     if (p.laneCover !== undefined) this.laneAlpha = p.laneCover;
+    // W5 T17 (M-04): the key-indicator toggle.
+    if (p.keyIndicators !== undefined) this.keyIndicatorsVisible = p.keyIndicators;
     // The W3 T22 shape: scrollSpeed/downscroll/visualOffsetMs are presentation-only.
     if (p.scrollSpeed !== undefined) this.scrollPxPerMs = p.scrollSpeed;
     if (p.downscroll !== undefined) this.downscroll = p.downscroll;
@@ -348,8 +353,14 @@ export class PixiRenderer implements Renderer {
   private _panesDrawnLastFrame = 0;
   get lastDrawnChartTimeMs(): number | null { return this.lastChartTimeMs; }
   /** The presentation opts the renderer actually resolved (the page's __w2 readback). */
-  get appliedPresentation(): { scrollSpeed: number; downscroll: boolean; visualOffsetMs: number } {
-    return { scrollSpeed: this.scrollPxPerMs, downscroll: this.downscroll, visualOffsetMs: this.visualOffsetMs };
+  get appliedPresentation(): { scrollSpeed: number; downscroll: boolean; visualOffsetMs: number; dividers: boolean; keyIndicators: boolean } {
+    return {
+      scrollSpeed: this.scrollPxPerMs,
+      downscroll: this.downscroll,
+      visualOffsetMs: this.visualOffsetMs,
+      dividers: this.dividersVisible,
+      keyIndicators: this.keyIndicatorsVisible,
+    };
   }
   /** A7 parity test seam: whether the GL context is currently lost. */
   get contextIsLost(): boolean { return this.contextLost; }
@@ -410,6 +421,21 @@ export class PixiRenderer implements Renderer {
       g.clear();
       g.rect(x0 + i * laneW, 0, laneW, height).fill({ alpha: 0.06 * this.laneAlpha, color: 0xffffff });
       if (i < 3 && this.dividersVisible) g.rect(x0 + (i + 1) * laneW - 1, 0, 2, height).fill({ color: 0xffffff, alpha: 0.25 });
+      // M-04: the key-cap indicator under each receptor — the lane's key
+      // letter, drawn as a rounded cap on the hit line. The letter glyphs are
+      // HUD territory (ui/hud.tsx renders the strip); this is the near-field
+      // read: a cap whose FILL tracks the lane's active state is not available
+      // here (the renderer has no input state), so the cap is a static marker.
+      if (this.keyIndicatorsVisible) {
+        const capW = Math.min(28, laneW * 0.5);
+        const capH = 10;
+        const cx = x0 + i * laneW + (laneW - capW) / 2;
+        const capY = this.downscroll ? this.hitLineY + 4 : this.hitLineY - capH - 4;
+        // rect + fill (NOT roundRect — the shared Graphics stub implements
+        // rect/fill only; a round-corner cap is cosmetic and the stub must not
+        // be widened for it).
+        g.rect(cx, capY, capW, capH).fill({ color: 0xffffff, alpha: 0.35 });
+      }
     }
 
     // Hit line: the 2 px bar drawn WHOLE beyond the note's leading edge (W4 r2),

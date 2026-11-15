@@ -1042,8 +1042,8 @@ function SoloPlayPage() {
       )}
       </div>
       {/* M-03: interactive surface closed — every overlay Dialog below mounts as a
-          SIBLING of `playSurfaceRef`, so ineding that node (WHATWG §6.3.2) never
-          ineds the panel (a sibling, not a descendant). Panel's `absolute inset-0`
+          SIBLING of `playSurfaceRef`, so inerting that node (WHATWG §6.3.2)
+          never inerts the panel (a sibling, not a descendant). Panel's `absolute inset-0`
           resolves against `<main>` (its nearest positioned ancestor), not this
           wrapper. */}
       {!libraryError && phase === "completed" && (

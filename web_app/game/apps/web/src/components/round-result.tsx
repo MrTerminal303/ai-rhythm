@@ -43,7 +43,8 @@ export interface RoundResultProps {
   remainingMs: number;
   slotNames: { p1: string; p2: string };
   /** M-03: the playfield wrapper to `inert` while this overlay is open (the
-   *  Dialog's `inertHost`) — the room page passes its own `<main>`. */
+   *  Dialog's `inertHost`) — the room page passes its own `playSurfaceRef`
+   *  wrapper, never its own `<main>`. */
   inertHost?: HTMLElement;
 }
 

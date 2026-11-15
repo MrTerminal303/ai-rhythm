@@ -19,12 +19,12 @@ import {
 } from "../../auth/auth.js";
 
 const CARD = { borderColor: "var(--line)", background: "var(--surface)" } as const;
-// W5 T17 fix round 1 (M-5): the ring UTILITIES are painted by Tailwind's
-// preflight reset + utilities layer, which globals.css' bare `:focus-visible`
-// rule (a plain author-level rule, declared after the import) outranks — so
-// `outline-none` was losing to the global outline and the field got BOTH. The
-// global `:focus-visible` ring is the app's ONE ring (WCAG 2.4.7/2.4.11); the
-// field keeps no ring utility and no `outline-none`.
+// W5 T17 fix round 1 (M-5): Tailwind v4 puts utilities in `@layer utilities`;
+// the bare author-level `:focus-visible` rule in globals.css is unlayered, so
+// it beats every layer regardless of specificity. The ring utilities were
+// therefore losing — the field got BOTH outlines. The global ring is the app's
+// ONE ring (WCAG 2.4.7/2.4.11); FIELD_CLASS keeps no ring utility and no
+// `outline-none`.
 const FIELD_CLASS = "w-full rounded-[6px] border px-3 py-2 text-sm";
 
 export default function AuthPage() {

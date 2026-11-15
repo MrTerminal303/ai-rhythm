@@ -32,7 +32,8 @@ export interface PickPanelProps {
    *  shared progress bar the opponent sees). */
   uploading?: boolean;
   /** M-03: the playfield wrapper to `inert` while this overlay is open (the
-   *  Dialog's `inertHost`) — the room page passes its own playfield wrapper. */
+   *  Dialog's `inertHost`) — the room page passes its own `playSurfaceRef`
+   *  wrapper, never the raw `<main>`. */
   inertHost?: HTMLElement;
 }
 

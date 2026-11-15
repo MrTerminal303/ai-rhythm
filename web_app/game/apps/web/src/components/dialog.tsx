@@ -15,19 +15,21 @@
 // M-07: the panel is OPAQUE (--bg), never a translucent wash over the playfield
 // — text always sits on a solid surface.
 //
-// Inert (M-03): `inert` makes a whole SUBTREE unfocusable and non-interactive
-// (WHATWG/MDN), so the inert element must be a SIBLING of the panel, never an
-// ancestor of it — the panel must stay focusable, because the focus-in below
-// depends on it. The `host` prop names that sibling: the element in the
-// panel's own parent that carries the page's interactive surface (the play
-// page's canvas + HUD, the trigger button). The Dialog inerts `host` itself,
-// and the panel — `host`'s sibling — stays live. A screen that renders the
-// Dialog as the page wrapper's only child omits `host`; the fallback inerts the
-// panel's PARENT (the wrapper), which is a sibling of whatever else the page
-// renders there — the same relationship. Both the set and the clear are
-// imperative: a React re-render cannot clear an imperatively-set attribute, so
-// the clear runs on the open→false render — `hostRef` survives the panel's
-// detach because the Dialog component itself never unmounts.
+// Inert (M-03): `inert` makes a whole FLAT-TREE SUBTREE unfocusable and
+// non-interactive (WHATWG §6.3.2: "the element and all its flat tree
+// descendants are inert"; only a modal `<dialog>` element escapes — this panel
+// is not one), so the inert element must be the panel's SIBLING, never an
+// ancestor of the panel or the panel itself — the panel must stay focusable,
+// because the focus-in below depends on it. Callers pass `inertHost` naming
+// the element that carries the page's interactive surface (the play page's
+// canvas + HUD wrapper, the room lobby's wrapper) — an element BESIDE the
+// panel in the DOM, not one the panel is mounted in. The fallback (no prop)
+// inerts the panel's PARENT, which is only correct when the panel is a sibling
+// of the page surface — every call site in this app passes `inertHost`
+// explicitly. Both the set and the clear are imperative: a React re-render
+// cannot clear an imperatively-set attribute, so the clear runs on the
+// open→false render — `hostRef` survives the panel's detach because the Dialog
+// component itself never unmounts.
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
@@ -48,11 +50,12 @@ export interface DialogProps {
   /** Forwarded onto the panel (`style`) — the RoundResult fade (D37) rides on
    *  the panel itself, over the Dialog's own opaque background. */
   style?: CSSProperties;
-  /** M-03: the element to `inert` while the dialog is open — the page's own
-   *  container (a sibling of the panel, carrying the canvas/HUD/controls),
-   *  never the panel itself. The play page passes its canvas+HUD wrapper; a
-   *  screen that renders the Dialog as the page wrapper's only child omits it
-   *  and the Dialog falls back to inerting the panel's PARENT. */
+  /** M-03: the element to `inert` while the dialog is open — the page's
+   *  interactive surface (a SIBLING of the panel in the DOM, carrying the
+   *  canvas/HUD/controls), never an ancestor of the panel and never the panel
+   *  itself. Every call site in this app passes it explicitly; a screen that
+   *  renders the Dialog as the page wrapper's only child may omit it and the
+   *  Dialog falls back to inerting the panel's PARENT. */
   inertHost?: HTMLElement;
   children: ReactNode;
 }

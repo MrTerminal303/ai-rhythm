@@ -131,6 +131,10 @@ const NOTICE_TEXT =
 // render. Production never sets it, so the real store/display name are used.
 export default function RoomPage() {
   const router = useRouter();
+  // M-03 (fix round 2): the lobby's own surface wrapper — the PickPanel's
+  // Dialog inerts THIS node, a sibling of the panel, so the panel stays
+  // focusable (an ancestor of the panel would make it inert, WHATWG §6.3.2).
+  const lobbySurfaceRef = useRef<HTMLDivElement>(null);
   const hooks: RoomTestHooks = (typeof window === "undefined" ? undefined : window.__roomTestHooks) ?? roomTestHooks;
   const displayName = hooks.displayName ?? defaultDisplayName();
   // W5 T2 — a fatal connection error (room_full / hash_mismatch) is the
@@ -415,7 +419,13 @@ export default function RoomPage() {
         <TerminalNotice code={fatal} onLeave={() => router.push("/")} />
       ) : (
       <>
-      {/* The room code: visible in both the create/join form (the identity
+      {/* M-03: the lobby's interactive surface (the create/join form, the
+          slots, the scoreboard, the Ready button, the countdown). The
+          PickPanel's Dialog inerts THIS node — a SIBLING of its panel, so the
+          panel stays focusable (an ancestor of the panel would make it inert,
+          WHATWG §6.3.2). */}
+      <div ref={lobbySurfaceRef}>
+      {/* room code: visible in both the create/join form (the identity
           we just minted or entered) and the lobby. */}
       {roomCode !== null && (
         <div
@@ -521,28 +531,6 @@ export default function RoomPage() {
             </div>
           </section>
 
-          {/* W5 T11 — the turn-based picker. Three working tabs (Upload audio /
-               Upload beatmap / Pool) + the DISABLED YouTube tab (W10). The
-               picker slot is the SERVER's truth (snapshot.room.pickerSlot): the
-               panel renders when pickerSlot === mySlot, NOT when isHost — the
-               DO sets picker_slot by alternation in BO3/BO5, so a round-2 pick
-               by the non-host must still reach the picker. `onPick` carries the
-               UNTRUSTED browser input (PickSelectionInput) — never the canonical
-               Selection (P1-6 R29). */}
-          {(room.pickerSlot ?? 1) === (room.mySlot ?? 0) && (
-            <PickPanel
-              pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
-              mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
-              deadlineMs={room.pickDeadlineMs}
-              remainingMs={room.remainingMs()}
-              onPick={(sel) => room.pickSelection(sel)}
-              onProgress={(stage, pct) => room.progress(stage, pct)}
-              opponentProgress={null}
-              uploadedAudio={uploadClaim ? { uploadId: uploadClaim.uploadId, ext: uploadClaim.ext } : null}
-              uploading={uploadingAudio}
-            />
-          )}
-
           {/* The shared progress bar (the opponent's "Player is choosing…"
                view, T12): driven by the `progress` frames this connection
                relays, visible only while the pick/upload is in flight. */}
@@ -606,6 +594,31 @@ export default function RoomPage() {
           </p>
         </>
       )}
+      {/* W5 T11 — the turn-based picker. Three working tabs (Upload audio /
+           Upload beatmap / Pool) + the DISABLED YouTube tab (W10). The
+           picker slot is the SERVER's truth (snapshot.room.pickerSlot): the
+           panel renders when pickerSlot === mySlot, NOT when isHost — the
+           DO sets picker_slot by alternation in BO3/BO5, so a round-2 pick
+           by the non-host must still reach the picker. `onPick` carries the
+           UNTRUSTED browser input (PickSelectionInput) — never the canonical
+           Selection (P1-6 R29). It renders AFTER the lobby surface wrapper
+           closes: its Dialog panel is a SIBLING of the inert `lobbySurfaceRef`
+           node (M-03), never a descendant of it. */}
+      {(room.pickerSlot ?? 1) === (room.mySlot ?? 0) && (
+        <PickPanel
+          inertHost={lobbySurfaceRef.current ?? undefined}
+          pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
+          mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
+          deadlineMs={room.pickDeadlineMs}
+          remainingMs={room.remainingMs()}
+          onPick={(sel) => room.pickSelection(sel)}
+          onProgress={(stage, pct) => room.progress(stage, pct)}
+          opponentProgress={null}
+          uploadedAudio={uploadClaim ? { uploadId: uploadClaim.uploadId, ext: uploadClaim.ext } : null}
+          uploading={uploadingAudio}
+        />
+      )}
+      </div>
       </>
       )}
     </RouteShell>

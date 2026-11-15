@@ -31,6 +31,9 @@ export interface PickPanelProps {
   /** True while the Upload-audio tab's upload is in flight (drives the
    *  shared progress bar the opponent sees). */
   uploading?: boolean;
+  /** M-03: the playfield wrapper to `inert` while this overlay is open (the
+   *  Dialog's `inertHost`) — the room page passes its own playfield wrapper. */
+  inertHost?: HTMLElement;
 }
 
 type Tab = "pool" | "upload-audio" | "upload-beatmap";
@@ -58,7 +61,7 @@ export function PickPanel(p: PickPanelProps) {
     return (
       // The watcher view is the SAME Dialog (M-03): the picker is a modal the
       // opponent drives, so the room behind is inert for this player too.
-      <Dialog open labelledBy="pick-watcher-title" data-testid="pick-panel">
+      <Dialog open labelledBy="pick-watcher-title" data-testid="pick-panel" inertHost={p.inertHost}>
         <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
           <h2 id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
             Player is choosing…
@@ -102,7 +105,7 @@ export function PickPanel(p: PickPanelProps) {
     // W5 T17 (M-03/M-07) — the pick overlay is a Dialog: focus-in, the opaque
     // panel, and the rest of the room inert. Escape is NOT wired (the picker
     // has no Escape action — the deadline owns the exit).
-    <Dialog open labelledBy="pick-title" data-testid="pick-panel">
+    <Dialog open labelledBy="pick-title" data-testid="pick-panel" inertHost={p.inertHost}>
     <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
       {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
       <h2 id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>

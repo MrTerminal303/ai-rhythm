@@ -151,10 +151,12 @@ function PlayRoute() {
 
 function SoloPlayPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // M-03: the page's own `<main>` — the overlays' Dialog inerts it, so the
-  // canvas + HUD (inside the `<>`) go unreachable while the panel (a sibling
-  // of the `<>`, but a child of `<main>`'s content) stays interactive.
-  const mainRef = useRef<HTMLElement>(null);
+  // M-03 (fix round 2): the interactive surface — canvas + HUD + the pause
+  // control — wrapped so the overlays' Dialog has a SIBLING to inert. The
+  // Dialog panel mounts as a sibling of this wrapper, outside the inert
+  // subtree (inert on an ancestor would make the panel unfocusable, WHATWG
+  // §6.3.2).
+  const playSurfaceRef = useRef<HTMLDivElement>(null);
   const storeRef = useRef<SnapshotStore | null>(null);
   if (storeRef.current === null) storeRef.current = new SnapshotStore();
   const store = storeRef.current;
@@ -974,11 +976,15 @@ function SoloPlayPage() {
 
   const router = useRouter();
   return (
-    <main ref={mainRef} className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
       {graphicsUnsupported ? (
         <UnsupportedDevice onLeave={() => router.push("/library")} />
       ) : (
       <>
+      {/* M-03: the interactive surface. The overlays below (results /
+          context-lost / pause-start-recovering) are SIBLINGS of this wrapper,
+          so their Dialog inerts this node and the panel stays focusable. */}
+      <div ref={playSurfaceRef} className="absolute inset-0">
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
       <Hud snapshot={snapshot} activeLanes={activeLanes} />
       {/* F-04: visible pause control while playing — top-left, clear of the centered readouts
@@ -1034,8 +1040,14 @@ function SoloPlayPage() {
           </Link>
         </div>
       )}
+      </div>
+      {/* M-03: interactive surface closed — every overlay Dialog below mounts as a
+          SIBLING of `playSurfaceRef`, so ineding that node (WHATWG §6.3.2) never
+          ineds the panel (a sibling, not a descendant). Panel's `absolute inset-0`
+          resolves against `<main>` (its nearest positioned ancestor), not this
+          wrapper. */}
       {!libraryError && phase === "completed" && (
-        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={mainRef.current ?? undefined}>
+        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={playSurfaceRef.current ?? undefined}>
           <h2
             id="results-title"
             data-testid="results-title"
@@ -1082,7 +1094,7 @@ function SoloPlayPage() {
         </Dialog>
       )}
       {!libraryError && phase === "context-lost" && (
-        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay" inertHost={mainRef.current ?? undefined}>
+        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay" inertHost={playSurfaceRef.current ?? undefined}>
           <h2
             id="context-lost-message"
             role="alert"
@@ -1112,7 +1124,7 @@ function SoloPlayPage() {
       {!libraryError && phase !== "playing" && phase !== "completed" && phase !== "context-lost" && (
         <Dialog
           open
-          inertHost={mainRef.current ?? undefined}
+          inertHost={playSurfaceRef.current ?? undefined}
           labelledBy={
             phase === "paused" ? "pause-title" : phase === "recovering" ? "recovering-title" : "start-title"
           }
@@ -1227,10 +1239,11 @@ function roomDisplayName(): string {
  *    `opp_judge`/`opp_miss` flashes (chart-time domain, cosmetic only).
  */
 function RoomPlayPage({ code }: { code: string }) {
-  // M-03: the room page's own `<main>` — the room's overlays (RoundResult /
-  // MatchResult) inert it, so the playfield goes unreachable while the panel
-  // stays interactive (the same relationship the solo page passes).
-  const mainRef = useRef<HTMLElement>(null);
+  // M-03 (fix round 2): the interactive surface wrapper — the room's overlays
+  // (RoundResult / MatchResult) inert THIS node, a sibling of the panel, so the
+  // playfield goes unreachable while the panel stays focusable (the same
+  // relationship the solo page passes).
+  const playSurfaceRef = useRef<HTMLDivElement>(null);
   // E2E depth seam: `?e2eRoomSelection=<id>&e2eRoomPool=<poolId>` stands in for the DO's
   // `state`/`start_at` delivery, which no page fixture can produce (there is no local DO server).
   // Honoured ONLY when the debug/e2e build flag is on — a production build ignores it entirely
@@ -1845,7 +1858,7 @@ function RoomPlayPage({ code }: { code: string }) {
   const router = useRouter();
 
   return (
-    <main ref={mainRef} className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
       {/* W5 T16 (D42) — the in-match field. NOT the living menù field: the
           gameplay background is a separate, quieter layer (§3.3). Each pane
           renders from the SENDER's OWN rule (P1-2) — the sender's rule is
@@ -1856,8 +1869,6 @@ function RoomPlayPage({ code }: { code: string }) {
         motion={ownRule?.motion ?? false}
         songKey={ownRule?.style === "art" ? (room.round?.poolId === "taps" ? "file:w1-fixture" : "file:w4-short") : undefined}
       />
-      {/* W5 T2 — terminal state: a fatal code replaced the whole playfield.
-          ONE control (Leave room), copy exact per code. */}
       {graphicsUnsupported ? (
         <UnsupportedDevice onLeave={() => router.push("/library")} />
       ) : fatal !== null ? (
@@ -1866,7 +1877,12 @@ function RoomPlayPage({ code }: { code: string }) {
         </div>
       ) : (
       <>
+      {/* M-03: the interactive surface. The room overlays below (RoundResult /
+          MatchResult) are SIBLINGS of this wrapper, so their Dialog inerts this
+          node and the panel stays focusable. */}
+      <div ref={playSurfaceRef} className="absolute inset-0">
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
+      {/* (canvas + HUD live in the wrapper; the overlays render after it) */}
 
       {/* §6.2 two-pane HUD: opponent left (magenta `--opp`), you right (`--you`). Every number
           is the DO's ACKED value from `state` — never the local engine's. */}
@@ -1901,9 +1917,14 @@ function RoomPlayPage({ code }: { code: string }) {
           alarm advances the match). The match overlay is the `match_result`
           frame / the snapshot's persisted terminal result (the T12 re-join
           authority) with its two controls: Rematch (T12 `request_rematch`
-          → a FRESH match, phase → PICKING) and Leave (`leave_room`). */}
+          → a FRESH match, phase → PICKING) and Leave (`leave_room`).
+          M-03: the interactive surface wrapper closes right before these
+          overlays, so the round/match Dialog panels are SIBLINGS of the
+          `playSurfaceRef` node (never descendants) and stay focusable. */}
+      </div>
       {matchResultFrame !== null && (
         <MatchResult
+          inertHost={playSurfaceRef.current ?? undefined}
           matchId={matchResultFrame.matchId}
           format={matchResultFrame.format}
           winner={matchResultFrame.winner}
@@ -1926,10 +1947,7 @@ function RoomPlayPage({ code }: { code: string }) {
       )}
       {matchResultFrame === null && roundResult !== null && room.round !== null && (
         <RoundResult
-          // W5 T17 fix round 1 (C1): name the playfield's own wrapper as the
-          // inert target — the room's Dialog overlays the same `<>` the solo
-          // overlays use, so the shared M-03 contract needs the same sibling.
-          inertHost={mainRef.current ?? undefined}
+          inertHost={playSurfaceRef.current ?? undefined}
           roundId={roundResult.roundId}
           winner={roundResult.winner}
           forfeitBy={roundResult.forfeitBy}

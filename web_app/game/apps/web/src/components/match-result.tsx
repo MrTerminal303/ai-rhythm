@@ -40,6 +40,9 @@ export interface MatchResultProps {
   slotNames: { p1: string; p2: string };
   onRematch: () => void;
   onLeave: () => void;
+  /** M-03: the playfield wrapper to `inert` while this overlay is open (the
+   *  Dialog's `inertHost`) — the room page passes its own playfield wrapper. */
+  inertHost?: HTMLElement;
 }
 
 export function MatchResult(p: MatchResultProps): ReactElement {
@@ -56,7 +59,12 @@ export function MatchResult(p: MatchResultProps): ReactElement {
   };
 
   return (
-    <Dialog open labelledBy="match-result-title" data-testid="match-result-overlay">
+    <Dialog
+      open
+      labelledBy="match-result-title"
+      data-testid="match-result-overlay"
+      inertHost={p.inertHost}
+    >
       <h2 id="match-result-title" data-testid="match-result-title" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
         Match result
       </h2>

@@ -122,6 +122,8 @@ stays red by the D21 ruling; the NEW-failure check is satisfied because the stal
 D41 hardware ceiling (start-click under SwiftShader), not a regression introduced by T18 — T18's
 diff adds only the `keepPair` decision function + its unit test + the measurement spec; it does not
 touch the live game loop, the `ClockPairKeeper`, the audio clock, or the input handler.
+Breakdown of the 7 failed: 6× `w3-timing` (180 s start-click stall ×6) + 1× `w3-clock-invariant`
+A5 claim 2 (`test.slow`, 540 s) — all D41 dev-box start-click stall, not a T18 regression.
 
 **Spec outcome on this box:** `w5-clock-pair.spec.ts` PASSES as "ceiling recorded" (1 passed,
 ~2.7 s) — the spec's ceiling branch attaches the D43 triple as the `a1-clock-pair-ceiling` JSON

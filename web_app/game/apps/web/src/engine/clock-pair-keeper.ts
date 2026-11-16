@@ -62,6 +62,8 @@ export function keepPair(a: KeepPairArgs): ClockPair {
   if (previous === null) return next;
   const age = next.sampledAt - previous.sampledAt;
   if (age >= opts.maxPairAgeMs) return next;           // hard cap — the pair has aged out
+  // Note: the hard cap is already enforced by ClockPairKeeper.get(); this branch exists so
+  // the decision table stays self-contained when the live loop adopts keepPair directly.
   // The "re-sample before a judgement batch" lever: the caller invokes keepPair RIGHT
   // before a batch only when it wants to re-sample; a pair older than resampleBeforeBatchMs
   // is the re-sample trigger. A pair younger than that is kept (the batch is small enough

@@ -48,10 +48,12 @@ const KEYS = ["d", "f", "j", "k"] as const;
  *  not "stable between two frames" fast enough for a default-budget click. This is the
  *  documented D41 dev-box ceiling — a GPU box reaches "playing" well inside the budget.
  *
- *  60 s: the click + the playing-wait each get 60 s, so the worst-case combined wait is
- *  120 s, comfortably inside the 180 s test-level timeout (a GPU box resolves both in
- *  seconds; a ceiling box times the CLICK out at 60 s and the playing-wait never runs). */
-const START_BUDGET_MS = 60_000;
+ *  45 s: the click + the playing-wait each get 45 s, so the worst-case combined wait is
+ *  90 s, leaving 90 s of margin under the 180 s whole-test timeout in playwright.config.ts
+ *  (no per-test override). A GPU box resolves both in seconds; a ceiling box times the
+ *  CLICK out at 45 s and then the playing-wait runs its full 45 s — the remaining ~90 s
+ *  covers the ceiling branch's testInfo.attach + teardown. */
+const START_BUDGET_MS = 45_000;
 
 /** The pre-click page state — the evidence for the D43 ceiling record (which state the
  *  page was in when the start click could not reach "playing"). */

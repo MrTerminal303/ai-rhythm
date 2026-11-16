@@ -268,6 +268,15 @@ export function acquireRoomConnection(
   onRestore?: RoomConnectionOptions["onRestore"],
   backgroundRule?: BackgroundRule,
 ): RoomConnection {
+  // W5 T19 (item 5): if a second, DIFFERENT room code arrives in the same
+  // tab, the stale handoff must be closed before the new connection is
+  // built — two live sockets for two rooms would race the 8-pong sync and
+  // the DO's per-room state frames. Assumption: one room per tab; a code
+  // change is a deliberate re-entry, never a race with the old room.
+  if (handoffConn !== null && handoffConn.code !== code) {
+    handoffConn.close();
+    handoffConn = null;
+  }
   if (handoffConn !== null && handoffConn.code === code) {
     const conn = handoffConn;
     handoffConn = null;

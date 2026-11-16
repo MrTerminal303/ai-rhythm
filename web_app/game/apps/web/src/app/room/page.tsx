@@ -326,9 +326,16 @@ export default function RoomPage() {
 
     // 3. Re-read the CURRENT selection. If it moved while the decode was in
     //    flight, DISCARD — never store the handoff, never send client_ready
-    //    for the stale selection.
+    //    for the stale selection. W5 T19 (item 7): close the context on this
+    //    early return — the Ready click created it, and a second Ready click
+    //    would otherwise create a SECOND AudioContext (the re-entry the
+    //    W4 T16 Stage 1B comments warn about). The close is synchronous;
+    //    the handoff was never stored, so nothing else holds a reference.
     const nowSelection = roomRef.current.selectionId;
-    if (nowSelection !== currentSelection) return;
+    if (nowSelection !== currentSelection) {
+      void ctx.close().catch(() => {});
+      return;
+    }
 
     // 4. Store the handoff (module-scoped; /play reads it).
     storeAudioHandoff({

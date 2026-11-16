@@ -391,63 +391,6 @@ export async function twoContextShortRound(browser: Browser): Promise<TwoContext
       })
       .catch(() => "probe-failed");
 
-  const clickReadyUntilSlotReady = async (
-    p: Page,
-    slot: 1 | 2,
-    timeout = 180_000,
-  ): Promise<void> => {
-    let lastText = "";
-    let lastPoolId = "";
-    let inFlight = false; // one decode/commit at a time per page
-    await expect
-      .poll(
-        async () => {
-          // A fresh tick: drop the gate so this tick's click is the ONLY
-          // decode/commit in flight. Gating at the top of the tick means
-          // the PREVIOUS tick's decode (up to ~2 s) has been running
-          // during this 500 ms wait, and at most one decode overlaps
-          // the next.
-          inFlight = false;
-          if (onPlay(p)) return true; // the round already activated — the leave-lobby nav fired
-          const domReady = await slotReadyDom(p, slot);
-          if (domReady) return true;
-          const ready = p.getByTestId("room-ready");
-          const rc = await ready.count().catch(() => 0);
-          if (rc > 0) {
-            const poolId = await probePoolId(p);
-            const panels = await p
-              .getByTestId("room-slot")
-              .allInnerTexts()
-              .catch(() => []);
-            const text = panels.join(" / ");
-            if (text !== lastText || poolId !== lastPoolId) {
-              lastText = text;
-              lastPoolId = poolId;
-              readyLog.push(
-                "slot" + slot + " poolId=" + poolId + " dom=[" + text + "] pages=" + (onPlay(p) ? "onPlay" : "lobby"),
-              );
-            }
-            // The Ready click starts the page's in-flight audio DECODE
-            // (fetch + decodeAudioData, up to ~2 s), and the handler
-            // SILENTLY RETURNS without sending `client_ready` on the
-            // decode-failed path — the commit can be a silent drop: the
-            // DOM still says `not ready` and the lobby page has no
-            // error surface to read. Two overlapping decodes are bad
-            // (two unlocked contexts), so the retry is gated by
-            // `inFlight`: one click per poll tick.
-            if (await ready.isEnabled().catch(() => false)) {
-              inFlight = true;
-              await ready.click().catch(() => {});
-            }
-          }
-          await p.waitForTimeout(500);
-          return slotReadyDom(p, slot) || onPlay(p);
-        },
-        { timeout },
-      )
-      .toBe(true);
-  };
-
   /** The DO's `client_ready` commit for `slot`, read off the tracker's
    * own socket `state` frames (the wire truth): each `state` carries
    * every slot's `ready` flag. */

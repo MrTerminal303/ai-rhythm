@@ -1,4 +1,6 @@
 import { JUDGE_WINDOWS, type Grade } from "./constants.js";
+import type { PoolSlot } from "./multiplayer/pool.js";
+import { totalTargets } from "./multiplayer/pool.js";
 
 export function grade(dt: number): Grade {
   const absDt = Math.abs(dt);
@@ -6,6 +8,20 @@ export function grade(dt: number): Grade {
   if (absDt <= JUDGE_WINDOWS.great) return "great";
   if (absDt <= JUDGE_WINDOWS.good) return "good";
   return "miss";
+}
+
+/** W5 T19 (item 10) — the LIVE-snapshot accuracy for one player: the committed
+ *  `weights_sum` divided by the pool's target count (T10's own comment: "T10
+ *  derives accuracy from the committed aggregates"). Returns 0 when the pool
+ *  slot is unresolved (no `selected_pool_id` yet, or a content-hash key the
+ *  shared pool does not know) — the same guard `accuracyFraction` uses for a
+ *  zero denominator. This is the ONLY place the snapshot's `accuracy` field
+ *  is computed; the DO and the reconcile pass both call it. */
+export function playerAccuracy(weightsSum: number, slot: PoolSlot | undefined): number {
+  if (slot === undefined) return 0;
+  const targets = totalTargets(slot.chart);
+  if (targets === 0) return 0;
+  return weightsSum / targets;
 }
 
 /** Combo bonus multiplier — PLAN §7.3 "≤5%, documented in code". Tunable. maxCombo clamped to [0, totalTargets]. */

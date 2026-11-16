@@ -44,6 +44,8 @@ import {
   PREPARING_EXTENSION_MS,
   decideMatch,
   POOL,
+  poolSlot,
+  playerAccuracy,
   type Phase,
   type TargetKind,
 } from "@airhythm/shared";
@@ -973,7 +975,14 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
       score: p.score,
       combo: p.combo,
       maxCombo: p.max_combo,
-      accuracy: 0,
+      // W5 T19 (item 10) — the LIVE-snapshot accuracy, computed from the
+      // committed `weights_sum` + the pool's target count (T10's own comment:
+      // "T10 derives accuracy from the committed aggregates"). NOT a
+      // hard-coded 0: a mid-round snapshot (phase ≠ ROUND_RESULT) shows the
+      // running accuracy; a pre-round / no-pool snapshot is 0 (the pool is
+      // unresolved, `playerAccuracy`'s guard). The terminal round_result
+      // frame carries the FINAL computed accuracy via `buildPlayedResult`.
+      accuracy: playerAccuracy(p.weights_sum, poolSlot(row.selected_pool_id ?? "")),
       weightsSum: p.weights_sum,
     })),
   };

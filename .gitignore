@@ -61,3 +61,8 @@ web_app/game/docs/**
 !web_app/game/docs/reviews/
 !web_app/game/docs/reviews/2026-11-11-w5-audit.md
 
+# W5 T19 — the two W4 diag logs (T16/T17) are untracked-and-ignored; they
+# live under apps/web/ and are never part of the committed tree.
+web_app/game/apps/web/w4-helpers-diag.log
+web_app/game/apps/web/w4-round-diag.log
+

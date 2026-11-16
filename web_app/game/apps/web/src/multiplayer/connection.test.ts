@@ -940,6 +940,21 @@ describe("Stage 2 handoff — acquireRoomConnection / handOffRoomConnection", ()
     expect(picked.anchor).not.toBeNull();
     releaseRoomConnection();
   });
+
+  it("a DIFFERENT code closes the stale handoff before building the new connection (W5 T19 item 5)", () => {
+    const { conn } = makeHandoffHarness();
+    conn.connect();
+    const s1 = FakeSocket.instances.at(-1)!;
+    s1.open();
+    void conn.open;
+    handOffRoomConnection(conn);
+    // A second, DIFFERENT room code arrives in the same tab.
+    const fresh = acquireRoomConnection("GHIJKL", "Player", () => {});
+    expect(fresh).not.toBe(conn);
+    // The stale handoff's socket was closed before the new one was built.
+    expect(s1.readyState).toBe(3);
+    releaseRoomConnection();
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -18,7 +18,7 @@ import { ResyncController } from "../../engine/resync.js";
 import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine/play-phase.js";
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
-import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-webgl.js";
+import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-pixi.js";
 import { initPixiRenderer, UnsupportedGraphicsError } from "../../engine/pixi-init.js";
 import { PixiRenderer } from "../../engine/renderer-pixi.js";
 import { UnsupportedDevice } from "../../components/unsupported-device.js";
@@ -1260,6 +1260,12 @@ function RoomPlayPage({ code }: { code: string }) {
   const connRef = useRef<RoomConnection | null>(null);
   const lastBeginWaitLogRef = useRef(0);
   const [gateError, setGateError] = useState<string | null>(null);
+  // W5 T19 (item 4) — the visible "start missed" surface. Set when `begin()`'s
+  // fail-closed guard sees `serverNow - startAt > 5_000` (the round's sweep
+  // deadlines are already passing). NOT a silent front-replay clamp: the user
+  // sees the state and input stays disabled. Rendered as a sibling of the
+  // playfield (like `fatal`), so the canvas + HUD never receive key events.
+  const [lateStart, setLateStart] = useState(false);
   // The T13 Ready click stored the pair in memory; a deep link finds nothing → the gate renders.
   const [handoff, setHandoff] = useState<AudioHandoff | null>(() => takeAudioHandoff());
   // W5 T2 — a fatal connection error (hash_mismatch / room_full) is the
@@ -1552,6 +1558,7 @@ function RoomPlayPage({ code }: { code: string }) {
     const begin = (): void => {
       if (cancelled) return;
       if (fatal !== null) return; // W5 T2: terminal — no begin poll after a fatal error
+      if (lateStart) return; // W5 T19 (item 4): start-missed — the surface is up; no clock start
       const conn = connRef.current;
       // E2E: no DO is reachable from a page fixture, so the start instant + clock anchor come
       // from the fixture. They feed the SAME projection (serverNowMs → startCtxTimeSeconds);
@@ -1569,25 +1576,21 @@ function RoomPlayPage({ code }: { code: string }) {
           const now = performance.now();
           const serverNow = serverNowMs(anchor, now);
           if (serverNow - startAt > 5_000) {
-            // startAt is more than 5 s in the past: the round has
-            // definitely been activated. The front-replay clamp in
-            // audio-clock.ts would replay from t=0, but by this point
-            // the DO's sweep deadlines (t + window + margin + grace)
-            // are already passing — the song will miss its early notes.
-            // Surfacing this as an explicit "late start" state is the
-            // approved late-start policy (§3D brief).
+            // W5 T19 (item 4) — the visible late-start surface. The round's
+            // sweep deadlines are already passing; front-replay clamping to
+            // t=0 would silently sweep-miss the early notes. Instead we set
+            // the `lateStart` state, which (a) disables the input path and
+            // (b) renders a visible "start missed" dialog over the playfield
+            // — the same pattern as the `fatal` / `gateError` surfaces. The
+            // begin() poll continues but is gated on `lateStart` being set
+            // so the clock never starts past the 5 s window.
             if (process.env.NEXT_PUBLIC_E2E === "1") {
               console.info(
                 `[play-begin] LATE START: startAt=${startAt} serverNow=${serverNow} ` +
-                  `chartEnd=${slot.chartEndMs} — starting audio at t=0 (front-replay clamp); ` +
-                  `early targets may be sweep-missed by the DO`,
+                  `chartEnd=${slot.chartEndMs} — input disabled, "start missed" surfaced`,
               );
             }
-            // ponytail: log-only guard; upgrade path is a lateStart UI
-            // state that disables input and shows "start missed". Add when
-            // the brief approves a visible start-missed surface. For now the
-            // front-replay clamp + DO receive-time grading is the correct
-            // policy (early notes sweep-miss, rest of round plays).
+            setLateStart(true);
           }
         }
         // W4 T16 flake-fix r5: re-arm a stalled sync round (one whose pongs
@@ -1875,12 +1878,38 @@ function RoomPlayPage({ code }: { code: string }) {
         <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-4">
           <TerminalNotice code={fatal} onLeave={() => window.location.assign("/room")} />
         </div>
+      ) : lateStart ? (
+        // W5 T19 (item 4) — the visible "start missed" surface. The round's
+        // sweep deadlines passed before we reached the play page; input is
+        // disabled (the playfield wrapper below is not rendered, so no
+        // keydown/keyup listeners are attached and no engine judgements
+        // can fire) and the user sees this state instead of a silent t=0
+        // front-replay clamp. The `onEnableAudio` gate is also suppressed
+        // (no audio context is built for a round that cannot be played).
+        <div
+          data-testid="late-start"
+          role="alert"
+          className="flex h-full w-full flex-col items-center justify-center gap-4 p-4 text-center"
+        >
+          <h2 className="text-xl">Start missed</h2>
+          <p className="max-w-sm text-sm text-balance" style={{ color: "var(--text-dim)" }}>
+            The round began before the clock could be synced — the song's early targets
+            have already passed the judgement window.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.assign("/room")}
+            className="rounded bg-[var(--you)] px-4 py-2 text-sm font-medium text-[var(--bg)]"
+          >
+            Return to room
+          </button>
+        </div>
       ) : (
-      <>
-      {/* M-03: the interactive surface. The room overlays below (RoundResult /
-          MatchResult) are SIBLINGS of this wrapper, so their Dialog inerts this
-          node and the panel stays focusable. */}
-      <div ref={playSurfaceRef} className="absolute inset-0">
+        <>
+          {/* M-03: the interactive surface. The room overlays below (RoundResult /
+              MatchResult) are SIBLINGS of this wrapper, so their Dialog inerts this
+              node and the panel stays focusable. */}
+          <div ref={playSurfaceRef} className="absolute inset-0">
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
       {/* (canvas + HUD live in the wrapper; the overlays render after it) */}
 
@@ -1957,7 +1986,7 @@ function RoomPlayPage({ code }: { code: string }) {
         />
       )}
 
-      {!adopted && (
+      {!adopted && !lateStart && (
         <div data-testid="room-audio-gate" className="absolute inset-0 flex flex-col items-center justify-center gap-4" style={{ background: "var(--bg)" }}>
           {slot === undefined || selectionId === null ? (
             <p data-testid="room-waiting" className="text-sm" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
@@ -1995,14 +2024,14 @@ function RoomPlayPage({ code }: { code: string }) {
       {/* W5 T13 — the visibility return banner: renders while the tab is
           hidden during a live round. The 20 s is the FORFEIT, not a pause —
           misses still accrue; the banner is a UI hint, never a contract. */}
-      {returnBanner && room.phase === "PLAYING" && (
-        <div data-testid="visibility-return-banner" className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-center" role="status">
-          <div className="rounded-[10px] border px-6 py-4 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)", fontFamily: "var(--font-mono)" }}>
-            <p className="text-base" style={{ color: "var(--text)" }}>Tab hidden — the round keeps running</p>
-            <p className="mt-1 text-xs" style={{ color: "var(--text-dim)" }}>Return within 20 s or the round is forfeited</p>
+        {returnBanner && room.phase === "PLAYING" && (
+          <div data-testid="visibility-return-banner" className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-center" role="status">
+            <div className="rounded-[10px] border px-6 py-4 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)", fontFamily: "var(--font-mono)" }}>
+              <p className="text-base" style={{ color: "var(--text)" }}>Tab hidden — the round keeps running</p>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-dim)" }}>Return within 20 s or the round is forfeited</p>
+            </div>
           </div>
-        </div>
-      )}
+        )}
       </>
       )}
     </main>

@@ -7,7 +7,7 @@
 //      page reads the map at run start and routes lane keys through it.
 //   2. `deviceCalibrationOffsetMs` — a device-domain CALIBRATION value, not a setting in the
 //      C10 sense; stored here for portability, applied only in `judgeDt` (input path).
-import { SCROLL_PX_PER_MS } from "../engine/renderer-webgl.js";
+import { SCROLL_PX_PER_MS } from "../engine/renderer-pixi.js";
 import { DEFAULT_BACKGROUND_RULE, type BackgroundRule } from "./background-rule.js";
 
 export const SETTINGS_KEY = "duelbeat.settings";

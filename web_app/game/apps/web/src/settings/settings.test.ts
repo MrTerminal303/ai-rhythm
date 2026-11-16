@@ -21,7 +21,7 @@ import {
   type SettingsSyncClient,
 } from "./settings.js";
 import { createKeyHandler, lanesToKeyMap } from "../engine/controller.js";
-import { noteY } from "../engine/renderer-webgl.js";
+import { noteY } from "../engine/note-y.js";
 import { CALIBRATION_KEY, loadCalibration } from "../calibration-store.js";
 import SettingsPage from "../app/settings/page.js";
 

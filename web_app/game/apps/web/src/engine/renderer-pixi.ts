@@ -1,7 +1,8 @@
-// W5 T7 — the PixiJS v8 port of renderer-webgl.ts, behind the frozen `Renderer`
-// interface (engine/types.ts). The WebGLRenderer baseline stays on disk (T8/T19
-// need it); this class is a NEW implementation of the SAME interface, so the
-// engine (judge/sweep/freeze) is untouched.
+// W5 T7 — the PixiJS v8 port of the WebGL renderer, behind the frozen `Renderer`
+// interface (engine/types.ts). The WebGLRenderer baseline was deleted in W5 T19
+// (Step 8b): the Pixi renderer is now the sole implementation. This class is a
+// NEW implementation of the SAME interface, so the engine (judge/sweep/freeze)
+// is untouched.
 //
 // Normative rules honoured here (the brief's "four easy-to-get-backwards"):
 //   C4 — render(chartTimeMs, …) draws the time it is GIVEN. `app.init({ autoStart: false })`
@@ -16,6 +17,32 @@
 // Lifecycle ownership (§6 B, P1-3 R12): this class owns the Application, the
 // textures and filters it creates, and — crucially — NEVER removes a canvas it
 // did not create (the /play and /room pages own the <canvas> element).
+
+// W5 T19 (Step 8b) — the two presentation constants the Pixi renderer needs.
+// Moved from renderer-webgl.ts (deleted this task) into this module so the
+// Pixi path is self-contained. The settings module still imports them from
+// the same path (settings.ts → this file).
+export const NOTE_H = 28;
+export const SCROLL_PX_PER_MS = 0.5;
+
+// W5 T19 (Step 8b) — the two-highway pane layout, moved from renderer-webgl.ts
+// (deleted this task). §6.2: each highway is ~30% of the viewport width, the
+// pair is centred as a whole with an 8% gap, opponent on the LEFT / own on
+// the RIGHT (the FNF contract). The play page's `paneLayouts()` callback reads
+// this for the dual-pane HUD alignment.
+export type Pane = "own" | "opp";
+export interface PaneLayout { x: number; width: number }
+export function paneLayout(viewportWidth: number, pane: Pane): PaneLayout {
+  const PANE_FRAC = 0.3; // §6.2 — each highway is ~30% of the viewport width
+  const GAP_FRAC = 0.08; // the center column between the two highways (score bar, combo, accuracy)
+  const paneW = viewportWidth * PANE_FRAC;
+  const gap = viewportWidth * GAP_FRAC;
+  const pairX0 = (viewportWidth - (2 * paneW + gap)) / 2;
+  // FNF layout (§6.2): opponent highway on the left, the player's on the right.
+  return pane === "own"
+    ? { x: pairX0 + paneW + gap, width: paneW }
+    : { x: pairX0, width: paneW };
+}
 
 import {
   Application,
@@ -35,7 +62,6 @@ import { AdvancedBloomFilter } from "pixi-filters/advanced-bloom";
 import { RGBSplitFilter } from "pixi-filters/rgb-split";
 import type { Beatmap } from "@airhythm/shared";
 import type { OppFlashEntry } from "./opp-flash.js";
-import { NOTE_H, SCROLL_PX_PER_MS } from "./renderer-webgl.js";
 import type { GraphicsTier } from "./pixi-init.js";
 import { noteY } from "./note-y.js";
 import type { NoteState, Renderer, SceneParams, PresentationSettings, AtlasState } from "./types.js";

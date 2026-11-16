@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Beatmap } from "@airhythm/shared";
 import { PixiRenderer } from "./renderer-pixi.js";
 import { noteY } from "./note-y.js";
-import { SCROLL_PX_PER_MS } from "./renderer-webgl.js";
+import { SCROLL_PX_PER_MS } from "./renderer-pixi.js";
 import type { NoteState } from "./types.js";
 
 vi.mock("pixi.js", () => ({

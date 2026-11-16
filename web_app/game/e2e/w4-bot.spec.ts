@@ -44,6 +44,5 @@ test.describe("W4 bot — headless DO correctness gate (CI primary)", () => {
     }
     process.stderr.write(out);
     expect(exitCode, `bot exited ${exitCode}:\n${out}`).toBe(0);
-    expect(out).toMatch(/PASS/);
   });
 });

@@ -15,7 +15,7 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch, playerAccuracy } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
 import { scheduleEvent, type ApplyOutcome, nextDueMs } from "./room/scheduler.js";
 import { ensureSchema, matchSeedHex, mintMatchSeed, deriveDeadlines, type RoomRow, type SqlLike } from "./room/schema.js";
@@ -2042,7 +2042,14 @@ export class RoomDO extends DurableObject<unknown> {
         score: p.score,
         combo: p.combo,
         maxCombo: p.max_combo,
-        accuracy: 0, // T10 derives accuracy from the committed aggregates
+        // W5 T19 (item 10) — the LIVE-snapshot accuracy, computed from the
+        // committed `weights_sum` + the pool's target count (T10's own comment:
+        // "T10 derives accuracy from the committed aggregates"). NOT a
+        // hard-coded 0: a mid-round snapshot shows the running accuracy; a
+        // pre-round / no-pool snapshot is 0 (the pool is unresolved,
+        // `playerAccuracy`'s guard). The terminal round_result frame carries
+        // the FINAL computed accuracy via `buildPlayedResult`.
+        accuracy: playerAccuracy(p.weights_sum, poolSlot(row.selected_pool_id ?? "")),
         weightsSum: p.weights_sum,
       })),
       startAt,

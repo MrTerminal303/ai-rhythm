@@ -14,6 +14,7 @@
 // best-effort animation per §5.7).
 
 import type { Beatmap, Grade, TargetKind } from "@airhythm/shared";
+import { HIT_FLASH_MS, MISS_FLASH_MS } from "@airhythm/shared";
 
 /** One flash the opponent pane draws: the target's chart time, resolved by the chart lookup.
  * Defined HERE (a leaf module: it imports only `@airhythm/shared`) so the renderer can take the
@@ -27,11 +28,12 @@ export interface OppFlashEntry {
   miss: boolean;
 }
 
-// W4 T14: the flash windows — the same 200 ms (hit) / 400 ms (miss) the solo renderer's
-// own-pane flashes use (renderer-webgl.ts keeps them private, so they are restated here
-// as OppFlash's cull windows; the two panes read the same rhythm).
-const FLASH_HIT_MS = 200;
-const FLASH_MISS_MS = 400;
+// W5 T19 (item 11) — the cull windows now import the ONE source of truth
+// (`HIT_FLASH_MS` / `MISS_FLASH_MS` in @airhythm/shared/engine-flash.ts).
+// The renderer's own-pane flash fades use the SAME values; both modules
+// read the same constants, so a drift in either is impossible.
+const FLASH_HIT_MS = HIT_FLASH_MS; // 200 — the hit-flash cull window
+const FLASH_MISS_MS = MISS_FLASH_MS; // 400 — the missed-flash cull window
 
 /** The one target-time rule: tap/head resolve at the note's `t`, tail at `t + d`. */
 function targetTimeAt(chart: Beatmap, noteId: number, kind: TargetKind): number | null {

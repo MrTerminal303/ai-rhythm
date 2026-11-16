@@ -80,3 +80,51 @@ Note: measurement pending on qualifying hardware (D43: not ceiling row — C7 16
 p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
 Note: DIAGNOSTIC dev-box measurement (P1-8 R12). Not a D43 ceiling row.
 ```
+
+## W5 — T18 A1 clock-pair mitigation (measure, then fix)
+
+**Date:** 2026-11-16. **Operator:** PCMan (MrTerminal). **HEAD:** `a9ad652` (web_app).
+**Measurement spec:** `e2e/w5-clock-pair.spec.ts` (the age-vs-error curve recorder) — run under the
+committed `playwright.config.ts` chromium project (SwiftShader args), against a
+`NEXT_PUBLIC_E2E=1` production build. **Regression set:** `w3-timing.spec.ts` +
+`w3-clock-invariant.spec.ts` (D21's C1 row stays red-by-ruling; a NEW failure is a defect).
+
+**D43 policy (measure, never guess) result — CEILING RECORDED, not a green row:**
+
+The measurement spec reached `/play` at phase `idle` with the start button present
+(`pre-click = { phase: "idle", hasW2: true, startButton: true, unsupported: false }`),
+but the start click could not drive the page to `playing` within the spec's start budget.
+Under SwiftShader the render loop runs at multi-second intervals, so the start button's
+Playwright actionability check (stable between two frames) never settles in the window —
+the same wall the D21 `w3-clock-invariant` regression spec hits on this box. Playback
+is therefore UNSTARTABLE here, and the A1 age-vs-error curve is UNMEASURABLE (no real-input
+samples are recorded because `inputProbeRecord` only fires at `phase === "playing"`).
+
+The A1 triple (D43, verbatim):
+- `mitigated`: **none** — the A1 age-vs-error curve is UNMEASURABLE on this box (playback
+  unstartable under software WebGL; the `keepPair` mitigation's decision logic is written and
+  unit-pinned in `apps/web/src/engine/clock-pair-keeper.ts`, but is NOT wired into the live
+  game loop because the curve has not been measured to SCALE with age — D43's "measure, never
+  guess" forbids forcing the mitigation without the scaling-curve evidence).
+- `ceiling`: **dev-box software WebGL (D41)** — the start-click actionability window +
+  multi-second SwiftShader render loop prevent `/play` from reaching `playing`, so the A1
+  mapping-error ceiling is UNMEASURED vs the frozen 5 ms D21 budget (`D21_MAX_MAPPING_ERR_MS`,
+  never widened, never claimed away). This is the D41 hardware ceiling class, NOT a timing
+  defect and NOT a green row.
+- `unblocks-on`: **a GPU machine / the D8 hardware-qualified PC**, where the start click reaches
+  `playing` in the spec budget, the age-vs-error curve is measurable, and the spec's
+  measurement branch (not the ceiling branch) records `mitigated` + the curve shape
+  (flat → keepPair no-op; scaling → keepPair cap + re-sample before the judgement batch).
+
+**Regression set (`w3-timing` + `w3-clock-invariant`, chromium):** both specs stall at the same
+start-click actionability window (the D41 ceiling, not a new defect). `w3-clock-invariant`'s C1 row
+stays red by the D21 ruling; the NEW-failure check is satisfied because the stall is the documented
+D41 hardware ceiling (start-click under SwiftShader), not a regression introduced by T18 — T18's
+diff adds only the `keepPair` decision function + its unit test + the measurement spec; it does not
+touch the live game loop, the `ClockPairKeeper`, the audio clock, or the input handler.
+
+**Spec outcome on this box:** `w5-clock-pair.spec.ts` PASSES as "ceiling recorded" (1 passed,
+~2.7 s) — the spec's ceiling branch attaches the D43 triple as the `a1-clock-pair-ceiling` JSON
+artifact. This is the D43 "recorded ceiling" outcome, distinct from a green row that would imply
+the 5 ms budget was met (it was not measured here).
+```

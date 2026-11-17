@@ -26,6 +26,7 @@ function pickerProps(over: Partial<PickPanelProps> = {}): PickPanelProps {
     mySlot: "p1",
     deadlineMs: null,
     remainingMs: null,
+    pickDeadlineRemainingMs: null,
     onPick: vi.fn(),
     onProgress: vi.fn(),
     opponentProgress: null,
@@ -177,18 +178,30 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The deadline readout: `remainingMs` renders through the existing
-// projection (seconds, clamped; hidden when null)
+// The deadline readout (W5 T11 fix round 3): the picker's PICK-phase readout
+// is the DO's `pickDeadlineMs` through the ClockAnchor
+// (`pickDeadlineRemainingMs`), NOT `remainingMs` (which reads `startAt` and is
+// null until the round ACTIVATES — so the pick countdown never rendered in the
+// room phase). Seconds, clamped; hidden when null. The watcher sees the SAME
+// read-only readout.
 // ---------------------------------------------------------------------------
 describe("PickPanel deadline", () => {
-  it("renders the remaining-seconds readout from remainingMs", () => {
-    const { unmount } = render(<PickPanel {...pickerProps({ remainingMs: 85_000 })} />);
+  it("renders the picker's remaining-seconds readout from pickDeadlineRemainingMs", () => {
+    const { unmount } = render(<PickPanel {...pickerProps({ pickDeadlineRemainingMs: 85_000 })} />);
     expect(screen.getByTestId("pick-deadline").textContent).toBe("85");
     unmount();
   });
 
-  it("hides the readout while remainingMs is null (unanchored)", () => {
-    render(<PickPanel {...pickerProps({ remainingMs: null })} />);
+  it("renders the watcher's read-only readout from pickDeadlineRemainingMs", () => {
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ mySlot: "p2", pickerSlot: "p1", pickDeadlineRemainingMs: 85_000 })} />,
+    );
+    expect(screen.getByTestId("pick-deadline").textContent).toBe("85");
+    unmount();
+  });
+
+  it("hides the readout while pickDeadlineRemainingMs is null (unanchored)", () => {
+    render(<PickPanel {...pickerProps({ pickDeadlineRemainingMs: null })} />);
     expect(screen.queryByTestId("pick-deadline")).toBeNull();
   });
 });

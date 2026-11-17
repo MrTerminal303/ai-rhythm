@@ -601,6 +601,7 @@ export default function RoomPage() {
           </p>
         </>
       )}
+      </div>
       {/* W5 T11 — the turn-based picker. Three working tabs (Upload audio /
            Upload beatmap / Pool) + the DISABLED YouTube tab (W10). The
            picker slot is the SERVER's truth (snapshot.room.pickerSlot): the
@@ -608,16 +609,20 @@ export default function RoomPage() {
            DO sets picker_slot by alternation in BO3/BO5, so a round-2 pick
            by the non-host must still reach the picker. `onPick` carries the
            UNTRUSTED browser input (PickSelectionInput) — never the canonical
-           Selection (P1-6 R29). It renders AFTER the lobby surface wrapper
-           closes: its Dialog panel is a SIBLING of the inert `lobbySurfaceRef`
-           node (M-03), never a descendant of it. */}
-      {(room.pickerSlot ?? 1) === (room.mySlot ?? 0) && (
+           Selection (P1-6 R29). Its Dialog panel is a SIBLING of the inert
+           `lobbySurfaceRef` node (M-03), never a descendant of it: the
+           `inertHost` reference was attached to the lobby wrapper, and the
+           panel was being rendered as a descendant of that wrapper — which is
+           what made the whole panel inert (WHATWG §6.3.2) and turned
+           `elementFromPoint` against the `pick-tab-pool` control. */}
+      {room.pickerSlot !== null && room.mySlot !== null && (
         <PickPanel
           inertHost={lobbySurfaceRef.current ?? undefined}
           pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
           mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
           deadlineMs={room.pickDeadlineMs}
           remainingMs={room.remainingMs()}
+          pickDeadlineRemainingMs={room.pickDeadlineRemainingMs()}
           onPick={(sel) => room.pickSelection(sel)}
           onProgress={(stage, pct) => room.progress(stage, pct)}
           opponentProgress={null}
@@ -625,7 +630,6 @@ export default function RoomPage() {
           uploading={uploadingAudio}
         />
       )}
-      </div>
       </>
       )}
     </RouteShell>

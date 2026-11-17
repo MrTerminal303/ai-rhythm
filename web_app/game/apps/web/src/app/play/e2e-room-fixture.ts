@@ -98,6 +98,9 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     join: () => undefined,
     // the hook's type requires it; the fixture has no countdown to project (honest null)
     remainingMs: () => null,
+    // W5 T11 fix round 3 — the PICK-phase deadline readout: the fixture has no
+    // live socket/anchor, so null (the same EMPTY shape as `remainingMs`).
+    pickDeadlineRemainingMs: () => null,
     subscribe: (fn) => {
       listeners.add(fn);
       return () => listeners.delete(fn);

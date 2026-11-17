@@ -539,6 +539,18 @@ export class RoomConnection {
     return Math.max(0, this.snapshot.startAt - serverNowMs(this.anchorValue, this.nowMs()));
   }
 
+  /** W5 T11 fix round 3 — the PICK-phase deadline readout. `remainingMs()`
+   * reads `snapshot.startAt`, which is null until the round ACTIVATES, so the
+   * pick countdown can never render in LOBBY/PICKING through it. This reads
+   * the snapshot's own `pickDeadlineMs` (the DO's server-domain absolute
+   * deadline) through the SAME ClockAnchor — so the seconds readout does not
+   * depend on the activation anchor at all. Null while the clock is
+   * unanchored or no pick deadline is set. */
+  pickDeadlineRemainingMs(): number | null {
+    if (this.anchorValue === null || this.snapshot.pickDeadlineMs === null) return null;
+    return Math.max(0, this.snapshot.pickDeadlineMs - serverNowMs(this.anchorValue, this.nowMs()));
+  }
+
   // -- messages -----------------------------------------------------------
 
   private joinMessage(): ClientMessage {

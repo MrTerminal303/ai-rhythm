@@ -21,6 +21,11 @@ export interface PickPanelProps {
   mySlot: "p1" | "p2" | null;
   deadlineMs: number | null;
   remainingMs: number | null;
+  /** W5 T11 fix round 3 — the PICK-phase deadline readout, projected from the
+   *  DO's `pickDeadlineMs` through the ClockAnchor (does NOT depend on the
+   *  activation anchor, so it renders in LOBBY/PICKING). Null while
+   *  unanchored / no deadline. */
+  pickDeadlineRemainingMs: number | null;
   onPick: (selection: PickSelectionInput) => void;
   onProgress: (stage: "upload" | "download" | "decode", pct: number) => void;
   opponentProgress: number | null;
@@ -50,11 +55,14 @@ export function PickPanel(p: PickPanelProps) {
   // W5 T11 fix round 1 — the Upload-beatmap tab's imported .osu text (the
   // `beatmapInline` the poolImport/uploadImport input variants carry).
   const [beatmapInline, setBeatmapInline] = useState<string | null>(null);
-  // The pick deadline renders from `pickDeadlineMs` through the existing
-  // `remainingMs()` projection (seconds, ceil, clamped at 0); null while the
-  // clock is unanchored.
+  // W5 T11 fix round 3 — the PICK-phase deadline readout. `remainingMs()`
+  // reads `snapshot.startAt` (null until activation), so we read the DO's own
+  // `pickDeadlineMs` through the ClockAnchor instead: the seconds readout does
+  // not depend on the activation anchor and renders in LOBBY/PICKING.
   const remainingSeconds =
     p.remainingMs === null ? null : Math.max(0, Math.ceil(p.remainingMs / 1000));
+  const pickDeadlineSeconds =
+    p.pickDeadlineRemainingMs === null ? null : Math.max(0, Math.ceil(p.pickDeadlineRemainingMs / 1000));
   const isPicker = p.mySlot !== null && p.mySlot === p.pickerSlot;
 
   // -- watcher view -------------------------------------------------------
@@ -81,6 +89,15 @@ export function PickPanel(p: PickPanelProps) {
               }}
             />
           </div>
+          {/* W5 T11 fix round 3 — the watcher sees the SAME read-only pick
+               deadline readout as the picker (the seconds remaining the
+               opponent has to pick). Hidden while null (unanchored / no
+               deadline). */}
+          {pickDeadlineSeconds !== null && (
+            <span data-testid="pick-deadline" className="text-xs font-mono" style={{ color: "var(--energy)" }}>
+              {pickDeadlineSeconds}
+            </span>
+          )}
         </section>
       </Dialog>
     );
@@ -249,11 +266,16 @@ export function PickPanel(p: PickPanelProps) {
         </div>
       )}
 
-      {/* The pick deadline readout: `pickDeadlineMs` through the existing
-           `remainingMs()` projection (seconds, clamped; hidden when null). */}
-      {remainingSeconds !== null && (
+      {/* The pick deadline readout. W5 T11 fix round 3: read from the DO's
+           `pickDeadlineMs` through the ClockAnchor (`pickDeadlineRemainingMs`),
+           NOT from `startAt`/`remainingMs()` — the latter is null until the
+           round ACTIVATES, so the pick countdown would never render in the
+           room phase. The `remainingSeconds` (activation countdown) is still
+           projected the same way; the picker's PICK-phase readout is
+           `pickDeadlineSeconds` (seconds, clamped; hidden when null). */}
+      {pickDeadlineSeconds !== null && (
         <span data-testid="pick-deadline" className="text-xs font-mono" style={{ color: "var(--energy)" }}>
-          {remainingSeconds}
+          {pickDeadlineSeconds}
         </span>
       )}
     </section>

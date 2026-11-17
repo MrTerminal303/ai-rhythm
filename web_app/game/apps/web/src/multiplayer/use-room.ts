@@ -44,6 +44,14 @@ export type UseRoom = RoomSnapshot & {
    *  E2E seam (`__roomStore`) can drive the frame the same way the /play
    *  page's own visibilitychange handler does. */
   visibility(episodeId: string, roundId: string, hidden: boolean): void;
+  /** W5 T11 fix round 3 — the PICK-phase deadline readout. `remainingMs()`
+   * reads `snapshot.startAt` (= null until the round ACTIVATES), so the pick
+   * countdown can never render through it in LOBBY/PICKING. This reads the
+   * snapshot's own `pickDeadlineMs` (the DO's server-domain absolute deadline)
+   * through the connection's ClockAnchor — the seconds readout does not
+   * depend on the activation anchor at all. Null while the clock is
+   * unanchored or no pick deadline is set. */
+  pickDeadlineRemainingMs(): number | null;
   /** W5 T11 — relay the opponent's progress readout through the shared
    * connection's progress frame (the "Player is choosing…" bar). */
   progress(stage: "upload" | "download" | "decode", pct: number): void;
@@ -82,6 +90,9 @@ export interface UseRoomStore {
   setReady(): void;
   setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void;
   visibility(episodeId: string, roundId: string, hidden: boolean): void;
+  /** W5 T11 fix round 3 — the PICK-phase deadline readout (see the `UseRoom`
+   * type's own note). The EMPTY stand-in returns null. */
+  pickDeadlineRemainingMs(): number | null;
   progress(stage: "upload" | "download" | "decode", pct: number): void;
   // W5 T9 — audio transfer lobby actions (the RoomConnection satisfies these;
   // the EMPTY stand-in no-ops / rejects them).
@@ -156,6 +167,9 @@ const EMPTY: UseRoom = {
   remainingMs(): number | null {
     return null;
   },
+  pickDeadlineRemainingMs(): number | null {
+    return null;
+  },
 };
 
 /**
@@ -198,6 +212,7 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
   );
   const join = useCallback((code: string) => store.join(code), [store]);
   const remainingMs = useCallback(() => store.remainingMs(), [store]);
+  const pickDeadlineRemainingMs = useCallback(() => store.pickDeadlineRemainingMs(), [store]);
   const getBackgroundRule = useCallback(() => store.getBackgroundRule(), [store]);
   // W5 T9 — audio transfer lobby actions: thin delegations to the connection
   // (the store IS a RoomConnection in production; the mock/EMPTY no-op them).
@@ -228,6 +243,7 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       setReady,
       join,
       remainingMs,
+      pickDeadlineRemainingMs,
       setMatchSettings,
       visibility,
       pickSelection,
@@ -243,6 +259,6 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       leaveRoom,
       requestRematch,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, visibility, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, getBackgroundRule, forfeitMatch, leaveRoom, requestRematch],
+    [snap, ready, pick, setReady, join, remainingMs, pickDeadlineRemainingMs, setMatchSettings, visibility, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, getBackgroundRule, forfeitMatch, leaveRoom, requestRematch],
   );
 }

@@ -27,7 +27,18 @@ type Harness = ReturnType<typeof makeState>;
 type W4Fixture = ReturnType<typeof makeW4FixtureState>;
 
 function userVersion(h: Harness | W4Fixture): number {
-  return h.sql.exec<{ user_version: number }>("PRAGMA user_version").toArray()[0]!.user_version;
+  // Read the app-owned version marker (the `schema_meta` table the code now
+  // writes); the table is created lazily on first stamp, so a fresh DB
+  // reports 0. A missing table would ERROR on SELECT, so guard with a
+  // table-existence probe first.
+  const has = h.sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
+    )
+    .toArray();
+  if (has.length === 0) return 0;
+  const rows = h.sql.exec<{ version: number }>("SELECT version FROM schema_meta LIMIT 1").toArray();
+  return rows.length > 0 ? rows[0]!.version : 0;
 }
 
 function roomInsert(h: Harness, code: string, phase: string, seed: Uint8Array = SEED16): void {

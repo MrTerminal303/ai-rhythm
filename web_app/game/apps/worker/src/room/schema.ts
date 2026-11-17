@@ -601,7 +601,8 @@ export function migrateW4ToW5(
 
     // Step 6: create the W5-only tables + stamp the version.
     for (const stmt of W5_FRESH_ADDITIONS) sql.exec(stmt);
-    sql.exec("PRAGMA user_version = 2");
+    sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL)");
+    sql.exec("INSERT INTO schema_meta (version) VALUES (2)");
   });
 }
 
@@ -616,36 +617,32 @@ export function migrateW4ToW5(
 export function detectSchemaState(
   sql: SqlLike,
 ): "fresh" | "upgrade" | "noop" {
-  // node:sqlite's `PRAGMA user_version` is a SELECT-shaped statement:
-  // `db.prepare("PRAGMA user_version").all()` yields one row
-  // `{ user_version: <n> }`, but the W4 harness's `exec` routes a
-  // binding-less `PRAGMA` through the DML path (an empty cursor — that
-  // path exists so `PRAGMA user_version = 2` writes work). Read it via
-  // `SELECT (SELECT user_version FROM pragma_user_version)` — no,
-  // simpler: `sqlite_version`-style row access is not available; use
-  // `pragma_table_xinfo`? The portable read is the `SELECT` form below
-  // (probe-verified on node:sqlite 24.x):
-  // node:sqlite 24.x:  is NOT a stable built-in table
-  // — the portable read is the  cursor. The W4 harness
-  // routes a binding-less PRAGMA through the DML path (an empty cursor), so
-  // the detector reads via a SELECT form that both the workerd SqlStorage and
-  // the node:sqlite harness surface:  is invalid; use
-  // the documented  and fall back to 0 when the cursor
-  // is empty (a fresh DB reads 0 either way).
-  const versionRows = sql.exec<{ user_version: number }>("PRAGMA user_version").toArray();
-  const userVersion = versionRows.length > 0 ? versionRows[0]!.user_version : 0;
+  // The version marker lives in an app-owned `schema_meta` table (workerd DO
+  // sqlite refuses to write `PRAGMA user_version`; see ensureSchema). Read
+  // the version from that table; a fresh DB has no `schema_meta` row → 0.
+  // Probe table existence first (a missing table would ERROR on SELECT).
+  const metaTables = sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
+    )
+    .toArray();
+  const versionRows =
+    metaTables.length === 0
+      ? []
+      : sql.exec<{ version: number }>("SELECT version FROM schema_meta LIMIT 1").toArray();
+  const userVersion = versionRows.length > 0 ? versionRows[0]!.version : 0;
 
   if (userVersion === 2) return "noop";
   if (userVersion > 2) {
     throw new Error(
-      `W5_MIGRATION_STATE_UNRECOGNIZED: user_version = ${userVersion} (> 2 — a future schema; do NOT downgrade)`,
+      `W5_MIGRATION_STATE_UNRECOGNIZED: schema_meta.version = ${userVersion} (> 2 — a future schema; do NOT downgrade)`,
     );
   }
   if (userVersion === 1) {
     // P2-9 R13: the marker the W4 code NEVER writes — a corrupted or
     // hand-stamped DB → fail-closed, no table modified.
     throw new Error(
-      `W5_MIGRATION_STATE_UNRECOGNIZED: user_version = 1 (the W4 code stamps NO user_version; a hand-stamped or corrupted DB)`,
+      `W5_MIGRATION_STATE_UNRECOGNIZED: schema_meta.version = 1 (the W4 code stamps NO version; a hand-stamped or corrupted DB)`,
     );
   }
 
@@ -668,7 +665,7 @@ export function detectSchemaState(
     // P0-2 R29: a version-0 DB with a non-system table present but NO
     // room table (partially-initialized or damaged DB) → fail-closed.
     throw new Error(
-      `W5_MIGRATION_STATE_UNRECOGNIZED: user_version = 0 with ${appTables.length} application table(s) but no 'room' table (a partially-initialized or damaged DB)`,
+      `W5_MIGRATION_STATE_UNRECOGNIZED: schema_meta.version = 0 with ${appTables.length} application table(s) but no 'room' table (a partially-initialized or damaged DB)`,
     );
   }
   const roomSql = roomRow[0]!.sql ?? "";
@@ -722,7 +719,7 @@ export function ensureSchema(sql: SqlLike, storage?: { transactionSync<T>(fn: ()
       throw e;
     }
     // A sqlite_master read failure on a truly-empty fresh DB: the
-    // PRAGMA user_version still returned 0 (no tables yet). Treat as fresh.
+    // schema_meta read still returned 0 (no tables yet). Treat as fresh.
     state = "fresh";
   }
 
@@ -745,7 +742,8 @@ export function ensureSchema(sql: SqlLike, storage?: { transactionSync<T>(fn: ()
   // round_selections, the W5 players columns) are the W5 DDL set.
   for (const stmt of DDL) sql.exec(stmt);
   for (const stmt of W5_FRESH_ADDITIONS) sql.exec(stmt);
-  sql.exec("PRAGMA user_version = 2");
+  sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL)");
+  sql.exec("INSERT INTO schema_meta (version) VALUES (2)");
 }
 
 // ---------------------------------------------------------------------------

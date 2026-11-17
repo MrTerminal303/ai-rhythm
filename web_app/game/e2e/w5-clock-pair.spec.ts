@@ -80,7 +80,10 @@ async function driveRealInputs(page: Page, count: number): Promise<void> {
   }
 }
 
-test("A1 clock-pair: record the pair-age vs mapping-error curve, or the unstartable ceiling (D43 measure-first)", async ({ page }, testInfo) => {
+test(
+  "A1 clock-pair: record the pair-age vs mapping-error curve, or the unstartable ceiling (D43 measure-first)",
+  { tag: "@floor" },
+  async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/play");
 

@@ -892,7 +892,7 @@ export class RoomDO extends DurableObject<unknown> {
         presentation,
       });
       sql.exec(
-        `UPDATE players SET settings_snapshot_json = ?, revision = revision + 1
+        `UPDATE players SET settings_snapshot_json = ?
          WHERE player_id = ?`,
         snapshot,
         att.playerId,

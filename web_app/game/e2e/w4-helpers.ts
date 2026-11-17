@@ -138,6 +138,17 @@ export async function roomHydrated(page: Page): Promise<void> {
 export async function createRoomViaUi(page: Page): Promise<string> {
   await page.goto("/room");
   await roomHydrated(page);
+  // DIAG: capture why the POST /room fetch fails (candidate 1: bad origin baked
+  // into the chunk; candidate 2: CORS/connection refused).
+  page.on("console", (m) => console.log("[browser]", m.type(), m.text()));
+  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  page.on("request", (r) =>
+    r.url().includes("/room") ? console.log("[req]", r.method(), r.url()) : undefined,
+  );
+  page.on("requestfailed", (r) => {
+    const f = r.failure();
+    console.log("[reqfailed]", r.url(), f?.errorText);
+  });
   const codeEl = page.getByTestId("room-code");
   const errEl = page.getByTestId("room-create-error");
   const createBtn = page.getByTestId("room-create");

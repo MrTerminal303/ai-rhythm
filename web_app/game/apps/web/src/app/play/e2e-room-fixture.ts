@@ -71,6 +71,10 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     // W5 T11 — the host's match-settings write: the e2e path is a single
     // pool round; no series settings change.
     setMatchSettings: () => undefined,
+    // W5 T13 — the fixture has no live socket; the visibility frame is a
+    // no-op here (the e2e /play path's own visibilitychange handler is what a
+    // real run exercises).
+    visibility: () => undefined,
     // W5 T9 — audio transfer lobby actions: the fixture has no live socket,
     // so these are no-ops / rejections (the e2e /play path is the pool audio
     // source — it never uploads).

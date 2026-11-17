@@ -41,7 +41,7 @@ import {
   matchResultFrames,
   W5_ENABLED,
   sendViaStore,
-  waitRoomSocketOpen,
+  sendViaConnection,
 } from "./w5-helpers";
 
 
@@ -52,24 +52,19 @@ function roomSocketUrl(code: string): string {
   return `${(process.env.NEXT_PUBLIC_WORKER_ORIGIN ?? "").replace(/^http/, "ws")}/room/${code}/ws`;
 }
 
-/** Inject a `visibility` frame through the /room store's own `send` seam
+/** Inject a `visibility` frame through the /room store's own seam
  *  (the cross-player socket frame — no input tool can express it).
  *
- *  I-2 (fix round 1): the visibility frame travels the same `RoomConnection.send()`
- *  path as `set_match_settings` — a frame written before the socket is `open`
- *  (readyState === 1) is silently dropped, and the DO never sees it. Wait for
- *  the store's snapshot to carry a non-empty `players[]` array (the DO has
- *  acknowledged this socket's join) BEFORE the `send` so the frame is not lost. */
+ *  Fix round 2: the frame travels the store's own `visibility` seam (the same
+ *  sender the /play page's visibilitychange handler uses). A frame written
+ *  before the socket is live is silently dropped and the DO never sees it, so
+ *  wait for the store's `players[]` to be non-empty (the DO has acknowledged
+ *  this socket's join) BEFORE the send. */
 async function sendVisibility(
   page: Page,
   a: { episodeId: string; roundId: string; hidden: boolean },
 ): Promise<void> {
-  await waitRoomSocketOpen(page);
-  await page.evaluate((f) => {
-    const w = window as unknown as { __roomStore?: { send?: (m: Record<string, unknown>) => void } };
-    const store = w.__roomStore;
-    if (store?.send) store.send(f);
-  }, JSON.parse(JSON.stringify({ type: "visibility", ...a })));
+  await sendViaConnection(page, { type: "visibility", ...a });
 }
 
 /** A fresh episode id per hidden→visible cycle (the client's own contract). */

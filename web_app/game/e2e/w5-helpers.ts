@@ -330,70 +330,94 @@ export { clickUntilSettled };
 // observed by the tracker (no `page.evaluate` injects a JUDGEMENT frame).
 // ---------------------------------------------------------------------------
 
-/** Wait for the /room store's underlying WebSocket to be OPEN (the DO has
- *  acknowledged this socket's `join`). `RoomConnection.send()` silently drops
- *  a frame if `ws.readyState !== 1` (the app's own contract: "messages written
- *  before the socket is open are dropped"). The store's initial snapshot
- *  carries `players: []` (the pre-join shape), so a non-empty `players[]`
- *  array is the reliable "the DO has seen this socket's join" signal — the
- *  socket's `open` and the DO's `state_self` delivery are the same commit,
- *  and `sendViaStore` is only safe AFTER that. This guard is the I-2
- *  fix-round-1 socket-open wait. */
+/** Wait for the /room store's socket to be live AND joined (the DO has
+ *  acknowledged this socket's `join` and the room's state frame has landed).
+ *
+ *  `window.__roomStore` is the `useRoom` WRAPPER (a plain object, not the
+ *  `RoomConnection`) — it re-serves the snapshot's fields (`phase`, `revision`,
+ *  `players`, …) but exposes NO `ws`, NO `getSnapshot`, and NO `send`. Fix
+ *  round 2: polling `store.ws.readyState` read `undefined` forever, so the
+ *  60 s wait never resolved and every room-dependent FLOOR row died here.
+ *
+ *  `revision > 0` + `players.length > 0` is the authoritative signal: the
+ *  wrapper's `revision` is `snapshot.revision`, bumped by the DO's own
+ *  `state` broadcast, and the wrapper's `players[]` is non-empty only after
+ *  the DO's `state_self` for THIS socket landed — the socket is open and the
+ *  join is committed. `RoomConnection.send()` silently drops a frame if
+ *  `ws.readyState !== 1` ("messages written before the socket is open are
+ *  dropped"), so `sendViaStore` must only fire after this gate. */
 export async function waitRoomSocketOpen(page: Page, timeout = 60_000): Promise<void> {
-  await page
-    .waitForFunction(
-      () => {
-        // Fix round 1 (reviewer note): `getSnapshot()` is NOT a socket-open
-        // signal — the DO's first `state` broadcast arrives before the
-        // browser's `onopen` callback fires, so `revision > 0` can be true
-        // while `ws.readyState === 0` (CONNECTING). Poll the store's own
-        // `ws` field directly: `RoomConnection.ws` is private in TS but
-        // structurally present on the runtime object.
-        const w = window as unknown as {
-          __roomStore?: { ws?: { readyState: number } | null };
-        };
-        return w.__roomStore?.ws?.readyState === 1;
-      },
-      undefined,
-      { timeout, polling: 100 },
-    );
+  await page.waitForFunction(
+    () => {
+      const w = window as unknown as {
+        __roomStore?: { revision?: number; players?: unknown[] };
+      };
+      const s = w.__roomStore;
+      return !!s && (s.revision ?? 0) > 0 && (s.players?.length ?? 0) > 0;
+    },
+    undefined,
+    { timeout, polling: 100 },
+  );
 }
 
-/** Send a frame through the /room store's own `send` seam
- *  (`window.__roomStore`). The /room page exposes `__roomStore` (gated on
- *  NEXT_PUBLIC_E2E); the spec reads it to send the DO's own protocol frames
- *  (`set_match_settings`). The connection's `send` is the app's own transport
- *  — the DO's own wire, observed by the tracker (no `page.evaluate` injects a
- *  JUDGEMENT frame).
+/** Send a frame through the /room store's own seam (`window.__roomStore`, the
+ *  `useRoom` wrapper). The /room page exposes the wrapper (gated on
+ *  NEXT_PUBLIC_E2E); the specs use it to drive the DO's own protocol frames.
+ *  The wrapper re-serves the snapshot's fields but has NO raw `send`, so each
+ *  frame kind goes through its typed seam. This helper dispatches the one the
+ *  W5 specs need, the host's `set_match_settings` (P1-1 R8 / P1-7 R8,
+ *  host-only on the DO), through the wrapper's `setMatchSettings` (which
+ *  writes the same wire frame the connection's own sender does). A future
+ *  frame kind gets its own branch.
  *
- *  I-2 (fix round 1): the app's `RoomConnection.send()` silently drops a frame
- *  if `ws.readyState !== 1` ("messages written before the socket is open are
- *  dropped"). The `inLobby` DOM check (the DO's `state_self` landed) is the
- *  same commit as the socket's `open` — `waitRoomSocketOpen`'s non-empty
- *  `players[]` signal is the authoritative "the DO has seen this socket's
- *  join" — and a `sendViaStore` fired between the DOM check and that signal
- *  is lost. This guard is the socket-open wait the 9 room-dependent FLOOR
- *  failures (3 audio + 1 match + 2 reconnect + 3 visibility) need: a dropped
- *  `set_match_settings` → the room never leaves LOBBY → `waitMatchSeries`
- *  times out on "PICKING never observed". */
+ *  Fix round 2: the wrapper has NO `send`, so the old
+ *  `if (store?.send) store.send(f)` was a silent no-op — the frame never
+ *  reached the wire, the room never left LOBBY, and `waitMatchSeries` timed
+ *  out on "PICKING never observed". The missing seam now throws loudly. */
 export async function sendViaStore(page: Page, frame: Record<string, unknown>): Promise<void> {
   await waitRoomSocketOpen(page);
   await page.evaluate((f) => {
     const w = window as unknown as {
       __roomStore?: {
-        send?: (m: Record<string, unknown>) => void;
-        ws?: { readyState: number } | null;
-        getSnapshot?: () => { players?: { playerId: string }[] } | null;
+        setMatchSettings?: (a: { poolId?: string; format?: string }) => void;
       };
     };
     const store = w.__roomStore;
-    // DIAG: confirm ws.readyState + players.length at the moment the frame is sent.
-    console.log(
-      `[sendViaStore] type=${(f as Record<string, unknown>).type} ` +
-        `ws.readyState=${store?.ws?.readyState ?? "N/A"} ` +
-        `players.length=${store?.getSnapshot?.()?.players?.length ?? "N/A"} ` +
-        `frame=${JSON.stringify(f)}`,
-    );
-    if (store?.send) store.send(f);
+    if (!store) throw new Error("__roomStore missing");
+    if (f.type === "set_match_settings") {
+      if (!store.setMatchSettings) throw new Error("__roomStore.setMatchSettings missing");
+      store.setMatchSettings({
+        ...(typeof f.poolId === "string" ? { poolId: f.poolId } : {}),
+        ...(typeof f.format === "string" ? { format: f.format } : {}),
+      });
+      return;
+    }
+    throw new Error(`sendViaStore: unsupported frame type ${String(f.type)}`);
+  }, JSON.parse(JSON.stringify(frame)));
+}
+
+/** Send a raw DO protocol frame through the /room store's own seam
+ *  (`window.__roomStore`). The wrapper has no raw `send`; each frame kind goes
+ *  through its typed seam. `visibility` (W5 T13) is the cross-player telemetry
+ *  frame the /play page sends from its own visibilitychange handler — no input
+ *  tool can express it, so the spec drives it through the store's own seam.
+ *  The frame is the DO's own protocol, observed by the tracker (no
+ *  `page.evaluate` synthesizes a JUDGEMENT frame). */
+export async function sendViaConnection(page: Page, frame: Record<string, unknown>): Promise<void> {
+  await waitRoomSocketOpen(page);
+  await page.evaluate((f) => {
+    const w = window as unknown as {
+      __roomStore?: {
+        visibility?: (episodeId: string, roundId: string, hidden: boolean) => void;
+      };
+    };
+    const store = w.__roomStore;
+    if (!store) throw new Error("__roomStore missing");
+    if (f.type === "visibility") {
+      if (typeof store.visibility !== "function") throw new Error("__roomStore.visibility missing");
+      store.visibility(String(f.episodeId), String(f.roundId), Boolean(f.hidden));
+      return;
+    }
+    throw new Error(`sendViaConnection: unsupported frame type ${String(f.type)}`);
   }, JSON.parse(JSON.stringify(frame)));
 }

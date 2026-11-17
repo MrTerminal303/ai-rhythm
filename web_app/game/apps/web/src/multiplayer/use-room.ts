@@ -39,6 +39,11 @@ export type UseRoom = RoomSnapshot & {
   /** W5 T11 — the host's match-settings write (P1-1 R10: poolId/format split
    * out of `set_settings`; host-only on the DO). */
   setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void;
+  /** W5 T13 — `visibility` telemetry (client-reported, UNTRUSTED; the DO is
+   *  the only authority on the deadline). The /room store proxies it so the
+   *  E2E seam (`__roomStore`) can drive the frame the same way the /play
+   *  page's own visibilitychange handler does. */
+  visibility(episodeId: string, roundId: string, hidden: boolean): void;
   /** W5 T11 — relay the opponent's progress readout through the shared
    * connection's progress frame (the "Player is choosing…" bar). */
   progress(stage: "upload" | "download" | "decode", pct: number): void;
@@ -76,6 +81,7 @@ export interface UseRoomStore {
   pick(poolId: PoolId): void;
   setReady(): void;
   setMatchSettings(a: { poolId?: PoolId; format?: MatchFormat }): void;
+  visibility(episodeId: string, roundId: string, hidden: boolean): void;
   progress(stage: "upload" | "download" | "decode", pct: number): void;
   // W5 T9 — audio transfer lobby actions (the RoomConnection satisfies these;
   // the EMPTY stand-in no-ops / rejects them).
@@ -129,6 +135,7 @@ const EMPTY: UseRoom = {
   ready() {},
   pick() {},
   setMatchSettings() {},
+  visibility() {},
   forfeitMatch() {},
   leaveRoom() {},
   requestRematch() {},
@@ -185,6 +192,10 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
     (a: { poolId?: PoolId; format?: MatchFormat }) => store.setMatchSettings(a),
     [store],
   );
+  const visibility = useCallback(
+    (episodeId: string, roundId: string, hidden: boolean) => store.visibility(episodeId, roundId, hidden),
+    [store],
+  );
   const join = useCallback((code: string) => store.join(code), [store]);
   const remainingMs = useCallback(() => store.remainingMs(), [store]);
   const getBackgroundRule = useCallback(() => store.getBackgroundRule(), [store]);
@@ -218,6 +229,7 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       join,
       remainingMs,
       setMatchSettings,
+      visibility,
       pickSelection,
       audioAcked,
       progress,
@@ -231,6 +243,6 @@ export function useRoom(factory: () => UseRoomStore): UseRoom {
       leaveRoom,
       requestRematch,
     }),
-    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, getBackgroundRule, forfeitMatch, leaveRoom, requestRematch],
+    [snap, ready, pick, setReady, join, remainingMs, setMatchSettings, visibility, pickSelection, audioAcked, progress, clientReady, requestUploadIntent, requestDownloadUrl, getRestore, getBackgroundRule, forfeitMatch, leaveRoom, requestRematch],
   );
 }

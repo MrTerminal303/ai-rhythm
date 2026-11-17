@@ -24,7 +24,10 @@
 // chords through `page.keyboard`. The contrast math is computed in the page
 // (`getComputedStyle` on the actual tokens), not from a canvas pixel.
 //
-// These rows are UI-only (no PLAYING-phase lane input) — they are `@floor`.
+// These rows are UI-only. The two PLAYING-dependent rows (F-04 pause, P1-5
+// overlays) need a GPU to reach "playing" — they are `@complete` (the FLOOR
+// run skips them via `--grep-invert @complete`). The pure-DOM rows (F-06,
+// P1-11, prefers-reduced-motion) are `@floor`.
 
 import { expect, test, type Page } from "@playwright/test";
 
@@ -90,10 +93,10 @@ function composite(rgba: string, overHex: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// @floor — pause (F-04): the VISIBLE control exists and Esc pauses.
+// @complete — pause (F-04): the VISIBLE control exists and Esc pauses (GPU-gated: the start-click actionability window + the render loop need a real GPU; a no-GL box times out here, so this row is `@complete` — the FLOOR run skips it via `--grep-invert @complete`).
 // ---------------------------------------------------------------------------
 
-test("w5-design: pause — the VISIBLE control exists and Esc pauses (F-04) (FLOOR)", { tag: "@floor" }, async ({ page }, testInfo) => {
+test("w5-design: pause — the VISIBLE control exists and Esc pauses (F-04) (COMPLETE)", { tag: "@complete" }, async ({ page }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/play");
@@ -113,11 +116,11 @@ test("w5-design: pause — the VISIBLE control exists and Esc pauses (F-04) (FLO
 });
 
 // ---------------------------------------------------------------------------
-// @floor — every overlay: role=dialog, aria-labelledby resolves, focus moves
+// @complete — every overlay: role=dialog, aria-labelledby resolves, focus moves
 // in and out, Tab is trapped (M-03 + P1-5).
 // ---------------------------------------------------------------------------
 
-test("w5-design: overlays are dialogs — aria-labelledby resolves, focus in/out, Tab trapped (P1-5) (FLOOR)", { tag: "@floor" }, async ({ page }, testInfo) => {
+test("w5-design: overlays are dialogs — aria-labelledby resolves, focus in/out, Tab trapped (P1-5) (COMPLETE)", { tag: "@complete" }, async ({ page }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/play");

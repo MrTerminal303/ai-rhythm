@@ -76,7 +76,7 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
     // LOUNGE SHAPE (FLOOR): create → join → set_match_settings → pick → ready.
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -162,7 +162,7 @@ test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the d
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -232,7 +232,7 @@ test("w5-reconnect: socket-drop past 30 s forfeits; both-disconnect is a double-
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -295,7 +295,7 @@ test("w5-reconnect: both-disconnect — double-forfeit (no-winner) (COMPLETE)", 
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",

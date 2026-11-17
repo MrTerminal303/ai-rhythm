@@ -86,3 +86,41 @@ try {
 function dirNeeds(dir) {
   mkdirSync(dir, { recursive: true });
 }
+
+// C-1 (fix round 1): the SUGAR forms the real specs use — the template-literal
+// title `test(`w5-...`, ...)` + the singular `{ tag: "@floor" }` key. These
+// mirror `e2e/w5-design.spec.ts` / `e2e/w5-viewport.spec.ts` verbatim; the
+// validator must read them exactly as it reads the array form.
+test("sugar forms — template-literal title + `tag:` key (the real spec syntax)", () => {
+  const dir = join(tmp, "sugar");
+  dirNeeds(dir);
+  const floorFile = join(dir, "w5-floor-sugar.spec.ts");
+  writeFileSync(
+    floorFile,
+    `import { test } from "@playwright/test";\ntest(\`w5-sugar: floor-only via the singular tag key (FLOOR)\`, { tag: "@floor" }, async () => {\n  // fixture body\n});\n`,
+  );
+  const bothFile = join(dir, "w5-both-sugar.spec.ts");
+  writeFileSync(
+    bothFile,
+    `import { test } from "@playwright/test";\n` +
+      `test("w5-sugar: both-tagged via array + singular key", { tags: ["@floor"], tag: "@complete" }, async () => {\n  // fixture body\n});\n` +
+      `test("w5-sugar: singular-sugar floor-only row", { tag: "@floor" }, async () => {\n  // fixture body\n});\n` +
+      `test("w5-sugar: untagged row", {}, async () => {\n  // fixture body\n});\n`,
+  );
+  const { code, stdout } = runValidator(dir);
+  // The both-tagged + untagged rows fail; the singular-sugar floor-only row
+  // passes (exactly one of floor / complete).
+  assert.notEqual(code, 0, `the violating sugar rows must fail (got exit ${code}):\n${stdout}`);
+  assert.ok(
+    stdout.includes("w5-both-sugar.spec.ts:w5-sugar: both-tagged via array + singular key"),
+    `the both-tagged sugar id is listed:\n${stdout}`,
+  );
+  assert.ok(
+    stdout.includes("w5-both-sugar.spec.ts:w5-sugar: untagged row"),
+    `the untagged sugar id is listed:\n${stdout}`,
+  );
+  assert.ok(
+    !stdout.includes("w5-sugar: singular-sugar floor-only row"),
+    `the singular-sugar floor-only row is NOT listed:\n${stdout}`,
+  );
+});

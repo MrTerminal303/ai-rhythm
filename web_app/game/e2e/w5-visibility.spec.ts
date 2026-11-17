@@ -41,6 +41,7 @@ import {
   matchResultFrames,
   W5_ENABLED,
   sendViaStore,
+  waitRoomSocketOpen,
 } from "./w5-helpers";
 
 
@@ -52,11 +53,18 @@ function roomSocketUrl(code: string): string {
 }
 
 /** Inject a `visibility` frame through the /room store's own `send` seam
- *  (the cross-player socket frame — no input tool can express it). */
+ *  (the cross-player socket frame — no input tool can express it).
+ *
+ *  I-2 (fix round 1): the visibility frame travels the same `RoomConnection.send()`
+ *  path as `set_match_settings` — a frame written before the socket is `open`
+ *  (readyState === 1) is silently dropped, and the DO never sees it. Wait for
+ *  the store's snapshot to carry a non-empty `players[]` array (the DO has
+ *  acknowledged this socket's join) BEFORE the `send` so the frame is not lost. */
 async function sendVisibility(
   page: Page,
   a: { episodeId: string; roundId: string; hidden: boolean },
 ): Promise<void> {
+  await waitRoomSocketOpen(page);
   await page.evaluate((f) => {
     const w = window as unknown as { __roomStore?: { send?: (m: Record<string, unknown>) => void } };
     const store = w.__roomStore;
@@ -86,7 +94,7 @@ test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -163,7 +171,7 @@ test("w5-visibility: past 20 s the round is forfeited by the hidden player (serv
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -234,7 +242,7 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",

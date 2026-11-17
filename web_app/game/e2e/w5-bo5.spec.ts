@@ -126,7 +126,7 @@ test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@complete" }, async ({ br
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: MATCH_FORMAT });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -215,7 +215,7 @@ test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@complete" }, async ({
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: MATCH_FORMAT });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -277,7 +277,7 @@ test("w5-bo5: random-final determinism — the persisted pick is re-served, neve
   const room = await w5TwoContextLobby(browser);
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: MATCH_FORMAT });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",

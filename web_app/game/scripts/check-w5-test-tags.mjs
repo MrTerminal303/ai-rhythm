@@ -131,13 +131,16 @@ function listViaPlaywright() {
 
 /**
  * Extract the W5 tests' `id` + `tags` straight from the spec FILES in `dir`
- * (the dry-run path — no Playwright). Matches `test("title", ...)` calls and
- * reads the `tags: [...]` array inside each call's options object.
+ * (the dry-run path — no Playwright). Matches `test("title", ...)` AND
+ * `` test(`title`, ...) `` calls (the real specs' template-literal titles)
+ * and reads the options object's `tags: [...]` array OR the singular
+ * `tag: "..."` sugar key (the two are equivalent in Playwright).
  *
  * The id is `<rel-path>:<title>` so it lines up with the normal-mode ids.
- * Tags come from the `tags:` key's array members, read within a bounded
- * window after the title string (the fixture cases the validator's own test
- * constructs put the options object immediately after the title).
+ * Tags come from the `tags:` array's string members + a singular `tag: "..."`
+ * key, read within a bounded window after the title string (the fixture
+ * cases the validator's own test constructs put the options object
+ * immediately after the title).
  */
 function collectFromFiles(dir) {
   const out = [];
@@ -146,12 +149,20 @@ function collectFromFiles(dir) {
     .filter((f) => /w5-.*\.spec\.[cm]?[jt]s$/.test(f));
   for (const rel of files) {
     const text = readFileSync(join(dir, rel), "utf-8");
-    const callRe = /\btest\s*\(\s*(['"])([\s\S]*?)\1/g;
+    // Straight quotes (' / ") OR backticks for the title argument.
+    // The title is single-line; the next arg (the options object / handler)
+    // starts immediately after the closing quote.
+    const callRe = /\btest\s*\(\s*(['"`])([^\n`'"]*)\1/g;
     let m;
     while ((m = callRe.exec(text)) !== null) {
       const title = m[2];
+      // The options object (`{ tag: ... }` / `{ tags: [...] }`) sits between
+      // the title's closing quote and the test BODY's `=> {`. A bounded
+      // 4000-char tail window would bleed into the NEXT test's options and
+      // double-attribute its tags; cut at the first `=>` after the options.
       const afterTitle = m.index + m[0].length;
-      const window = text.slice(afterTitle, afterTitle + 4000);
+      const tail = text.slice(afterTitle, afterTitle + 4000);
+      const window = tail.slice(0, tail.indexOf("=>"));
       out.push({ id: `${rel}:${title}`, tags: extractTagsArray(window) });
       callRe.lastIndex = afterTitle;
     }
@@ -164,14 +175,22 @@ function normTag(t) {
   return String(t).replace(/^@/, "");
 }
 
-/** Read the `tags: [ ... ]` array's string members from a source window. */
+/** Read the `tags: [...]` array's string members (OR the singular
+ *  `tag: "..."` sugar key — equivalent in Playwright) from a source window. */
 function extractTagsArray(window) {
-  const m = /\btags\s*:\s*\[([^\]]*)\]/.exec(window);
-  if (m === null) return [];
   const members = [];
-  const strRe = /(['"])([\s\S]*?)\1/g;
-  let sm;
-  while ((sm = strRe.exec(m[1])) !== null) members.push(normTag(sm[2]));
+  const m = /\btags\s*:\s*\[([^\]]*)\]/.exec(window);
+  if (m !== null) {
+    const strRe = /(['"])([\s\S]*?)\1/g;
+    let sm;
+    while ((sm = strRe.exec(m[1])) !== null) members.push(normTag(sm[2]));
+  }
+  // Singular sugar form: `{ tag: "@floor" }` — bounded by `[^A-Za-z]tag` so
+  // it does NOT match inside `tags:`, `tags`, or `staggered`. A real array
+  // key `tags: [...]` is NOT a singular key — its members are read above.
+  const singular = window.replace(/tags\s*:\s*\[[^\]]*\]/g, "");
+  const s = /[^A-Za-z]tag\s*:\s*(['"])((?:[^'\\]|\\.)+)\1/.exec(singular);
+  if (s !== null) members.push(normTag(s[2]));
   return members;
 }
 

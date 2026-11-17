@@ -114,7 +114,7 @@ test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
     // LOUNGE SHAPE (the FLOOR row set): create → join → set_match_settings.
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -205,7 +205,7 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
     // LOUNGE SHAPE (FLOOR): create → join → set_match_settings.
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
@@ -285,7 +285,7 @@ test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag
   const { pageA, pageB, trackA, trackB, code, urlA, dispose } = room;
   try {
     // LOUNGE SHAPE (FLOOR) — the picker flow starts from the room.
-    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).toBeDefined();
+    await expect.poll(() => matchSeries(trackB, urlA), { timeout: 60_000 }).not.toBeNull();
     await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",

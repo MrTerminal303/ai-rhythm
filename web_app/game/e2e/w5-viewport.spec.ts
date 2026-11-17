@@ -26,6 +26,8 @@
 // records the ceiling there). They are `@floor`.
 
 import { expect, test } from "@playwright/test";
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 
 const VIEWPORTS: Array<{ width: number; height: number }> = [
   { width: 1920, height: 1080 },
@@ -109,10 +111,25 @@ async function noClippedControls(page: import("@playwright/test").Page): Promise
   expect(clipped, `these controls are clipped off the viewport's right edge: ${clipped.join(", ")}`).toEqual([]);
 }
 
-/** A committed screenshot under `e2e/screenshots/`. */
-async function shot(page: import("@playwright/test").Page, screen: Screen, w: number, h: number): Promise<void> {
-  const path = require("node:path").join(__dirname, "screenshots", `w5-${screen}-${w}x${h}.png`);
-  await page.screenshot({ path, fullPage: false });
+/** A committed screenshot under `e2e/screenshots/` (the brief's named matrix;
+ *  the run also captures the Playwright artifacts in test-results/).
+ *
+ *  `process.cwd()` is the `e2e/` directory when Playwright runs from the
+ *  repo root (`pnpm --filter @airhythm/web exec playwright test`), so
+ *  `join(process.cwd(), "screenshots")` resolves to `e2e/screenshots/`
+ *  without needing `import.meta.url` (CJS transpile context). */
+async function shot(
+  page: import("@playwright/test").Page,
+  screen: Screen,
+  w: number,
+  h: number,
+): Promise<void> {
+  const shotDir = join(process.cwd(), "screenshots");
+  mkdirSync(shotDir, { recursive: true });
+  await page.screenshot({
+    path: join(shotDir, `w5-${screen}-${w}x${h}.png`),
+    fullPage: false,
+  });
 }
 
 // ---------------------------------------------------------------------------

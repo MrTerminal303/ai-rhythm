@@ -218,11 +218,22 @@ export function matchSeries(
   };
 }
 
+/** Playwright's `expect.any(...)` / `expect.not.stringMatching(...)` are
+ *  AsymmetricMatchers — they only match inside `expect(x).toBe(y)` / `toEqual`,
+ *  never under a hand-rolled `===`. The matcher exposes `asymmetricMatch`; this
+ *  helper routes it so `waitMatchSeries` can accept BOTH exact values and
+ *  asymmetric matchers (`pickDeadlineMs: expect.any(Number)`). */
+const matches = (actual: unknown, want: unknown): boolean =>
+  want !== null && typeof want === "object" && "asymmetricMatch" in want
+    ? (want as { asymmetricMatch(x: unknown): boolean }).asymmetricMatch(actual)
+    : actual === want;
+
 /** Wait (poll) until the DO's own `state` carries the match series the brief
  *  names — `phase` + `format` + `pickerSlot` + the win counters. The wire is
  *  the source of truth, not the DOM (the readout is the app's; the frame is
  *  the DO's). `want` is a partial matcher: any field whose value is
- *  `undefined` is skipped; every present field must equal the snapshot's. */
+ *  `undefined` is skipped; every present field must equal the snapshot's
+ *  (exact `===` OR a Playwright AsymmetricMatcher via `asymmetricMatch`). */
 export async function waitMatchSeries(
   track: { frames: CapturedFrame[] },
   url: string,
@@ -234,7 +245,9 @@ export async function waitMatchSeries(
       () => {
         const s = matchSeries(track, url);
         if (s === null) return false;
-        return Object.entries(want).every(([k, v]) => v === undefined || s[k as keyof typeof s] === v);
+        return Object.entries(want).every(
+          ([k, v]) => v === undefined || matches(s[k as keyof typeof s], v),
+        );
       },
       { timeout, message: `the DO's state never carried ${JSON.stringify(want)}` },
     )
@@ -317,16 +330,70 @@ export { clickUntilSettled };
 // observed by the tracker (no `page.evaluate` injects a JUDGEMENT frame).
 // ---------------------------------------------------------------------------
 
+/** Wait for the /room store's underlying WebSocket to be OPEN (the DO has
+ *  acknowledged this socket's `join`). `RoomConnection.send()` silently drops
+ *  a frame if `ws.readyState !== 1` (the app's own contract: "messages written
+ *  before the socket is open are dropped"). The store's initial snapshot
+ *  carries `players: []` (the pre-join shape), so a non-empty `players[]`
+ *  array is the reliable "the DO has seen this socket's join" signal — the
+ *  socket's `open` and the DO's `state_self` delivery are the same commit,
+ *  and `sendViaStore` is only safe AFTER that. This guard is the I-2
+ *  fix-round-1 socket-open wait. */
+export async function waitRoomSocketOpen(page: Page, timeout = 60_000): Promise<void> {
+  await page
+    .waitForFunction(
+      () => {
+        // Fix round 1 (reviewer note): `getSnapshot()` is NOT a socket-open
+        // signal — the DO's first `state` broadcast arrives before the
+        // browser's `onopen` callback fires, so `revision > 0` can be true
+        // while `ws.readyState === 0` (CONNECTING). Poll the store's own
+        // `ws` field directly: `RoomConnection.ws` is private in TS but
+        // structurally present on the runtime object.
+        const w = window as unknown as {
+          __roomStore?: { ws?: { readyState: number } | null };
+        };
+        return w.__roomStore?.ws?.readyState === 1;
+      },
+      undefined,
+      { timeout, polling: 100 },
+    );
+}
+
 /** Send a frame through the /room store's own `send` seam
  *  (`window.__roomStore`). The /room page exposes `__roomStore` (gated on
  *  NEXT_PUBLIC_E2E); the spec reads it to send the DO's own protocol frames
  *  (`set_match_settings`). The connection's `send` is the app's own transport
  *  — the DO's own wire, observed by the tracker (no `page.evaluate` injects a
- *  JUDGEMENT frame). */
+ *  JUDGEMENT frame).
+ *
+ *  I-2 (fix round 1): the app's `RoomConnection.send()` silently drops a frame
+ *  if `ws.readyState !== 1` ("messages written before the socket is open are
+ *  dropped"). The `inLobby` DOM check (the DO's `state_self` landed) is the
+ *  same commit as the socket's `open` — `waitRoomSocketOpen`'s non-empty
+ *  `players[]` signal is the authoritative "the DO has seen this socket's
+ *  join" — and a `sendViaStore` fired between the DOM check and that signal
+ *  is lost. This guard is the socket-open wait the 9 room-dependent FLOOR
+ *  failures (3 audio + 1 match + 2 reconnect + 3 visibility) need: a dropped
+ *  `set_match_settings` → the room never leaves LOBBY → `waitMatchSeries`
+ *  times out on "PICKING never observed". */
 export async function sendViaStore(page: Page, frame: Record<string, unknown>): Promise<void> {
+  await waitRoomSocketOpen(page);
   await page.evaluate((f) => {
-    const w = window as unknown as { __roomStore?: { send?: (m: Record<string, unknown>) => void } };
+    const w = window as unknown as {
+      __roomStore?: {
+        send?: (m: Record<string, unknown>) => void;
+        ws?: { readyState: number } | null;
+        getSnapshot?: () => { players?: { playerId: string }[] } | null;
+      };
+    };
     const store = w.__roomStore;
+    // DIAG: confirm ws.readyState + players.length at the moment the frame is sent.
+    console.log(
+      `[sendViaStore] type=${(f as Record<string, unknown>).type} ` +
+        `ws.readyState=${store?.ws?.readyState ?? "N/A"} ` +
+        `players.length=${store?.getSnapshot?.()?.players?.length ?? "N/A"} ` +
+        `frame=${JSON.stringify(f)}`,
+    );
     if (store?.send) store.send(f);
   }, JSON.parse(JSON.stringify(frame)));
 }

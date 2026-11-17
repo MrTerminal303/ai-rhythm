@@ -37,7 +37,7 @@
 // pick/deadline windows ≈ 90 s. Per-test timeout 600 000 ms (the same whole-
 // test budget the w4-round suite uses under the D41 ceiling).
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   // harness
   w5TwoContextLobby,
@@ -47,6 +47,10 @@ import {
   stateFrames,
   // per-spec audio gate (the D41 ceiling: the PLAYING phase is @complete)
   W5_ENABLED,
+  // I-2 (fix round 1): send a frame through the /room store's own `send` seam
+  // (the connection's `send` silently drops a frame if `ws.readyState !== 1`;
+  // the guard in `sendViaStore` waits for the room to be live first).
+  sendViaStore,
   // w4-round's timing helpers
   HOLD_KEY,
   HOLD_TAIL_MS,
@@ -60,20 +64,6 @@ const START_BUDGET_MS = 45_000;
 const MATCH_TIMEOUT_MS = 600_000;
 
 const MATCH_FORMAT = "BO3" as const;
-
-/** Send a frame through the /room store's own `send` seam
- *  (`window.__roomStore`). The /room page exposes `__roomStore` (gated on
- *  NEXT_PUBLIC_E2E); the spec reads it to send the DO's own protocol frames
- *  (`set_match_settings`). The connection's `send` is the app's own transport
- *  — the DO's own wire, observed by the tracker (no `page.evaluate` injects a
- *  JUDGEMENT frame). */
-export async function sendViaStore(page: Page, frame: Record<string, unknown>): Promise<void> {
-  await page.evaluate((f) => {
-    const w = window as unknown as { __roomStore?: { send?: (m: Record<string, unknown>) => void } };
-    const store = w.__roomStore;
-    if (store?.send) store.send(f);
-  }, JSON.parse(JSON.stringify(frame)));
-}
 
 /** The DO's own `state` broadcast's `room` match-series fields, read off the
  *  tracker's `state` frames — the wire truth. */
@@ -105,7 +95,7 @@ test("w5-match: BO3 match shape — create → join → format → picker → pi
     // The DO commits LOBBY → PICKING + the first pick attempt.
     await expect
       .poll(() => matchSeries(trackA, urlA), { timeout: 60_000 })
-      .toBeDefined();
+      .not.toBeNull();
     await waitMatchSeries(trackA, urlA, {
       phase: "PICKING",
       format: MATCH_FORMAT,

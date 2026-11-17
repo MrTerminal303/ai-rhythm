@@ -15,7 +15,14 @@
 // to the same signature. `webSocketError` takes `(ws, err)` — the platform
 // passes the error; the stub declares both params.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch, playerAccuracy } from "@airhythm/shared";
+import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS as PICK_DEADLINE_DEFAULT, RESULT_ADVANCE_MS, type ClientMessage, type TargetKind, decideMatch, playerAccuracy } from "@airhythm/shared";
+import {
+  canonicalJson,
+  canonicalizeBeatmap,
+  findPoolSlotBySongKey,
+  PREPARING_DEADLINE_MS,
+  type Selection,
+} from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
 import { scheduleEvent, type ApplyOutcome, nextDueMs } from "./room/scheduler.js";
 import { ensureSchema, matchSeedHex, mintMatchSeed, deriveDeadlines, type RoomRow, type SqlLike } from "./room/schema.js";
@@ -29,7 +36,14 @@ import {
 import { recipients } from "./room/broadcast.js";
 import { planActivation } from "./room/selection.js";
 import { activateRound } from "./room/store.js";
-import { markClientReady, getAudioIntent, getRoundSelection, markVerified, openIntent } from "./room/audio-intent.js";
+import {
+  markClientReady,
+  getAudioIntent,
+  getRoundSelection,
+  markVerified,
+  openIntent,
+  persistSelection,
+} from "./room/audio-intent.js";
 import { buildVerifyRequest, parseVerifyReply, resolveAudioBinding } from "./room/audio-transfer.js";
 import { deriveRoomHmacKey, signRequest } from "./audio-hmac.js";
 import { admitFrame, parseMessage, rejectionExceeded } from "./room/batch-guard.js";
@@ -73,6 +87,17 @@ const EMPTY_LOG_REPLAY_HASH = (() => {
 
 /** A socket-shaped value carrying the two-stage attachment. */
 type Socket = FakeSocketLike;
+
+/**
+ * The pick-deadline budget: `env.PICK_DEADLINE_MS` when it is a positive
+ * integer, otherwise the shared default (90 s). The e2e harness inlines this
+ * Worker var into the running Worker so a pick deadline can be compressed for
+ * fast rows; production leaves it unset (spec §2.2's 90 s).
+ */
+const pickDeadlineMs = (env: unknown): number => {
+  const raw = Number((env as Record<string, unknown> | null)?.PICK_DEADLINE_MS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : PICK_DEADLINE_DEFAULT;
+};
 
 /** Platform `WebSocket` downcast to the socket surface the DO uses. */
 const asSocket = (ws: WebSocket): Socket => ws as unknown as Socket;
@@ -447,6 +472,12 @@ export class RoomDO extends DurableObject<unknown> {
           socket.send(
             JSON.stringify({ type: "pong", t: msg.t, serverTimeMs: this.nowMs() }),
           );
+          return;
+        // W5 T20b — the DO-side `pick` handler (T9's client `pickSelection`
+        // frame was silently dropped here — the 9 e2e @complete rows' shared
+        // root cause): resolve the untrusted input + persist the Selection.
+        case "pick":
+          await this.handlePick(socket, msg, rowAfter);
           return;
       }
       return;
@@ -834,12 +865,19 @@ export class RoomDO extends DurableObject<unknown> {
       );
       // In LOBBY: the set_match_settings commit is the LOBBY → PICKING
       // transition (spec §2.2). Mint the FIRST pick attempt — P((N-1) mod
-      // 2) with N=1 gives the picker slot 1 (p1), the round-1 picker.
+      // 2) with N=1 gives the picker slot 1 (p1), the round-1 picker — and the
+      // match identity (`match_id`, 32 lowercase hex) the W5 match series
+      // keys on (the pick's persisted selection row carries it; the client's
+      // snapshot reads it once the match starts).
       if (room.phase === "LOBBY") {
         const attemptId = crypto.randomUUID();
+        const matchId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
         sql.exec(
           `UPDATE room SET
              phase = 'PICKING',
+             match_id = ?,
              round_attempt_id = ?,
              pick_attempt_id = ?, pick_attempt_number = 1,
              pick_attempt_started_ms = ?, pick_attempt_deadline_ms = ?,
@@ -847,10 +885,11 @@ export class RoomDO extends DurableObject<unknown> {
              next_alarm_ms = ?, next_alarm_kind = 'idle',
              revision = revision + 1
            WHERE code = ? AND phase = 'LOBBY'`,
+          matchId,
           attemptId,
           attemptId,
           now,
-          now + PICK_DEADLINE_MS,
+          now + pickDeadlineMs(this.env),
           now + IDLE_EXPIRY_MS,
           code,
         );
@@ -859,8 +898,8 @@ export class RoomDO extends DurableObject<unknown> {
         scheduleEvent(sql, {
           id: `pick-deadline-${attemptId}`,
           kind: "state",
-          dueMs: now + PICK_DEADLINE_MS,
-          payload: { phase: "PICKING", deadlineMs: now + PICK_DEADLINE_MS },
+          dueMs: now + pickDeadlineMs(this.env),
+          payload: { phase: "PICKING", deadlineMs: now + pickDeadlineMs(this.env) },
           nowMs: now,
         });
         scheduleEvent(sql, {
@@ -1298,6 +1337,7 @@ export class RoomDO extends DurableObject<unknown> {
       code: this.code(),
       generation: row.generation,
       slotSocketGen: slotGen,
+      pickDeadlineMs: pickDeadlineMs(this.env),
     });
     for (const eff of res.effects) this.deliverReconcileEffect(eff, slotGen);
   }
@@ -1645,7 +1685,7 @@ export class RoomDO extends DurableObject<unknown> {
         attemptId,
         attemptId,
         now,
-        now + PICK_DEADLINE_MS,
+        now + pickDeadlineMs(this.env),
         pickerSlot,
         now + IDLE_EXPIRY_MS,
         this.code(),
@@ -1655,8 +1695,8 @@ export class RoomDO extends DurableObject<unknown> {
       scheduleEvent(tx, {
         id: `pick-deadline-${attemptId}`,
         kind: "state",
-        dueMs: now + PICK_DEADLINE_MS,
-        payload: { phase: "PICKING", deadlineMs: now + PICK_DEADLINE_MS },
+        dueMs: now + pickDeadlineMs(this.env),
+        payload: { phase: "PICKING", deadlineMs: now + pickDeadlineMs(this.env) },
         nowMs: now,
       });
       scheduleEvent(tx, {
@@ -2082,6 +2122,232 @@ export class RoomDO extends DurableObject<unknown> {
   }
 
   // --- W5 T10: the audio-transfer handlers (the DO is the ONLY /audio/* caller)
+
+  /** `pick` (W5 T20b): resolve the untrusted `PickSelectionInput` into the
+   *  canonical `Selection`, PERSIST it (`persistSelection`) in ONE
+   *  `transactionSync` with the phase move (PICKING/PICKING_FINAL → PREPARING),
+   *  and commit the match's selection state. Non-picker → TERMINAL wire error;
+   *  verification failure (an unverified upload) → the room STAYS in PICKING.
+   *
+   *  The selection's content hashes come from the AUTHORITIES, never the client:
+   *  pool keys/hashes from the bundled manifest (`findPoolSlotBySongKey`,
+   *  P1-1 R33); the import beatmap's hash is computed over its canonical form
+   *  (the same `hashBeatmap(canonicalJson(...))` the pool guard uses); an
+   *  upload's objectKey + hashes + metadata are read from the DO's OWN
+   *  `audio_intents` row (status MUST be 'verified' — I3's PREPARING-entry gate).
+   *  A client-supplied selectionId / contentHash / objectKey / metadata would
+   *  fail the strict frame schema (P2-4 R26), so the input is only sources +
+   *  keys; everything trusted is rebuilt here.
+   */
+  private async handlePick(
+    socket: Socket,
+    msg: ClientMessage,
+    row: RoomRow,
+  ): Promise<void> {
+    if (msg.type !== "pick") return;
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) {
+      // A provisional socket's non-join frame was already refused at stage 4;
+      // reaching here means a joined-looking attachment failed the admit. No-op.
+      return;
+    }
+    // J1 discipline (T21 audit): a refusal is a TERMINAL wire frame, never a
+    // silent drop.
+    const refuse = (code: string, message: string): void => {
+      socket.send(JSON.stringify({ type: "error", code, roundId: row.round_attempt_id, message }));
+    };
+    if (row.phase !== "PICKING" && row.phase !== "PICKING_FINAL") {
+      return refuse("stale_selection", "no pick is open");
+    }
+    if (row.picker_slot === null || row.picker_slot !== att.slot) {
+      return refuse("not_owner", "only the picker may submit a pick");
+    }
+    if (row.match_id === null || row.round_attempt_id === null) {
+      return refuse("stale_selection", "no active round");
+    }
+    const roundId = row.round_attempt_id;
+    const matchId = row.match_id;
+
+    const input = msg.selection;
+    // Resolve the audio source. Pool audio hashes are manifest-authoritative.
+    let audioContentHash: string;
+    let uploadId = "";
+    let audioObjectKey = "";
+    let audioMetadata: { durationMs: number; codec: string; sampleRate: number; channels: number } | null = null;
+    if (input.audioSource === "pool") {
+      const slot = findPoolSlotBySongKey(input.poolAudioKey);
+      if (slot === undefined) {
+        return refuse("unknown_pool_key", `pool audio key '${input.poolAudioKey}' is not in the manifest`);
+      }
+      audioContentHash = slot.audioContentHash;
+    } else {
+      // Upload audio: the verified `audio_intents` row is the authority for the
+      // object key + the content hashes + the metadata (never the client input).
+      const intent = getAudioIntent(this.sql(), input.uploadId);
+      if (intent === null || intent.roomId !== this.code() || intent.playerId !== att.playerId) {
+        return refuse("unknown_upload", "unknown upload");
+      }
+      if (intent.status !== "verified" || intent.verifiedMetadata === null) {
+        // I3 — the PREPARING-entry gate FAILS: the bytes have not been verified,
+        // so the pick is recoverable — the room STAYS in PICKING for the SAME
+        // attempt (the picker re-submits after the verify). The typed frame is
+        // `audio_verify_error`, correlated by uploadId (P1-1 R31 — NOT requestId).
+        socket.send(
+          JSON.stringify({
+            type: "audio_verify_error",
+            uploadId: input.uploadId,
+            code: intent.status === "open" ? "not_verified" : `status_${intent.status}`,
+            message: `upload ${input.uploadId} is not verified (status '${intent.status}')`,
+          }),
+        );
+        return;
+      }
+      uploadId = input.uploadId;
+      audioObjectKey = intent.objectKey;
+      audioContentHash = intent.verifiedMetadata.sha256;
+      audioMetadata = {
+        durationMs: intent.verifiedMetadata.durationMs,
+        codec: intent.verifiedMetadata.codec,
+        sampleRate: intent.verifiedMetadata.sampleRate,
+        channels: intent.verifiedMetadata.channels,
+      };
+    }
+
+    // Resolve the beatmap source. Pool: the manifest key. Import: the inline
+    // bytes, hashed over the canonical form (the same `hashBeatmap`
+    // (canonicalJson(...)) pipeline the pool manifest + the activation guard
+    // derive from — so the `client_ready` beatmap hash is the chart's hash).
+    let beatmapContentHash: string;
+    let beatmapInline: string | null = null;
+    let beatmapMetadata: { difficulty: string; durationMs: number; noteCount: number } | null = null;
+    if (input.beatmapSource === "pool") {
+      const slot = findPoolSlotBySongKey(input.poolBeatmapKey);
+      if (slot === undefined) {
+        return refuse("unknown_pool_key", `pool beatmap key '${input.poolBeatmapKey}' is not in the manifest`);
+      }
+      beatmapContentHash = slot.beatmapContentHash;
+    } else {
+      beatmapInline = input.beatmapInline;
+      // The structural check (persistSelection's pre-parse cap + bounds) runs
+      // on the same canonical bytes; a malformed import is refused before the
+      // tx (the tx would otherwise roll back on the throw).
+      let canonical: string;
+      try {
+        const chart = canonicalizeBeatmap(JSON.parse(beatmapInline));
+        canonical = canonicalJson(chart);
+      } catch (e) {
+        return refuse("bad_batch", `imported beatmap is not valid (${e instanceof Error ? e.message : String(e)})`);
+      }
+      beatmapContentHash = await this.sha256Hex(canonical);
+      const parsed = JSON.parse(beatmapInline) as { notes?: unknown[] };
+      const notes = Array.isArray(parsed.notes) ? parsed.notes : [];
+      beatmapMetadata = { difficulty: "", durationMs: 0, noteCount: notes.length };
+    }
+
+    // The canonical Selection (DO-constructed; the client's untrusted fields
+    // never survive into it). P2-4 R26: selectionId/hashes/objectKey/metadata
+    // are server-built. The four variants are built explicitly so TypeScript's
+    // discriminated-union narrowing is exact (a spread of a conditional field
+    // bag widens to `"import" | "pool"` and breaks the union).
+    const selId = crypto.randomUUID().replace(/-/g, "").slice(0, 32);
+    let selection: Selection;
+    if (input.audioSource === "pool") {
+      selection =
+        input.beatmapSource === "pool"
+          ? {
+              selectionId: selId,
+              audioSource: "pool",
+              poolAudioKey: input.poolAudioKey,
+              audioContentHash,
+              beatmapSource: "pool",
+              poolBeatmapKey: input.poolBeatmapKey,
+              beatmapContentHash,
+            }
+          : {
+              selectionId: selId,
+              audioSource: "pool",
+              poolAudioKey: input.poolAudioKey,
+              audioContentHash,
+              beatmapSource: "import",
+              beatmapInline: beatmapInline!,
+              beatmapMetadata: beatmapMetadata!,
+              beatmapContentHash,
+            };
+    } else {
+      selection =
+        input.beatmapSource === "pool"
+          ? {
+              selectionId: selId,
+              audioSource: "upload",
+              uploadId,
+              audioObjectKey,
+              audioContentHash,
+              audioMetadata: audioMetadata!,
+              beatmapSource: "pool",
+              poolBeatmapKey: input.poolBeatmapKey,
+              beatmapContentHash,
+            }
+          : {
+              selectionId: selId,
+              audioSource: "upload",
+              uploadId,
+              audioObjectKey,
+              audioContentHash,
+              audioMetadata: audioMetadata!,
+              beatmapSource: "import",
+              beatmapInline: beatmapInline!,
+              beatmapMetadata: beatmapMetadata!,
+              beatmapContentHash,
+            };
+    }
+
+    // ONE transaction: persist the selection (the re-pick UPSERT + the prior
+    // readiness delete, P1-5 R29) + move to PREPARING + commit the match's
+    // selection state. `persistSelection` is async, so its body runs in the
+    // same sync `transactionSync` callback as the phase move (no await inside).
+    const now = this.nowMs();
+    let ok = false;
+    this.state.storage.transactionSync(() => {
+      const sql = this.sql();
+      // Mirror the pool manifest + beatmap hash for the room row's W4 content
+      // guard (the `client_ready` content check) + the snapshot's pool readout.
+      const slotForRoom =
+        input.audioSource === "pool" ? findPoolSlotBySongKey(input.poolAudioKey) : undefined;
+      sql.exec(
+        `UPDATE room SET
+           phase = 'PREPARING',
+           preparing_started_ms = ?, preparing_deadline_ms = ?,
+           pick_attempt_number = 0, pick_attempt_id = NULL,
+           pick_attempt_started_ms = NULL, pick_attempt_deadline_ms = NULL,
+           selected_pool_id = ?, selected_content_hash = ?,
+           revision = revision + 1
+         WHERE code = ? AND phase IN ('PICKING','PICKING_FINAL')`,
+        now,
+        now + PREPARING_DEADLINE_MS,
+        slotForRoom?.id ?? null,
+        slotForRoom?.beatmapContentHash ?? beatmapContentHash,
+        this.code(),
+      );
+      void persistSelection(sql, {
+        matchId,
+        roundId,
+        selection,
+        nowMs: now,
+      });
+      scheduleEvent(sql, {
+        id: `preparing-deadline-${roundId}`,
+        kind: "state",
+        dueMs: now + PREPARING_DEADLINE_MS,
+        payload: { phase: "PREPARING", deadlineMs: now + PREPARING_DEADLINE_MS },
+        nowMs: now,
+      });
+      ok = true;
+    });
+    if (!ok) return;
+    this.armAlarm(this.sql());
+    // Commit before delivery: `state` carries the new phase + selectionId.
+    this.broadcastState();
+  }
 
   /** `request_upload_intent` — the sender must own the CURRENT picker slot
    *  (P0-3). Mints/recovers the intent, probes Storage for an existing

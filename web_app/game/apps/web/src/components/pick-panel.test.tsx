@@ -86,7 +86,6 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
     expect(onPick).toHaveBeenCalledTimes(1);
     const input = onPick.mock.calls[0]![0] as PickSelectionInput;
     expect(input).toEqual({
-      type: "pick",
       audioSource: "pool",
       poolAudioKey: "short",
       beatmapSource: "pool",
@@ -111,7 +110,6 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
     expect(onPick).toHaveBeenCalledTimes(1);
     const input = onPick.mock.calls[0]![0] as PickSelectionInput;
     expect(input).toEqual({
-      type: "pick",
       audioSource: "upload",
       uploadId: "up-1",
       beatmapSource: "pool",
@@ -149,7 +147,6 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
         expect(onPick).toHaveBeenCalledTimes(1);
         const input = onPick.mock.calls[0]![0] as PickSelectionInput;
         expect(input).toMatchObject({
-          type: "pick",
           audioSource: "pool",
           poolAudioKey: "short",
           beatmapSource: "import",

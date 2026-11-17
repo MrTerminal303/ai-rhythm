@@ -141,6 +141,9 @@ export interface ReconcileDeps {
   code: string;
   generation: string;
   slotSocketGen: (slot: 1 | 2) => number | null;
+  /** The pick-deadline budget (ms). W5 T20b: the DO passes `env.PICK_DEADLINE_MS`
+   *  when set, so the attempt-2 deadline matches the set_match_settings mint. */
+  pickDeadlineMs?: number;
 }
 
 /** The live-socket view `reconcilePhase` reads through `deps.sockets` —
@@ -501,7 +504,7 @@ export async function reconcilePhase(deps: ReconcileDeps): Promise<ReconcileResu
              pick_attempt_deadline_ms = ?, revision = revision + 1
            WHERE code = ? AND phase = 'PICKING' AND pick_attempt_number = 1`,
           now,
-          now + PICK_DEADLINE_MS,
+          now + (deps.pickDeadlineMs ?? PICK_DEADLINE_MS),
           code,
         );
       });

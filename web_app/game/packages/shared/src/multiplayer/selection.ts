@@ -24,11 +24,13 @@ import { MAX_BEATMAP_INLINE_BYTES } from "../constants.js";
 /** The untrusted pick input — four legal source combinations (P1-4 R28).
  *  Each variant is a strictObject: an unknown field (a client-supplied
  *  selectionId, a content hash, an objectKey, metadata) fails the frame.
+ *  The frame itself already carries `type: "pick"` (`clientMessageSchema`'s
+ *  wrapper), so the input does NOT repeat it — a second literal would make the
+ *  nested value fail the strict schema for every real frame.
  *  `beatmapInline` is a non-empty UTF-8 string; the MAX_BEATMAP_INLINE_BYTES
  *  byte cap is a DO-side pre-filter measured BEFORE parse (P2-8 R24 / P2-1
  *  R25 — the schema only proves non-empty, never the byte count). */
 const poolPoolPickInputSchema = z.strictObject({
-  type: z.literal("pick"),
   audioSource: z.literal("pool"),
   poolAudioKey: z.string().min(1),
   beatmapSource: z.literal("pool"),
@@ -36,7 +38,6 @@ const poolPoolPickInputSchema = z.strictObject({
 });
 
 const poolImportPickInputSchema = z.strictObject({
-  type: z.literal("pick"),
   audioSource: z.literal("pool"),
   poolAudioKey: z.string().min(1),
   beatmapSource: z.literal("import"),
@@ -44,7 +45,6 @@ const poolImportPickInputSchema = z.strictObject({
 });
 
 const uploadPoolPickInputSchema = z.strictObject({
-  type: z.literal("pick"),
   audioSource: z.literal("upload"),
   uploadId: z.string().min(1),
   beatmapSource: z.literal("pool"),
@@ -52,7 +52,6 @@ const uploadPoolPickInputSchema = z.strictObject({
 });
 
 const uploadImportPickInputSchema = z.strictObject({
-  type: z.literal("pick"),
   audioSource: z.literal("upload"),
   uploadId: z.string().min(1),
   beatmapSource: z.literal("import"),

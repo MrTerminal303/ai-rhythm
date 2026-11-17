@@ -111,7 +111,6 @@ export function PickPanel(p: PickPanelProps) {
   const submitPick = (): void => {
     if (!canSubmitAudio || p.uploadedAudio == null) return;
     p.onPick({
-      type: "pick",
       audioSource: "upload",
       uploadId: p.uploadedAudio.uploadId,
       beatmapSource: "pool",
@@ -168,7 +167,6 @@ export function PickPanel(p: PickPanelProps) {
               data-testid={`pick-pool-${slot.id}`}
               onClick={() =>
                 p.onPick({
-                  type: "pick",
                   audioSource: "pool",
                   poolAudioKey: slot.id,
                   beatmapSource: "pool",
@@ -243,7 +241,6 @@ export function PickPanel(p: PickPanelProps) {
               if (beatmapInline === null) return;
               if (p.uploadedAudio != null) {
                 p.onPick({
-                  type: "pick",
                   audioSource: "upload",
                   uploadId: p.uploadedAudio.uploadId,
                   beatmapSource: "import",
@@ -251,7 +248,6 @@ export function PickPanel(p: PickPanelProps) {
                 });
               } else {
                 p.onPick({
-                  type: "pick",
                   audioSource: "pool",
                   poolAudioKey: "short",
                   beatmapSource: "import",

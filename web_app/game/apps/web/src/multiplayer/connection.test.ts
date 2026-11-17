@@ -1172,7 +1172,6 @@ describe("requestUploadIntent / requestDownloadUrl — requestId correlation (W5
     const h = makeHarness();
     await h.conn.open;
     h.conn.pick({
-      type: "pick",
       audioSource: "pool",
       poolAudioKey: "short",
       beatmapSource: "pool",

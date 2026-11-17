@@ -17,8 +17,11 @@ import { MAX_BEATMAP_INLINE_BYTES } from "../constants.js";
 
 const POOL = "file:w4-short";
 
+// W5 T20b — the selection input carries NO `type` member: the `pick` frame
+// itself is `{ type: "pick", selection }` (clientMessageSchema wraps the
+// input), so a nested `type` literal made every real frame fail the strict
+// parse (the 9 e2e rows' shared root cause).
 const poolPoolPick: PickSelectionInput = {
-  type: "pick",
   audioSource: "pool",
   poolAudioKey: POOL,
   beatmapSource: "pool",
@@ -30,21 +33,18 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     for (const input of [
       poolPoolPick,
       {
-        type: "pick",
         audioSource: "pool",
         poolAudioKey: POOL,
         beatmapSource: "import",
         beatmapInline: JSON.stringify({ keys: 4, notes: [] }),
       },
       {
-        type: "pick",
         audioSource: "upload",
         uploadId: "u1",
         beatmapSource: "pool",
         poolBeatmapKey: POOL,
       },
       {
-        type: "pick",
         audioSource: "upload",
         uploadId: "u1",
         beatmapSource: "import",
@@ -71,6 +71,13 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     expect(pickSelectionInputSchema.safeParse(bad).success).toBe(false);
   });
 
+  it("a nested `type` member is rejected (the frame owns `type`, not the input)", () => {
+    // W5 T20b: the frame is `{ type: "pick", selection }`; a `type` inside the
+    // selection is an unknown key (strictObject) and must fail.
+    const bad = { ...poolPoolPick, type: "pick" } as unknown;
+    expect(pickSelectionInputSchema.safeParse(bad).success).toBe(false);
+  });
+
   it("a client-supplied selectionId / content hashes / audioObjectKey / audioMetadata is rejected", () => {
     // These fields belong to the CANONICAL Selection only — never the input.
     const cases: Array<Record<string, unknown>> = [
@@ -92,7 +99,6 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
 
   it("beatmapInline is a non-empty string (the byte cap is a DO-side pre-filter, P2-8 R24)", () => {
     const emptyInline = {
-      type: "pick",
       audioSource: "pool",
       poolAudioKey: POOL,
       beatmapSource: "import",
@@ -101,7 +107,6 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     expect(pickSelectionInputSchema.safeParse(emptyInline).success).toBe(false);
     // The schema does NOT enforce the byte cap — that is the DO's job:
     const big = {
-      type: "pick",
       audioSource: "pool",
       poolAudioKey: POOL,
       beatmapSource: "import",
@@ -115,7 +120,6 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     // beatmapSources — the union has NO cross variant:
     expect(
       pickSelectionInputSchema.safeParse({
-        type: "pick",
         audioSource: "pool",
         poolAudioKey: POOL,
         beatmapSource: "upload",
@@ -123,7 +127,6 @@ describe("pickSelectionInputSchema (the UNTRUSTED browser pick input)", () => {
     ).toBe(false);
     expect(
       pickSelectionInputSchema.safeParse({
-        type: "pick",
         audioSource: "upload",
         uploadId: "u1",
         beatmapSource: "upload",

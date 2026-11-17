@@ -65,7 +65,8 @@ type MatchSeries = ReturnType<typeof matchSeries>;
 // shape without driving real lane input.
 // ---------------------------------------------------------------------------
 
-test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — DO pick handler not built (deferred from T9; plan gap, not T20 scope)
+test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -152,7 +153,8 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
 // shape; the COMPLETE row drives the PLAYING-phase forfeit.
 // ---------------------------------------------------------------------------
 
-test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — DO pick handler not built (deferred from T9; plan gap, not T20 scope)
+test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

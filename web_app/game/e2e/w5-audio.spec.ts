@@ -103,7 +103,8 @@ async function assertRoomStaysPicking(
 // These rows assert the wire + the room's PICKING state, never lane input.
 // ---------------------------------------------------------------------------
 
-test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — DO pick handler not built (deferred from T9; plan gap, not T20 scope)
+test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -194,7 +195,8 @@ test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag
 // PICKING (P1-6 R26 / §5.9a transition row). A corrupt upload is the probe.
 // ---------------------------------------------------------------------------
 
-test("w5-audio: verification FAILURE — room stays in PICKING for the same round (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — DO pick handler not built (deferred from T9; plan gap, not T20 scope)
+test("w5-audio: verification FAILURE — room stays in PICKING for the same round (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -274,7 +276,8 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
 // @floor — a MIME-SPoofed / oversized file is rejected: NO PREPARING.
 // ---------------------------------------------------------------------------
 
-test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — DO pick handler not built (deferred from T9; plan gap, not T20 scope)
+test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

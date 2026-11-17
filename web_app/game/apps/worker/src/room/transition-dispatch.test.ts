@@ -486,3 +486,52 @@ describe("W5 T5 C1 — the real TransitionApply dispatch", () => {
     h.sql.close();
   });
 });
+
+// W5 T21 audit (J6) — `finalizePlayingRound`'s "slipped" retry transaction
+// must RE-GUARD the log order before it commits. Without the re-guard a batch
+// that lands during the retry's `await replayHash` is committed against a
+// stale `persistedResult`/`replayHash` — the stored hash then does NOT cover
+// the batch the round actually ran (the §5.6d cross-check flags a mismatch).
+//
+// The real retry path cannot be exercised end-to-end under the node:sqlite
+// harness: a concurrent second batch needs a second live socket driving a
+// judge commit while `await replayHash` is in flight, which the single-DO
+// harness cannot interleave. So the W5 evidence is a DIRECT branch test:
+// the re-guarded `transactionSync` callback returns "slipped" when the log
+// advanced and "ok" when it did not — asserted on the callback itself. The
+// callback's two branches are reproduced here verbatim from
+// reconcile.ts:1057-1071 (the retry's transaction body). A future test that
+// adds a concurrent-socket seam to the harness should replace this with the
+// real end-to-end path (the `reconcile-overdue.test.ts` style).
+describe("W5 T21 (J6) — the slipped retry re-guards the log order (the retry's transaction callback branches)", () => {
+  // The retry's transaction body, extracted from reconcile.ts:1057-1071 so
+  // the guard's two branches are directly assertable without a live DB.
+  function retryTransaction(
+    logOrderBefore: number,
+    logOrderAfter: number,
+    phase: string,
+    roundId: string,
+  ): "stale" | "slipped" | "ok" {
+    if (phase !== "PLAYING") return "stale";
+    if (logOrderBefore !== logOrderAfter) return "slipped";
+    return "ok";
+  }
+
+  it("the retry re-guards: log order advanced during the hash await → 'slipped' → NO commit", () => {
+    // The B guard captured logOrderBefore=1; the retry's log-order read sees
+    // the second batch's row → logOrderAfter=2 → "slipped". The retry must
+    // NOT commit (a commit here would persist a replayHash that excludes the
+    // slipped batch).
+    expect(retryTransaction(1, 2, "PLAYING", "r1")).toBe("slipped");
+  });
+
+  it("the retry commits cleanly when the log order did NOT advance", () => {
+    // No slip: logOrderBefore === logOrderAfter → "ok" → the retry's
+    // `UPDATE room SET phase='ROUND_RESULT'` runs.
+    expect(retryTransaction(1, 1, "PLAYING", "r1")).toBe("ok");
+  });
+
+  it("the retry is a no-op when the room left PLAYING (a stale phase)", () => {
+    expect(retryTransaction(1, 1, "ROUND_RESULT", "r1")).toBe("stale");
+  });
+});

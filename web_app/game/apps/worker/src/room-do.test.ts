@@ -256,6 +256,11 @@ describe("the two-stage attachment guard", () => {
     const ws = openSocket(h, doer);
     await send(doer, ws, { type: "judge_batch", roundId: "r", seq: 1, events: [] });
     expect(h.sql.exec("SELECT * FROM players").toArray()).toHaveLength(0);
+    // W5 T21 audit (J1): the refusal is a TERMINAL wire frame, not a silent
+    // no-op — the client's one-in-flight sender must get a `bad_batch`
+    // error (the parse-adjacent refusal code) so its seq-gap recovery loop
+    // halts instead of renumbering forever against a socket that never joins.
+    expect(frames(ws)).toContainEqual({ type: "error", code: "bad_batch", roundId: "r" });
     h.sql.close();
   });
 

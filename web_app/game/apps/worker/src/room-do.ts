@@ -373,6 +373,23 @@ export class RoomDO extends DurableObject<unknown> {
       // A joined-socket message; a PROVISIONAL socket is join-only — anything
       // else is refused before a single mutation (the two-stage guard, T7).
       if (decision === "join-only") {
+        // W5 T21 audit (J1): a provisional socket's `judge_batch` must get a
+        // TERMINAL error frame, not a silent no-op / a bare close. A silent
+        // drop leaves the client's one-in-flight sender un-acknowledged — its
+        // seq-gap recovery (`resendAs`) can renumber forever with no wire
+        // signal, and the batch never commits. `bad_batch` (the parse-adjacent
+        // refusal code the stage-1/3 guards use) + a `reportSafely` log line,
+        // THEN the T7 close. The socket stays open only long enough to send.
+        if (msg.type === "judge_batch") {
+          this.reportSafely("judge_batch", "provisional socket refused judge_batch (not joined)");
+          socket.send(
+            JSON.stringify({
+              type: "error",
+              code: "bad_batch",
+              roundId: typeof msg.roundId === "string" ? msg.roundId : null,
+            }),
+          );
+        }
         socket.close(4003, "join required");
         return;
       }
@@ -1736,7 +1753,7 @@ export class RoomDO extends DurableObject<unknown> {
     slotGen: (slot: 1 | 2) => number | null,
   ): Promise<void> {
     const att = parseAttachment(attachmentOf(socket));
-    if (att === null || att.joined === false) return; // provisional: refuse, no mutation
+    if (att === null || att.joined === false) return; // provisional: refused at stage 4, no mutation
     const room = this.roomRow();
     if (room === null) {
       socket.close(4001, "room gone");
@@ -1815,19 +1832,26 @@ export class RoomDO extends DurableObject<unknown> {
     slotGen: (slot: 1 | 2) => number | null,
   ): Promise<void> {
     const payloadHash = await this.sha256Hex(canonicalBatchPayload(roundId, seq, events));
-    // The batch's recv time in SONG time: the rounds row's start instant is
-    // the anchor; the column is `recv_server_song_ms`, not wall time.
-    const startAt = this.sql()
-      .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
-      .one()
-      .start_at_ms;
-    const recvServerSongMs = this.nowMs() - (startAt ?? 0);
     // Step 9 — judging + the ack-cache persist are ONE commit. The callback
     // assigns both locals; the definite-assignment comment documents that the
     // transactionSync always runs the callback before returning.
+    // W5 T21 audit (J2): the rounds `start_at_ms` read (the recv-time anchor)
+    // is INSIDE the transaction. A read before the commit is a TOCTOU: a
+    // batch that slips in during the `sha256Hex` await can commit against a
+    // rounds row a concurrent finalization just deleted — `processBatch` then
+    // reads `target_judgements`/`chart_targets` against a round whose rows the
+    // finalization sweep is racing. The read + the judging + the ack-cache
+    // UPDATE are now one atomic unit.
     let outcome: BatchOutcome | undefined;
     let ackJson = "";
     this.state.storage.transactionSync(() => {
+      // The batch's recv time in SONG time: the rounds row's start instant is
+      // the anchor; the column is `recv_server_song_ms`, not wall time.
+      const startAt = this.sql()
+        .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
+        .one()
+        .start_at_ms;
+      const recvServerSongMs = this.nowMs() - (startAt ?? 0);
       const o = processBatch(this.sql(), { roundId, playerId, seq, events, recvServerSongMs });
       const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
       ackJson = JSON.stringify(ack);

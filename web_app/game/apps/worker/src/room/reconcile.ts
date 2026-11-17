@@ -1045,11 +1045,20 @@ export async function finalizePlayingRound(
     });
     if (outcome === "stale") return { persisted: false, result: persistedResult };
     if (outcome === "slipped") {
+      // The initial B transaction saw the log already advance under our feet,
+      // so a second batch landed in the race window `await replayHash` opened.
+      // The retry MUST re-guard the log order before it commits: without it
+      // a third batch slid in during this await, the retry commits against a
+      // stale `persistedResult`/`replayHash`, and the stored `replayHash` no
+      // longer covers the batch the round actually ran (the §5.6d
+      // cross-check flags a hash mismatch). Re-check, then commit.
       const freshHash = await replayHash(db, roundId);
       persistedResult = buildPlayedResult(roundId, replayDecisions(db, roundId, totalTargets), playerIds, freshHash);
       const retry = storage.transactionSync(() => {
         const curPhase = db.exec<{ phase: string; round_attempt_id: string | null }>("SELECT phase, round_attempt_id FROM room WHERE code = ?", code).one();
         if (curPhase.phase !== "PLAYING" || curPhase.round_attempt_id !== roundId) return "stale" as const;
+        const logOrderAfter = db.exec<{ m: number | null }>("SELECT MAX(log_order) AS m FROM event_log WHERE round_id = ?", roundId).one().m;
+        if (logOrderBefore !== logOrderAfter) return "slipped" as const;
         db.exec(
           "UPDATE room SET phase = 'ROUND_RESULT', last_result_json = ?, result_created_ms = ?, next_alarm_ms = ?, next_alarm_kind = 'result_advance', revision = revision + 1 WHERE code = ? AND phase = 'PLAYING' AND round_attempt_id = ?",
           JSON.stringify(persistedResult),

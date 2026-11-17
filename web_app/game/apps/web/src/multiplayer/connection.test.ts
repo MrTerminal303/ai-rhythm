@@ -430,6 +430,34 @@ describe("single-in-flight batch sender", () => {
     expect(h.judgeBatches()).toHaveLength(1);
   });
 
+  it("error{seq_gap} WITHOUT expectedSeq halts the sender (not a silent stall)", () => {
+    // W5 T21 audit (J3): the error union lets `expectedSeq` go missing, so a
+    // `seq_gap` can arrive without it. There is no "place to resume", so the
+    // correct behaviour is the same terminal path as seq_conflict/stale_seq:
+    // halt, no resend, no silent abandonment of the in-flight slot.
+    const h = makeHarness();
+    establishRound(h, R1);
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+    // Server: seq 1 was accepted+processed, expected next is 3 — but the frame
+    // carries no expectedSeq (a schema-mismatched or minimal server).
+    h.socket.server({ type: "error", code: "seq_gap", roundId: R1 });
+    const batches = h.judgeBatches();
+    expect(batches).toHaveLength(1);
+    expect(h.onStatus.mock.calls.map((c) => c[0])).toContain("error");
+    // Halted: the next enqueue writes NO frame (the sender is terminal).
+    h.conn.enqueueEvents([{ noteId: 2, kind: "tap" as const, dt: 0 }]);
+    expect(h.judgeBatches()).toHaveLength(1);
+  });
+
+  it("a seq_gap WITH expectedSeq renumbers-and-resends (the working path still works)", () => {
+    const h = makeHarness();
+    establishRound(h, R1);
+    h.conn.enqueueEvents([{ noteId: 1, kind: "tap" as const, dt: 0 }]);
+    h.socket.server({ type: "error", code: "seq_gap", expectedSeq: 3, roundId: R1 });
+    expect(h.judgeBatches()).toHaveLength(2);
+    expect(h.judgeBatches()[1]!.seq).toBe(3);
+  });
+
   it("an ack for another roundId is ignored (round-scoped judge_ack)", () => {
     const h = makeHarness();
     establishRound(h, R1);

@@ -842,9 +842,20 @@ export class RoomConnection {
         // The server told us where to resume. Renumber-and-resend the SAME
         // events at the expected seq — never drop them. The resubmission stays
         // in flight until its ack.
+        // W5 T21 audit (J3): a `seq_gap` WITHOUT an `expectedSeq` (the schema
+        // allows the field to be absent on the error union) is NOT a place to
+        // resume — there is no evidence where the sequence stands. HALT the
+        // sender (the same terminal path as `seq_conflict`/`stale_seq`): a
+        // silent no-op here leaves `inFlightSeq` set, so a later
+        // `enqueueEvents` just queues behind the stuck slot and the batch is
+        // abandoned with no wire signal.
         if (typeof m.expectedSeq === "number") {
           this.resendAs(m.expectedSeq);
+          this.options.onStatus("error");
+          return;
         }
+        this.halted = true;
+        this.inFlightSeq = null;
         this.options.onStatus("error");
         return;
       case "seq_conflict":

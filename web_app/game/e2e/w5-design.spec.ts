@@ -94,6 +94,7 @@ function composite(rgba: string, overHex: string): string {
 
 // ---------------------------------------------------------------------------
 // @complete — pause (F-04): the VISIBLE control exists and Esc pauses (GPU-gated: the start-click actionability window + the render loop need a real GPU; a no-GL box times out here, so this row is `@complete` — the FLOOR run skips it via `--grep-invert @complete`).
+// Still gated by a DIFFERENT gate than the DO pick handler (the /play GPU ceiling), not the W5 T20b pick gap — so it stays `@complete`.
 // ---------------------------------------------------------------------------
 
 test("w5-design: pause — the VISIBLE control exists and Esc pauses (F-04) (COMPLETE)", { tag: "@complete" }, async ({ page }, testInfo) => {
@@ -118,6 +119,7 @@ test("w5-design: pause — the VISIBLE control exists and Esc pauses (F-04) (COM
 // ---------------------------------------------------------------------------
 // @complete — every overlay: role=dialog, aria-labelledby resolves, focus moves
 // in and out, Tab is trapped (M-03 + P1-5).
+// GPU-gated on the same /play ceiling as the pause row — not the pick gap.
 // ---------------------------------------------------------------------------
 
 test("w5-design: overlays are dialogs — aria-labelledby resolves, focus in/out, Tab trapped (P1-5) (COMPLETE)", { tag: "@complete" }, async ({ page }, testInfo) => {

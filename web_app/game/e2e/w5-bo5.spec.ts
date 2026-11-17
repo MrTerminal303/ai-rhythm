@@ -113,10 +113,10 @@ async function startNextRound(
 }
 
 // ---------------------------------------------------------------------------
-// @complete — BO5 clinch at 3.
+// @floor — DO pick handler landed (W5 T20b): the BO5 series drives pick → ready.
 // ---------------------------------------------------------------------------
 
-test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");
@@ -202,10 +202,10 @@ test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@complete" }, async ({ br
 });
 
 // ---------------------------------------------------------------------------
-// @complete — BO5 no-winner path (all scheduled rounds consumed, no clinch).
+// @floor — DO pick handler landed (W5 T20b): the BO5 no-winner verdict is certifiable.
 // ---------------------------------------------------------------------------
 
-test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");
@@ -263,11 +263,10 @@ test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@complete" }, async ({
 });
 
 // ---------------------------------------------------------------------------
-// @complete — random-final determinism: the PERSISTED pick is re-served
-// after a reconnect AND a simulated DO restart — never re-rolled.
+// @floor — DO pick handler landed (W5 T20b): the persisted pick is re-served.
 // ---------------------------------------------------------------------------
 
-test("w5-bo5: random-final determinism — the persisted pick is re-served, never re-rolled (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-bo5: random-final determinism — the persisted pick is re-served, never re-rolled (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");

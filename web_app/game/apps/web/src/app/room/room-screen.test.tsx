@@ -252,6 +252,7 @@ function buildFakeStore(initial: Snapshot) {
       }
     },
     setMatchSettings: () => {},
+    pickDeadlineRemainingMs: () => null,
     progress: () => {},
     audioAcked: () => {},
     clientReady: () => {},
@@ -402,7 +403,7 @@ describe("/room pool picker (host only)", () => {
   it("the host sees a picker listing ['short', 'taps']", () => {
     immediateFetch();
     installFetch();
-    mountRoom({ mySlot: 1, players: [player(1), player(2)] });
+    mountRoom({ mySlot: 1, pickerSlot: 1, players: [player(1), player(2)] });
     expect(screen.getByTestId("pick-panel")).toBeTruthy();
     expect(screen.getByTestId("pick-pool-short")).toBeTruthy();
     expect(screen.getByTestId("pick-pool-taps")).toBeTruthy();
@@ -431,7 +432,7 @@ describe("/room ready button", () => {
   it("ready is disabled with no pool, enabled once picked", async () => {
     immediateFetch();
     installFetch();
-    mountRoom({ mySlot: 1, selectedPoolId: null, players: [player(1), player(2)] });
+    mountRoom({ mySlot: 1, pickerSlot: 1, selectedPoolId: null, players: [player(1), player(2)] });
     expect((screen.getByTestId("room-ready") as HTMLButtonElement).disabled).toBe(true);
     // Pick a pool via the host picker — the fake store's pick() mints a
     // fresh selectionId (the real set_settings behaviour).
@@ -447,7 +448,7 @@ describe("/room Ready click = audio-unlock gesture", () => {
   it("creates exactly ONE AudioContext and decodes the picked pool's audio", async () => {
     immediateFetch();
     installFetch();
-    const { calls, setSnap } = mountRoom({ mySlot: 1, players: [player(1, { ready: true }), player(2, { ready: true })] });
+    const { calls, setSnap } = mountRoom({ mySlot: 1, pickerSlot: 1, players: [player(1, { ready: true }), player(2, { ready: true })] });
     // Start from a pool-less lobby: pick first (mints a selection), then Ready.
     fireEvent.click(screen.getByTestId("pick-pool-short"));
     await waitFor(() => expect((screen.getByTestId("room-ready") as HTMLButtonElement).disabled).toBe(false));

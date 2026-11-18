@@ -54,8 +54,12 @@ export default {
       const audioEnv: AudioRouteEnv = {
         HMAC_MASTER_SECRET: env.HMAC_MASTER_SECRET,
         SUPABASE_STORAGE_SECRET: env.SUPABASE_STORAGE_SECRET,
-        SUPABASE_STORAGE_BASE: "https://airhythm.supabase.co/storage/v1",
-        SUPABASE_BUCKET: "temp-audio",
+        // W5 T20b hotfix: read the storage base/bucket from env (defaults keep
+        // the production values) so a local e2e can point them at a stub.
+        SUPABASE_STORAGE_BASE:
+          (env as { SUPABASE_STORAGE_BASE?: string }).SUPABASE_STORAGE_BASE ??
+          "https://airhythm.supabase.co/storage/v1",
+        SUPABASE_BUCKET: (env as { SUPABASE_BUCKET?: string }).SUPABASE_BUCKET ?? "temp-audio",
       };
       const res = await handleAudioRoutes(request, audioEnv, {
         nowMs: () => Date.now(),

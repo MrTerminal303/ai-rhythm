@@ -2434,7 +2434,12 @@ export class RoomDO extends DurableObject<unknown> {
     if (signed === null) return refuse("server_error", "audio transport failed");
     const res = signed;
     if (res.status !== 200) return refuse("server_error", `upload-url HTTP ${res.status}`);
-    const reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    let reply: { signedUrl?: unknown; expiresAtMs?: unknown };
+    try {
+      reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    } catch {
+      return refuse("server_error", "malformed upload-url reply");
+    }
     if (typeof reply.signedUrl !== "string") return refuse("server_error", "malformed upload-url reply");
     socket.send(
       JSON.stringify({
@@ -2489,7 +2494,12 @@ export class RoomDO extends DurableObject<unknown> {
     if (signed === null) return refuse("server_error", "audio transport failed");
     const res = signed;
     if (res.status !== 200) return refuse("server_error", `download-url HTTP ${res.status}`);
-    const reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    let reply: { signedUrl?: unknown; expiresAtMs?: unknown };
+    try {
+      reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+    } catch {
+      return refuse("server_error", "malformed download-url reply");
+    }
     if (typeof reply.signedUrl !== "string") return refuse("server_error", "malformed download-url reply");
     socket.send(
       JSON.stringify({
@@ -2514,7 +2524,20 @@ export class RoomDO extends DurableObject<unknown> {
   private async handleVisibility(socket: Socket, msg: { episodeId: string; roundId: string; hidden: boolean }, row: RoomRow): Promise<void> {
     const att = parseAttachment(attachmentOf(socket));
     if (att === null || att.joined === false) return;
+    // W5 T20b hotfix (F3): a not-owner `visibility` frame is a TERMINAL typed
+    // rejection (J1 discipline) — never a silent drop. The frame carries no
+    // `slot`; ownership is the sender's own slot vs the targeted round's owner
+    // (`onVisibility` returns `ignored:"not-owner"` when they differ). That
+    // refusal is now observable on the wire as `error{code:"not_owner"}`.
     const now = this.nowMs();
+    const res = this.state.storage.transactionSync(() => {
+      const tx = this.sql();
+      return onVisibility(tx, { row, slot: att.slot, episodeId: msg.episodeId, roundId: msg.roundId, hidden: msg.hidden, nowMs: now, senderSlot: att.slot });
+    });
+    if (res.ignored === "not-owner") {
+      socket.send(JSON.stringify({ type: "error", code: "not_owner", message: "visibility frame is not owned by the sender" }));
+      return;
+    }
     this.state.storage.transactionSync(() => {
       const tx = this.sql();
       const res = onVisibility(tx, { row, slot: att.slot, episodeId: msg.episodeId, roundId: msg.roundId, hidden: msg.hidden, nowMs: now, senderSlot: att.slot });
@@ -2577,9 +2600,11 @@ export class RoomDO extends DurableObject<unknown> {
       nowMs,
       nonce: crypto.randomUUID(),
     });
+    // W5 T20b hotfix (#11): bound the verify fetch — a hung Worker call must not
+    // freeze the room queue for both players.
     let res: Response;
     try {
-      res = await binding.fetch(signed.request);
+      res = await binding.fetch(signed.request, { signal: AbortSignal.timeout(5000) });
     } catch {
       return verifyError("verify transport failed");
     }
@@ -2637,6 +2662,9 @@ export class RoomDO extends DurableObject<unknown> {
         path,
         body: bodyStr,
       });
+      // W5 T20b hotfix (#11): bound the external fetch so a hung Worker/Supabase
+      // call can't freeze the room queue for both players. `AbortSignal.timeout`
+      // is Workers-native.
       return await binding.fetch(
         new Request(`https://airhythm.internal${path}`, {
           method: "POST",
@@ -2647,6 +2675,7 @@ export class RoomDO extends DurableObject<unknown> {
             "Content-Type": "application/json",
           },
           body: bodyStr,
+          signal: AbortSignal.timeout(5000),
         }),
       );
     } catch {

@@ -631,6 +631,14 @@ export default function RoomPage() {
           uploading={uploadingAudio}
         />
       )}
+      {/* W5 T20b hotfix (F2 test): the upload-failure surface the spec asserts.
+          Renders ONLY when a decode/metadata/upload error was caught, so the
+          spec's `pick-upload-error` locator is a reliable client-reject signal. */}
+      {uploadError !== null && (
+        <span data-testid="pick-upload-error" className="text-xs" style={{ color: "var(--text-dim)" }}>
+          {uploadError}
+        </span>
+      )}
       </>
       )}
     </RouteShell>

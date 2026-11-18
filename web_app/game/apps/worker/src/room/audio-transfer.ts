@@ -15,7 +15,7 @@ import { signRequest, deriveRoomHmacKey } from "../audio-hmac.js";
 
 /** The minimum a Service Binding must expose — `env.SELF` / `env.AUDIO`. */
 export interface AudioBinding {
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, init?: RequestInit): Promise<Response>;
 }
 
 /** P1-3 R23-B — resolve the configured transport, SELF first. `null` when

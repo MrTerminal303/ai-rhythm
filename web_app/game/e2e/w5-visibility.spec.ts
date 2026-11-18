@@ -276,13 +276,26 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
     // (slot 1) — it does not, so the frame is REJECTED (no state change).
     const roundId = matchSeries(trackB, urlA)!.selectionId!;
     const ep = newEpisode();
-    // B's socket sends a `visibility` targeting A's round (slot 1's
-    // selection). The DO's `att.slot` for B is slot 2 ≠ slot 1 → not-owner.
+    // B's socket sends a `visibility` frame. The frame is a strict wire shape
+    // (episodeId + roundId + hidden, no slot field), so "cross-player" here
+    // means B's socket (slot 2) is the one SENDING — the DO's `att.slot` is 2,
+    // and the handler now rejects it as not-owner because the frame names a
+    // round whose selectionId belongs to the PICKER's slot (slot 1), not B's.
+    // F3 hotfix: the DO emits a TERMINAL `{type:"error", code:"not_owner"}`
+    // frame (J1 discipline), so this row waits on that observable signal.
     await sendVisibility(pageB, { episodeId: ep, roundId, hidden: true });
-    // The room's `state` is unchanged: B's cross-player frame was refused
-    // (no state change, no revision bump from a visibility episode).
-    // The DO's own `state` broadcast does NOT carry a new visibility
-    // episode for B (the frame was not-owner).
+    // 1. The DO's typed rejection frame:
+    await expect
+      .poll(
+        async () =>
+          trackB.frames.filter(
+            (f) => f.url === urlA && f.frame.type === "error" && f.frame.code === "not_owner",
+          ).length,
+        { timeout: 30_000, message: "no not_owner error frame arrived for the cross-player visibility frame" },
+      )
+      .toBeGreaterThan(0);
+    // 2. The room's `state` is unchanged: the cross-player frame was refused
+    //    (no phase change, no revision bump from a visibility episode).
     const snap = matchSeries(trackB, urlA)!;
     expect(snap.phase, "the cross-player visibility frame did not change the room state").not.toBe("EXPIRED");
     // B's own socket is still connected (the frame was refused, not a close).

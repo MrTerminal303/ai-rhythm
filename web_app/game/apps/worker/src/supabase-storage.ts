@@ -29,7 +29,7 @@ function headers(sbSecret: string, extra?: Record<string, string>): Record<strin
 
 async function mintSignedUrl(
   sbSecret: string,
-  bucket: "temp-audio",
+  bucket: string,
   path: string,
   ttlS: number,
   kind: "upload" | "download",
@@ -59,7 +59,7 @@ async function mintSignedUrl(
  *  intent; it never silently overwrites, P1-1 R37). */
 export function createSignedUploadUrl(a: {
   sbSecret: string;
-  bucket: "temp-audio";
+  bucket: string;
   path: string;
   ttlS?: number;
 }): Promise<{ signedUrl: string }> {
@@ -69,7 +69,7 @@ export function createSignedUploadUrl(a: {
 /** GET target (completed upload, P1-2 R38's `uploadUrlKind: "download"`). */
 export function createSignedDownloadUrl(a: {
   sbSecret: string;
-  bucket: "temp-audio";
+  bucket: string;
   path: string;
   ttlS?: number;
 }): Promise<{ signedUrl: string }> {
@@ -80,7 +80,7 @@ export function createSignedDownloadUrl(a: {
  *  ABSENT or oversized so the route maps both to 409/404. */
 export async function getObjectBytes(a: {
   sbSecret: string;
-  bucket: "temp-audio";
+  bucket: string;
   path: string;
 }): Promise<Uint8Array> {
   const res = await fetch(`${STORAGE_BASE}/object/${a.bucket}/${encodeURIComponent(a.path)}`, {
@@ -106,7 +106,7 @@ export async function getObjectBytes(a: {
  *  commits atomically), so absent ⇒ the upload did not complete. */
 export async function objectExists(a: {
   sbSecret: string;
-  bucket: "temp-audio";
+  bucket: string;
   path: string;
 }): Promise<boolean> {
   const res = await fetch(
@@ -125,7 +125,7 @@ export async function objectExists(a: {
  *  explicit on the status, not on "did it throw". */
 export async function deleteObject(a: {
   sbSecret: string;
-  bucket: "temp-audio";
+  bucket: string;
   path: string;
 }): Promise<void> {
   const res = await fetch(

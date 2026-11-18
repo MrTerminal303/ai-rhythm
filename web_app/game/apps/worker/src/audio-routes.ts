@@ -30,7 +30,7 @@ export interface AudioRouteEnv {
   HMAC_MASTER_SECRET: string;
   SUPABASE_STORAGE_SECRET: string;
   SUPABASE_STORAGE_BASE: string;
-  SUPABASE_BUCKET: "temp-audio";
+  SUPABASE_BUCKET: string;
 }
 
 export interface AudioRouteDeps {

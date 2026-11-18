@@ -222,40 +222,54 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
       matchId: expect.any(String),
     });
 
-    // Choose the POOL short source on A (the picker's trusted pipeline
-    // pre-PREPARING). Note: choosing is a W5 picker action; the room stays in
-    // PICKING until both click Ready. We assert the verification line on A's
-    // picker flow: the upload/tab path sends the pick, and the DO verifies.
-    // Here we focus on the publish path: the picker's `pick` frame + the
-    // `audio_acked` verify trigger on the UPLOAD path.
-    //
-    // The fixture the picker needs: a deliberately tampered upload (one flipped
-    // byte in the `short` audio + a claimed sha256 that does NOT match). The
-    // picker computes the sha256 of the bytes it PUT, sends `audio_acked` with
-    // that claimed hash, and the DO's verify step rejects it → `audio_verify_error`
-    // → the room STAYS in PICKING for the same pick attempt.
-    //
-    // This spec asserts the PICKING-state line: after the verify failure the
-    // picker's submission (the same attempt id + deadline) is still live, and
-    // B's picker sees the same match series the DO committed.
-    const tampered = tamperedAudioBytes("short");
+    // F1 hotfix — the test premise was wrong: the client's `uploadSelectionAudio`
+    // computes `claimedSha256` of the EXACT bytes it PUTs, so flipping a byte
+    // in the upload never produces a hash mismatch (claim == stored). A flipped
+    // WebM byte only fails the structural parser IF the full chain runs. The
+    // real server-side verify gate fires when `claimedSha256` does NOT match the
+    // stored bytes — so drive it directly: upload GOOD bytes through the UI (the
+    // PUT completes, `audio_acked` fires with the CORRECT hash), then send a
+    // SECOND `audio_acked` with a WRONG `claimedSha256` via the store. The DO's
+    // verify step rejects the mismatch → `audio_verify_error` → the room STAYS
+    // in PICKING for the same pick attempt. This is the P1-6 R26 row the spec
+    // actually meant to certify.
+    const good = audioFixtureBytes("short");
     await pageA.getByTestId("pick-tab-upload-audio").click();
     await pageA.setInputFiles('[data-testid="pick-audio-file"]', {
-      name: "short.tampered.mp3",
-      mimeType: "audio/mpeg",
-      buffer: tampered,
+      name: "short.good.webm",
+      mimeType: "audio/webm",
+      buffer: good,
     });
-    // The picker's tab select + submit is the authenticated gesture; the DO
-    // verifies the uploaded bytes against the claimed sha256 and rejects.
+    // Let the real upload land: the client's `audio_acked` (correct hash) fires
+    // first and marks the intent verified.
     await expect
       .poll(
-        async () => {
-          const acks = trackA.frames.filter(
+        async () =>
+          trackA.frames.filter((f) => f.url === urlA && f.frame.type === "state").length,
+        { timeout: 60_000, message: "the good upload did not reach the DO (no state frame)" },
+      )
+      .toBeGreaterThan(0);
+    // Now drive the DO with a wrong claimedSha256. The `uploadId` is the client's
+    // own (from the `upload_intent` frame), so read it off the tracked frames.
+    const uploadIntent = trackA.frames.find(
+      (f) => f.url === urlA && f.frame.type === "upload_intent",
+    ) as { frame?: { uploadId?: string } };
+    const uploadId = uploadIntent?.frame?.uploadId;
+    expect(uploadId, "no upload_intent frame captured the uploadId").toBeTruthy();
+    const wrongSha = "f".repeat(64); // 64-hex, definitely not the real bytes' hash
+    await sendViaStore(pageA, {
+      type: "audio_acked",
+      uploadId: uploadId!,
+      claimedSha256: wrongSha,
+      metadata: { codec: "webm-audio", durationMs: 30_000, sampleRate: 44100, channels: 2 },
+    });
+    await expect
+      .poll(
+        async () =>
+          trackA.frames.filter(
             (f) => f.url === urlA && f.frame.type === "audio_verify_error",
-          );
-          return acks.length > 0;
-        },
-        { timeout: 60_000, message: "no audio_verify_error frame arrived from the tampered upload" },
+          ).length > 0,
+        { timeout: 60_000, message: "no audio_verify_error frame arrived for the wrong-hash audio_acked" },
       )
       .toBe(true);
     // The room stays in PICKING for the same pick attempt (the deadline timer
@@ -304,8 +318,13 @@ test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag
       matchId: expect.any(String),
     });
 
-    // The picker uploads a MIME-SPoofed file: a text payload under an audio
-    // `name`/`type` — the DO's verify step rejects it before PREPARING.
+    // F2 hotfix — the spoofed file is rejected on the CLIENT before it ever
+    // reaches the DO: `uploadSelectionAudio` → `readAudioMetadata` →
+    // `decodeAudioData(text bytes)` THROWS, the page's catch sets `uploadError`,
+    // and `audio_acked` is NEVER sent — so no `audio_verify_error` frame can
+    // arrive and the server never sees the bytes. Assert the client-side
+    // rejection instead (the `pick-upload-error` surface added to page.tsx),
+    // which is what this row actually certifies.
     const spoofed = mimeSpoofedAudioBytes();
     await pageA.getByTestId("pick-tab-upload-audio").click();
     await pageA.setInputFiles('[data-testid="pick-audio-file"]', {
@@ -313,28 +332,31 @@ test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag
       mimeType: "audio/mpeg",
       buffer: spoofed,
     });
-    // The picker's flow keeps the room in PICKING; no PREPARING state is
-    // entered (the DO rejects the spoofed bytes).
-    // 1. Wait for the audio_verify_error frame (the DO's typed rejection):
+    // 1. The client surfaces the rejection: `pick-upload-error` appears (the
+    //    decode of the plain-text bytes threw → the page's `uploadError` state).
     await expect
-      .poll(
-        async () => {
-          const errors = trackA.frames.filter(
-            (f) => f.url === urlA && f.frame.type === "audio_verify_error",
-          );
-          return errors.length > 0;
-        },
-        { timeout: 60_000, message: "no audio_verify_error frame arrived from the MIME-spoofed upload" },
-      )
-      .toBe(true);
+      .poll(() => pageA.getByTestId("pick-upload-error").count(), {
+        timeout: 30_000,
+        message: "no client-side pick-upload-error surfaced for the MIME-spoofed file",
+      })
+      .toBeGreaterThan(0);
+    // No `audio_verify_error` frame may have arrived (the server never got a
+    // chance to verify): the rejection is entirely client-side.
+    const serverErrors = trackA.frames.filter(
+      (f) => f.url === urlA && f.frame.type === "audio_verify_error",
+    );
+    expect(
+      serverErrors.length,
+      "the spoofed file was rejected client-side; no audio_verify_error frame should exist",
+    ).toBe(0);
     // 2. Assert the room STAYS in PICKING for ~5s (not just instantly — it was
     //    already PICKING before the upload, so the phase must persist after the
-    //    rejection):
+    //    client-side rejection):
     const snapBefore = matchSeries(trackA, urlA);
-    expect(snapBefore?.phase, "room should be in PICKING before the verify failure").toBe("PICKING");
+    expect(snapBefore?.phase, "room should be in PICKING before the client-side rejection").toBe("PICKING");
     await new Promise((r) => setTimeout(r, 5_000));
     const snapAfter = matchSeries(trackA, urlA);
-    expect(snapAfter?.phase, "the room must STAY in PICKING after the verify rejection").toBe("PICKING");
+    expect(snapAfter?.phase, "the room must STAY in PICKING after the client-side rejection").toBe("PICKING");
     // The DO never broadcasts a PREPARING transition.
     expect(
       trackA.frames.filter((f) => f.url === urlA && f.frame.type === "state").length,

@@ -16,6 +16,12 @@ export default defineConfig({
     baseURL: "http://localhost:3000", // spec calls page.goto("/play") — relative URLs need a baseURL
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
+    // W5 T20b hotfix: bound the per-action and per-expectation waits so a hung
+    // locator fails in 15 s (naming the locator) instead of the full 10-minute
+    // test timeout. The 10-min test.setTimeout rows stay for the long playback
+    // rows; these caps turn a 10-min "Pick a track" stall into a 15-s failure.
+    actionTimeout: 15_000,
+    expect: { timeout: 10_000 },
   },
   webServer: {
     command: "pnpm build && pnpm start",

@@ -186,6 +186,35 @@ describe("log rows — the append-only decision record", () => {
     h.sql.close();
   });
 
+  it("J2 regression — the rounds start_at_ms read is INSIDE commitJudge's transactionSync", async () => {
+    const { h, doer } = await create();
+    const { host, sel } = await playing(h, doer);
+    // W5 T21 finding J2: a recv-time anchor read OUTSIDE the commit tx is a
+    // TOCTOU — a batch slipping in during the `sha256Hex` await can commit
+    // against a rounds row a concurrent finalization just deleted. The SELECT
+    // must run INSIDE the same `transactionSync` that does the judging + the
+    // ack-cache UPDATE. Spy on the tx callback body: any SELECT start_at_ms
+    // issued while it runs means the anchor read is inside the commit.
+    const originalTxSync = h.state.storage.transactionSync.bind(h.state.storage);
+    let readInsideTx = false;
+    h.state.storage.transactionSync = <T>(fn: () => T): T =>
+      originalTxSync(() => {
+        const innerExec = h.sql.exec.bind(h.sql);
+        (h.sql as unknown as { exec: unknown }).exec = (q: string, ...b: unknown[]) => {
+          if (/SELECT start_at_ms FROM rounds/i.test(q)) readInsideTx = true;
+          return innerExec(q, ...b);
+        };
+        try {
+          return fn();
+        } finally {
+          (h.sql as unknown as { exec: unknown }).exec = innerExec;
+        }
+      });
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 5 }] });
+    expect(readInsideTx).toBe(true); // hoist the read out of the tx and this fails
+    h.sql.close();
+  });
+
   it("log_order never gaps, even across a rolled-back transaction", async () => {
     const { h } = await create();
     // A rolled-back transaction must not consume a log_order value.

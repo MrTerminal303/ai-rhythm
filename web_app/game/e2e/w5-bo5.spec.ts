@@ -113,10 +113,11 @@ async function startNextRound(
 }
 
 // ---------------------------------------------------------------------------
-// @floor — DO pick handler landed (W5 T20b): the BO5 series drives pick → ready.
-// ---------------------------------------------------------------------------
-
-test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — D43 ceiling (W5 T20b triage): the BO5 clinch drives 3 rounds
+// through PLAYING (driveHold + round_result + match_result). Needs a real
+// GPU / the D8 hardware PC; under SwiftShader the audio clock is unstartable,
+// the round never activates — the D41/D43 A1 ceiling.
+test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");

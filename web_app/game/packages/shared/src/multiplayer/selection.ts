@@ -27,6 +27,10 @@ import { MAX_BEATMAP_INLINE_BYTES } from "../constants.js";
  *  The frame itself already carries `type: "pick"` (`clientMessageSchema`'s
  *  wrapper), so the input does NOT repeat it — a second literal would make the
  *  nested value fail the strict schema for every real frame.
+ *  `poolAudioKey` / `poolBeatmapKey` are the bundled pool-slot `id`
+ *  ("short" | "taps", `pool.generated.ts` `GeneratedSlot.id`) — the UI's
+ *  contract; the DO resolves them by id and persists the slot's `songKey` in
+ *  the canonical Selection.
  *  `beatmapInline` is a non-empty UTF-8 string; the MAX_BEATMAP_INLINE_BYTES
  *  byte cap is a DO-side pre-filter measured BEFORE parse (P2-8 R24 / P2-1
  *  R25 — the schema only proves non-empty, never the byte count). */

@@ -19,7 +19,6 @@ import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS as PICK_DEADLINE_DEFAULT, RESULT_ADVAN
 import {
   canonicalJson,
   canonicalizeBeatmap,
-  findPoolSlotBySongKey,
   PREPARING_DEADLINE_MS,
   type Selection,
 } from "@airhythm/shared";
@@ -2130,7 +2129,7 @@ export class RoomDO extends DurableObject<unknown> {
    *  verification failure (an unverified upload) → the room STAYS in PICKING.
    *
    *  The selection's content hashes come from the AUTHORITIES, never the client:
-   *  pool keys/hashes from the bundled manifest (`findPoolSlotBySongKey`,
+   *  pool keys/hashes from the bundled manifest (`poolSlot`,
    *  P1-1 R33); the import beatmap's hash is computed over its canonical form
    *  (the same `hashBeatmap(canonicalJson(...))` the pool guard uses); an
    *  upload's objectKey + hashes + metadata are read from the DO's OWN
@@ -2174,12 +2173,19 @@ export class RoomDO extends DurableObject<unknown> {
     let uploadId = "";
     let audioObjectKey = "";
     let audioMetadata: { durationMs: number; codec: string; sampleRate: number; channels: number } | null = null;
+    let audioPoolSongKey: string | null = null;
+    let beatmapPoolSongKey: string | null = null;
     if (input.audioSource === "pool") {
-      const slot = findPoolSlotBySongKey(input.poolAudioKey);
+      // The pick input carries the pool-slot `id` ("short"|"taps") — the UI's
+      // contract (pick-panel.tsx emits `slot.id`). Resolve it by id; the
+      // canonical Selection persists the slot's `songKey` (the manifest
+      // authority, matching serverPickFinal's `slot.songKey` form, P1-1 R33).
+      const slot = poolSlot(input.poolAudioKey);
       if (slot === undefined) {
         return refuse("unknown_pool_key", `pool audio key '${input.poolAudioKey}' is not in the manifest`);
       }
       audioContentHash = slot.audioContentHash;
+      audioPoolSongKey = slot.songKey;
     } else {
       // Upload audio: the verified `audio_intents` row is the authority for the
       // object key + the content hashes + the metadata (never the client input).
@@ -2221,11 +2227,15 @@ export class RoomDO extends DurableObject<unknown> {
     let beatmapInline: string | null = null;
     let beatmapMetadata: { difficulty: string; durationMs: number; noteCount: number } | null = null;
     if (input.beatmapSource === "pool") {
-      const slot = findPoolSlotBySongKey(input.poolBeatmapKey);
+      // The pick input carries the pool-slot `id` — resolve it by id; the
+      // canonical Selection persists the slot's `songKey` (the manifest
+      // authority, P1-1 R33).
+      const slot = poolSlot(input.poolBeatmapKey);
       if (slot === undefined) {
         return refuse("unknown_pool_key", `pool beatmap key '${input.poolBeatmapKey}' is not in the manifest`);
       }
       beatmapContentHash = slot.beatmapContentHash;
+      beatmapPoolSongKey = slot.songKey;
     } else {
       beatmapInline = input.beatmapInline;
       // The structural check (persistSelection's pre-parse cap + bounds) runs
@@ -2257,16 +2267,20 @@ export class RoomDO extends DurableObject<unknown> {
           ? {
               selectionId: selId,
               audioSource: "pool",
-              poolAudioKey: input.poolAudioKey,
+              // The persisted canonical Selection carries the pool-slot
+              // `songKey` (the manifest form, P1-1 R33) — NOT the pick input's
+              // `id`. `persistSelection` validates `sel.poolAudioKey` via
+              // `findPoolSlotBySongKey`, so it must be the songKey.
+              poolAudioKey: audioPoolSongKey!,
               audioContentHash,
               beatmapSource: "pool",
-              poolBeatmapKey: input.poolBeatmapKey,
+              poolBeatmapKey: beatmapPoolSongKey!,
               beatmapContentHash,
             }
           : {
               selectionId: selId,
               audioSource: "pool",
-              poolAudioKey: input.poolAudioKey,
+              poolAudioKey: audioPoolSongKey!,
               audioContentHash,
               beatmapSource: "import",
               beatmapInline: beatmapInline!,
@@ -2284,7 +2298,10 @@ export class RoomDO extends DurableObject<unknown> {
               audioContentHash,
               audioMetadata: audioMetadata!,
               beatmapSource: "pool",
-              poolBeatmapKey: input.poolBeatmapKey,
+              // The persisted canonical Selection carries the pool-slot `songKey`
+              // (the manifest form, P1-1 R33) — `persistSelection` validates via
+              // `findPoolSlotBySongKey`.
+              poolBeatmapKey: beatmapPoolSongKey!,
               beatmapContentHash,
             }
           : {
@@ -2317,8 +2334,10 @@ export class RoomDO extends DurableObject<unknown> {
       const sql = this.sql();
       // Mirror the pool manifest + beatmap hash for the room row's W4 content
       // guard (the `client_ready` content check) + the snapshot's pool readout.
+      // `poolSlot` (id lookup) — `selected_pool_id` stores the slot's `id`
+      // (the W4 `client_ready` guard + `playerAccuracy` consume it as an id).
       const slotForRoom =
-        input.audioSource === "pool" ? findPoolSlotBySongKey(input.poolAudioKey) : undefined;
+        input.audioSource === "pool" ? poolSlot(input.poolAudioKey) : undefined;
       sql.exec(
         `UPDATE room SET
            phase = 'PREPARING',

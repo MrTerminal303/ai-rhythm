@@ -15,7 +15,10 @@ import {
 } from "./selection.js";
 import { MAX_BEATMAP_INLINE_BYTES } from "../constants.js";
 
-const POOL = "file:w4-short";
+// The pick INPUT's pool keys are the bundled pool-slot `id` ("short"|"taps").
+// (The canonical Selection persists the slot's `songKey` — the canonical
+// schema below is shape-only, so its values are arbitrary strings.)
+const POOL = "short";
 
 // W5 T20b — the selection input carries NO `type` member: the `pick` frame
 // itself is `{ type: "pick", selection }` (clientMessageSchema wraps the

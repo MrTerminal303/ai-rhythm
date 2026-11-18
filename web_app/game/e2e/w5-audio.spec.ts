@@ -103,8 +103,11 @@ async function assertRoomStaysPicking(
 // These rows assert the wire + the room's PICKING state, never lane input.
 // ---------------------------------------------------------------------------
 
-// @floor — DO pick handler landed (W5 T20b): the trusted pipeline is now floor-certifiable.
-test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — D43 ceiling (W5 T20b triage): needs a real GPU / the D8
+// hardware PC; under SwiftShader the audio clock is unstartable, the round
+// never activates — the D41/D43 A1 ceiling. The trusted pipeline drives
+// bothReady → SYNC_START → PLAYING, which is unstartable on this box.
+test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

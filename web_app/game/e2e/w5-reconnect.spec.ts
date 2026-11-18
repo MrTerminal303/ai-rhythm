@@ -65,8 +65,12 @@ type MatchSeries = ReturnType<typeof matchSeries>;
 // shape without driving real lane input.
 // ---------------------------------------------------------------------------
 
-// @floor — DO pick handler landed (W5 T20b): the refresh re-anchor is certifiable.
-test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — D43 ceiling (W5 T20b triage): refresh re-anchor drives
+// bothReady → /play nav → reload (the round must be active for the restore
+// bundle to carry a checkpoint). Needs a real GPU / the D8 hardware PC;
+// under SwiftShader the audio clock is unstartable, the round never
+// activates — the D41/D43 A1 ceiling.
+test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -153,8 +157,12 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
 // shape; the COMPLETE row drives the PLAYING-phase forfeit.
 // ---------------------------------------------------------------------------
 
-// @floor — DO pick handler landed (W5 T20b): the socket-drop rejoin cancel is certifiable.
-test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — D43 ceiling (W5 T20b triage): socket-drop rejoin cancel
+// drives bothReady → /play nav → reload (the round must be active for the
+// 30 s forfeit window to be in effect). Needs a real GPU / the D8 hardware
+// PC; under SwiftShader the audio clock is unstartable, the round never
+// activates — the D41/D43 A1 ceiling.
+test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

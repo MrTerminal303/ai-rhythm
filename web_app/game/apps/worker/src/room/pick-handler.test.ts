@@ -65,8 +65,8 @@ async function setup(): Promise<{
   host: TestSocket;
   guest: TestSocket;
   slot: PoolSlot;
-  shortKey: string;
-  tapsKey: string;
+  shortId: string;
+  tapsId: string;
 }> {
   const h = makeState({ code: "T20B1" });
   const doer = new RoomDO(h.state as never, {});
@@ -88,12 +88,23 @@ async function setup(): Promise<{
   expect(row.picker_slot).toBe(1);
   const slot = poolSlot("short");
   expect(slot).toBeDefined();
-  return { h, doer, host, guest, slot: slot!, shortKey: slot!.songKey, tapsKey: POOL.find((p) => p.id === "taps")!.songKey };
+  return {
+    h,
+    doer,
+    host,
+    guest,
+    slot: slot!,
+    // The pick INPUT carries the pool-slot `id` (the UI's contract); the
+    // canonical Selection persists the slot's `songKey` (the manifest form
+    // that `persistSelection` validates).
+    shortId: "short",
+    tapsId: POOL.find((p) => p.id === "taps")!.id,
+  };
 }
 
 describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shared root cause)", () => {
   it("a `pick` frame from the picker (P1) resolves + persists + leaves PICKING (today: the frame is silently DROPPED)", async () => {
-    const { h, doer, host, slot, shortKey } = await setup();
+    const { h, doer, host, slot, shortId } = await setup();
     // The picker (P1, the `picker_slot` 1 socket) submits a POOL pick with the
     // app's own PickPanel shape: audioSource "pool" + poolAudioKey "short" +
     // beatmapSource "pool" + poolBeatmapKey "short".
@@ -101,7 +112,7 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
       host as never,
       JSON.stringify({
         type: "pick",
-        selection: { audioSource: "pool", poolAudioKey: shortKey, beatmapSource: "pool", poolBeatmapKey: shortKey },
+        selection: { audioSource: "pool", poolAudioKey: shortId, beatmapSource: "pool", poolBeatmapKey: shortId },
       }) as never,
     );
     await new Promise((r) => setTimeout(r, 50));
@@ -118,7 +129,9 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
     expect(selRows.length, "round_selections must hold one row after a valid pick").toBe(1);
     const sel = JSON.parse(selRows[0]!.selection_json) as Record<string, unknown>;
     expect(sel.audioSource).toBe("pool");
-    expect(sel.poolAudioKey).toBe(shortKey);
+    // The pick input's `id` ("short") is persisted as the slot's `songKey`
+    // (the manifest form `persistSelection` validates, P1-1 R33).
+    expect(sel.poolAudioKey).toBe(slot.songKey);
     expect(sel.audioContentHash).toBe(slot.audioContentHash);
     expect(sel.beatmapContentHash).toBe(slot.beatmapContentHash);
 
@@ -131,14 +144,14 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
   });
 
   it("a `pick` frame from the NON-picker slot (P2) is refused with a wire error, not a silent drop", async () => {
-    const { h, doer, guest, shortKey } = await setup();
+    const { h, doer, guest, shortId } = await setup();
     // P2 is not the round-1 picker (`picker_slot` = 1 = host/P1). P2's `pick`
     // must be REFUSED with a closed wire frame, not dropped.
     await doer.webSocketMessage(
       guest as never,
       JSON.stringify({
         type: "pick",
-        selection: { audioSource: "pool", poolAudioKey: shortKey, beatmapSource: "pool", poolBeatmapKey: shortKey },
+        selection: { audioSource: "pool", poolAudioKey: shortId, beatmapSource: "pool", poolBeatmapKey: shortId },
       }) as never,
     );
     await new Promise((r) => setTimeout(r, 50));
@@ -152,7 +165,7 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
   });
 
   it("a `client_ready` with the persisted `selection_id` is NOT refused with `no_selection` (today `no_selection` because the pick never persisted)", async () => {
-    const { h, doer, host, slot, shortKey } = await setup();
+    const { h, doer, host, slot, shortId } = await setup();
     // The pick lands (the handler we are reproducing), but its assertion is
     // that the round is still PICKING — nothing else has moved it. The
     // `client_ready` must reference the DO-minted `selection_id`; today it is
@@ -161,7 +174,7 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
       host as never,
       JSON.stringify({
         type: "pick",
-        selection: { audioSource: "pool", poolAudioKey: shortKey, beatmapSource: "pool", poolBeatmapKey: shortKey },
+        selection: { audioSource: "pool", poolAudioKey: shortId, beatmapSource: "pool", poolBeatmapKey: shortId },
       }) as never,
     );
     await new Promise((r) => setTimeout(r, 50));
@@ -175,7 +188,7 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
       JSON.stringify({
         type: "client_ready",
         selectionId: selId,
-        songKey: shortKey,
+        songKey: slot.songKey,
         beatmapContentHash: slot.beatmapContentHash,
         audioContentHash: slot.audioContentHash,
       }) as never,
@@ -189,6 +202,34 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
       noSel,
       "`client_ready` for the persisted selection id must NOT be refused with `no_selection` once the pick handler lands",
     ).toBeUndefined();
+    h.sql.close();
+  });
+
+  it("the UI's exact pool pick shape (`poolAudioKey: \"short\"`, the pool-slot id) resolves + persists + leaves PICKING", async () => {
+    const { h, doer, host, slot, shortId } = await setup();
+    // Regression (the 3 @floor rows' shared root cause): the app's PickPanel
+    // emits the pool-slot `id`, not the `songKey`. A `findPoolSlotBySongKey`
+    // lookup rejects it `unknown_pool_key` and the room never leaves PICKING.
+    expect(shortId).toBe("short"); // the UI's literal
+    await doer.webSocketMessage(
+      host as never,
+      JSON.stringify({
+        type: "pick",
+        selection: { audioSource: "pool", poolAudioKey: shortId, beatmapSource: "pool", poolBeatmapKey: shortId },
+      }) as never,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const selRows = h.sql
+      .exec<{ selection_json: string }>("SELECT selection_json FROM round_selections")
+      .toArray();
+    expect(selRows.length, "the UI's `id`-keyed pick must persist a selection").toBe(1);
+    const sel = JSON.parse(selRows[0]!.selection_json) as Record<string, unknown>;
+    // Manifest authority: the persisted hashes are the BUNDLED manifest's,
+    // never the client's input.
+    expect(sel.poolAudioKey).toBe(slot.songKey);
+    expect(sel.audioContentHash).toBe(slot.audioContentHash);
+    expect(sel.beatmapContentHash).toBe(slot.beatmapContentHash);
+    expect(h.sql.exec<{ phase: string }>("SELECT phase FROM room").one().phase).toBe("PREPARING");
     h.sql.close();
   });
 });

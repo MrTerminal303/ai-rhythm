@@ -74,8 +74,11 @@ type MatchSeries = ReturnType<typeof matchSeries>;
 // The FLOOR run certifies this shape without ever driving real lane input.
 // ---------------------------------------------------------------------------
 
-// @floor — DO pick handler landed (W5 T20b): the BO3 match shape drives pick → ready.
-test("w5-match: BO3 match shape — create → join → format → picker → pick-deadline renders (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+// @complete — D43 ceiling (W5 T20b triage): steps 5–6 drive bothReady →
+// leave-lobby nav → round-2 picker (SYNC_START activation). Needs a real
+// GPU / the D8 hardware PC; under SwiftShader the audio clock is unstartable,
+// the round never activates — the D41/D43 A1 ceiling.
+test("w5-match: BO3 match shape — create → join → format → picker → pick-deadline renders (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

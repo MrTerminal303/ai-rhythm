@@ -2303,8 +2303,14 @@ export class RoomDO extends DurableObject<unknown> {
 
     // ONE transaction: persist the selection (the re-pick UPSERT + the prior
     // readiness delete, P1-5 R29) + move to PREPARING + commit the match's
-    // selection state. `persistSelection` is async, so its body runs in the
-    // same sync `transactionSync` callback as the phase move (no await inside).
+    // selection state. `persistSelection` MUST STAY AWAIT-FREE: `void`
+    // discards the (immediately-resolved) promise, so its body runs to
+    // completion SYNCHRONOUSLY inside this `transactionSync` callback, before
+    // the tx closes. If a future edit adds an `await` to `persistSelection`,
+    // its body would yield across the await and the UPSERT would land AFTER
+    // the tx commits — silently breaking the P1-5 R29 same-transaction
+    // guarantee with zero compile/test signal. (It's `async` only because the
+    // signature is awaited at call sites; the body has no await today.)
     const now = this.nowMs();
     let ok = false;
     this.state.storage.transactionSync(() => {

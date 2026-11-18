@@ -135,7 +135,7 @@ test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@floor" }, async ({ brows
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // BO5 clinch at 3: P1 (A) holds 3 rounds (P2 picks each round but A
@@ -224,7 +224,7 @@ test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@floor" }, async ({ br
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // A no-winner path: the series runs all 5 scheduled rounds with no
@@ -285,7 +285,7 @@ test("w5-bo5: random-final determinism — the persisted pick is re-served, neve
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // The PERSISTED pick: the DO's `serverPickFinal` derives the pool song

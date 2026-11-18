@@ -99,7 +99,7 @@ test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
@@ -177,7 +177,7 @@ test("w5-visibility: past 20 s the round is forfeited by the hidden player (serv
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
@@ -248,7 +248,7 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();

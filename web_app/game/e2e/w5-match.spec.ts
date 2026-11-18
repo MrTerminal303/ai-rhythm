@@ -104,7 +104,7 @@ test("w5-match: BO3 match shape — create → join → format → picker → pi
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // 3. The pick deadline renders in BOTH views (the picker's `remainingMs()`
@@ -212,7 +212,7 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();

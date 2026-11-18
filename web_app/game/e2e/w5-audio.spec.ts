@@ -124,7 +124,7 @@ test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // Choose the POOL short source on BOTH clients (the trusted pipeline:
@@ -216,7 +216,7 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // Choose the POOL short source on A (the picker's trusted pipeline
@@ -297,7 +297,7 @@ test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
 
     // The picker uploads a MIME-SPoofed file: a text payload under an audio

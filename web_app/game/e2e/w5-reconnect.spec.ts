@@ -86,7 +86,7 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
@@ -173,7 +173,7 @@ test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the d
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
@@ -243,7 +243,7 @@ test("w5-reconnect: socket-drop past 30 s forfeits; both-disconnect is a double-
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
@@ -306,7 +306,7 @@ test("w5-reconnect: both-disconnect — double-forfeit (no-winner) (COMPLETE)", 
       pickDeadlineMs: expect.any(Number),
       player1Wins: 0,
       player2Wins: 0,
-      matchId: null,
+      matchId: expect.any(String),
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();

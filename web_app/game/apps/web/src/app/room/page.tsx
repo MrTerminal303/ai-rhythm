@@ -625,6 +625,7 @@ export default function RoomPage() {
           pickDeadlineRemainingMs={room.pickDeadlineRemainingMs()}
           onPick={(sel) => room.pickSelection(sel)}
           onProgress={(stage, pct) => room.progress(stage, pct)}
+          onAudioFile={(file) => { void onUploadAudioFile(file); }}
           opponentProgress={null}
           uploadedAudio={uploadClaim ? { uploadId: uploadClaim.uploadId, ext: uploadClaim.ext } : null}
           uploading={uploadingAudio}

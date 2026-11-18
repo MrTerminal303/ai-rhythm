@@ -28,6 +28,10 @@ export interface PickPanelProps {
   pickDeadlineRemainingMs: number | null;
   onPick: (selection: PickSelectionInput) => void;
   onProgress: (stage: "upload" | "download" | "decode", pct: number) => void;
+  /** The Upload-audio tab's file-input callback: the page's `onUploadAudioFile`
+   *  (requestUploadIntent → PUT → audioAcked → the upload claim). The spec's
+   *  audio-verify rows drive it through `setInputFiles` on `pick-audio-file`. */
+  onAudioFile?: (file: File | null) => void;
   opponentProgress: number | null;
   /** The uploaded audio's claim (uploadId + ext) — set by the Upload-audio
    *  tab's upload flow; the pick carries ONLY `uploadId` (the DO owns the
@@ -190,6 +194,19 @@ export function PickPanel(p: PickPanelProps) {
            the submit emits the uploadPool input shape (uploadId only). */}
       {tab === "upload-audio" && (
         <div className="flex flex-col gap-2">
+          {/* The spec's audio-verify rows drive this input: tampered audio bytes
+               go here → onAudioFile → onUploadAudioFile → audio_acked. */}
+          <input
+            data-testid="pick-audio-file"
+            type="file"
+            accept="audio/mpeg,audio/mp4,audio/webm,.mp3,.m4a,.webm,.ogg,.opus"
+            className="text-xs"
+            onChange={(e) => {
+              if (!p.onAudioFile) return;
+              const f = e.target.files?.[0];
+              if (f) p.onAudioFile(f);
+            }}
+          />
           <button
             data-testid="pick-submit"
             onClick={submitPick}

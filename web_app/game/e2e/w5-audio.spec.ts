@@ -239,7 +239,8 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
     // picker's submission (the same attempt id + deadline) is still live, and
     // B's picker sees the same match series the DO committed.
     const tampered = tamperedAudioBytes("short");
-    await pageA.setInputFiles('[data-testid="pick-upload-beatmap-file"]', {
+    await pageA.getByTestId("pick-tab-upload-audio").click();
+    await pageA.setInputFiles('[data-testid="pick-audio-file"]', {
       name: "short.tampered.mp3",
       mimeType: "audio/mpeg",
       buffer: tampered,
@@ -306,24 +307,34 @@ test("w5-audio: MIME-SPoofed upload is rejected — no PREPARING (FLOOR)", { tag
     // The picker uploads a MIME-SPoofed file: a text payload under an audio
     // `name`/`type` — the DO's verify step rejects it before PREPARING.
     const spoofed = mimeSpoofedAudioBytes();
-    await pageA.setInputFiles('[data-testid="pick-upload-beatmap-file"]', {
+    await pageA.getByTestId("pick-tab-upload-audio").click();
+    await pageA.setInputFiles('[data-testid="pick-audio-file"]', {
       name: "short.spoofed.mp3",
       mimeType: "audio/mpeg",
       buffer: spoofed,
     });
     // The picker's flow keeps the room in PICKING; no PREPARING state is
     // entered (the DO rejects the spoofed bytes).
+    // 1. Wait for the audio_verify_error frame (the DO's typed rejection):
     await expect
       .poll(
         async () => {
-          const snap = matchSeries(trackA, urlA);
-          // PREPARING is NEVER entered — the room stays in PICKING under the
-          // spoofed payload (the picker re-submits, the deadline keeps counting).
-          return snap?.phase === "PICKING";
+          const errors = trackA.frames.filter(
+            (f) => f.url === urlA && f.frame.type === "audio_verify_error",
+          );
+          return errors.length > 0;
         },
-        { timeout: 60_000, message: "the room entered PREPARING on a MIME-spoofed upload" },
+        { timeout: 60_000, message: "no audio_verify_error frame arrived from the MIME-spoofed upload" },
       )
       .toBe(true);
+    // 2. Assert the room STAYS in PICKING for ~5s (not just instantly — it was
+    //    already PICKING before the upload, so the phase must persist after the
+    //    rejection):
+    const snapBefore = matchSeries(trackA, urlA);
+    expect(snapBefore?.phase, "room should be in PICKING before the verify failure").toBe("PICKING");
+    await new Promise((r) => setTimeout(r, 5_000));
+    const snapAfter = matchSeries(trackA, urlA);
+    expect(snapAfter?.phase, "the room must STAY in PICKING after the verify rejection").toBe("PICKING");
     // The DO never broadcasts a PREPARING transition.
     expect(
       trackA.frames.filter((f) => f.url === urlA && f.frame.type === "state").length,

@@ -69,7 +69,7 @@ export default defineConfig({
         // to them, that is a REASON not to send them there, not a documented WebKit
         // outcome — no such outcome is recorded in-tree.) They are scoped here, not in
         // the top-level `use` block.
-        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"] },
+        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--use-angle=d3d11", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"] },
       },
     },
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/ },

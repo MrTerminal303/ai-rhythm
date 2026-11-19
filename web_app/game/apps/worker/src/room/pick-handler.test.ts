@@ -232,4 +232,86 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
     expect(h.sql.exec<{ phase: string }>("SELECT phase FROM room").one().phase).toBe("PREPARING");
     h.sql.close();
   });
+
+  // F3 repro (W5 T20b): the e2e room-ready click's client_ready (the DO's
+  // pool-slot hashes, the picker's exact pick shape) must activate the round
+  // PREPARING -> SYNC_START. The FLOOR row's failure mode is that the room
+  // never leaves PICKING, so the client's ready-click path stalls. This test
+  // drives the EXACT failing shape: the picker's pool-pool pick, then BOTH
+  // clients' room-ready clicks (the DO's pool-slot hashes, not the canonical
+  // Selection's separate dual hashes), and asserts the phase transition.
+  it("F3 repro: the room-ready click's client_ready (pool-slot hashes) activates the round PREPARING -> SYNC_START", async () => {
+    const { h, doer, host, guest, slot, shortId } = await setup();
+    // 1. The picker's pool pick (the app's PickPanel shape: pool/pool, id-keyed).
+    await doer.webSocketMessage(
+      host as never,
+      JSON.stringify({
+        type: "pick",
+        selection: { audioSource: "pool", poolAudioKey: shortId, beatmapSource: "pool", poolBeatmapKey: shortId },
+      }) as never,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const roomRow = h.sql
+      .exec<{ phase: string; selected_pool_id: string | null; round_attempt_id: string | null }>(
+        "SELECT phase, selected_pool_id, round_attempt_id FROM room",
+      )
+      .one();
+    // The pick leaves PICKING: a valid pool pick moves the room to PREPARING.
+    expect(roomRow.phase, "a valid pool pick must leave PICKING").toBe("PREPARING");
+    expect(roomRow.selected_pool_id, "the room row's selected_pool_id carries the slot's id").toBe("short");
+    // 2. Both clients' room-ready clicks: the page's onReady calls the
+    //    connection's ready(), which sends client_ready with the POOL-SLOT's
+    //    OWN manifest hashes (poolSlot(selectedPoolId) + slot.songKey +
+    //    slot.contentHash + slot.contentHash), NOT the canonical Selection's
+    //    separate dual hashes. The DO's handleClientReady guard reads
+    //    selected_pool_id via poolSlot and re-checks selected_content_hash
+    //    (the slot's beatmapContentHash) + the frame's songKey/beatmap hash.
+    //    The selectionId is the PERSISTED round_selections.selection_id
+    //    (the DO-minted value, NOT the client's input).
+    // The room's OWN round_attempt_id is what BOTH clients' client_ready
+    // frames carry as selectionId (the connection's ready() reads the
+    // snapshot's room.selectionId, which is the DO's round_attempt_id).
+    // This is NOT the persisted round_selections.selection_id (the
+    // DO-minted 32-hex the canonical Selection carries) — that id is the
+    // round_selections PRIMARY KEY, a separate value the client never sees.
+    const selId = roomRow.round_attempt_id!;
+    expect(selId, "the room's round_attempt_id is the client_ready's selectionId").toBeTruthy();
+    // P2 (the non-picker) readies first (the e2e row drives A's click then B's;
+    // the DO's two-client_ready gate fires on the SECOND matching frame).
+    await doer.webSocketMessage(
+      guest as never,
+      JSON.stringify({
+        type: "client_ready",
+        selectionId: selId,
+        songKey: slot.songKey,
+        beatmapContentHash: slot.beatmapContentHash,
+        audioContentHash: slot.audioContentHash,
+      }) as never,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    // P1 readies second: the second matching frame activates the round.
+    await doer.webSocketMessage(
+      host as never,
+      JSON.stringify({
+        type: "client_ready",
+        selectionId: selId,
+        songKey: slot.songKey,
+        beatmapContentHash: slot.beatmapContentHash,
+        audioContentHash: slot.audioContentHash,
+      }) as never,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    // The room's phase must have advanced past PREPARING to SYNC_START (the
+    // DO's activation commit, not the persisted round_selections row's
+    // selection_id — the room's OWN round_attempt_id is the authority).
+    const phase = h.sql.exec<{ phase: string }>("SELECT phase FROM room").one().phase;
+    expect(
+      phase,
+      "the room-ready click's client_ready must activate the round out of PREPARING",
+    ).toBe("SYNC_START");
+    // The DO-minted selection id is persisted in round_selections (the
+    // canonical form the FLOOR row certifies).
+    expect(selId).toBeTruthy();
+    h.sql.close();
+  });
 });

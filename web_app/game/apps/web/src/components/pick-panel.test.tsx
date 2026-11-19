@@ -175,6 +175,42 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// W5 T20b F3 — the PREPARING-phase re-pick guard: the Pool tab is HIDDEN when
+// the room is in PREPARING (a committed selection is already active; a fresh
+// pool-pool click is refused by the DO's `handlePick` phase guard with
+// `stale_selection`). The re-pick path is the upload-audio tab's `submitPick`
+// + the upload-beatmap tab's submit (NOT a fresh pool-pool click).
+// ---------------------------------------------------------------------------
+describe("PickPanel PREPARING-phase re-pick guard (W5 T20b F3)", () => {
+  it("the Pool tab is HIDDEN when phase === PREPARING (a committed selection is active)", () => {
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ onPick: vi.fn(), phase: "PREPARING" })} />,
+    );
+    // The Pool tab is NOT rendered (the picker's re-pick path is the
+    // upload-audio tab's `submitPick` + the upload-beatmap tab's submit).
+    expect(screen.queryByRole("tab", { name: /Pool/ })).toBeNull();
+    // The other tabs are still rendered.
+    expect(screen.getByRole("tab", { name: /Upload audio/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Upload beatmap/ })).toBeTruthy();
+    unmount();
+  });
+
+  it("the Pool tab is VISIBLE when phase === PICKING (the initial pick)", () => {
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ onPick: vi.fn(), phase: "PICKING" })} />,
+    );
+    expect(screen.getByRole("tab", { name: /Pool/ })).toBeTruthy();
+    unmount();
+  });
+
+  it("the Pool tab is VISIBLE when phase is absent (the default)", () => {
+    const { unmount } = render(<PickPanel {...pickerProps({ onPick: vi.fn() })} />);
+    expect(screen.getByRole("tab", { name: /Pool/ })).toBeTruthy();
+    unmount();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The deadline readout (W5 T11 fix round 3): the picker's PICK-phase readout
 // is the DO's `pickDeadlineMs` through the ClockAnchor
 // (`pickDeadlineRemainingMs`), NOT `remainingMs` (which reads `startAt` and is

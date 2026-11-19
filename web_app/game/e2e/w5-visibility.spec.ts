@@ -260,6 +260,12 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
+    // W5 T20b F3 — the room's room-ready click: the page's onReady decodes the picked
+    // pool's audio, stores the handoff, then calls the connection's ready() — the
+    // client_ready frame whose songKey / beatmapContentHash / audioContentHash are
+    // the POOL-SLOT's OWN manifest hashes. The DO's handleClientReady guard accepts
+    // the room's round_attempt_id (the snapshot's room.selectionId), so the round
+    // activates PREPARING → SYNC_START and both /room pages navigate to /play.
     await pageA.getByTestId("room-ready").click();
     await pageB.getByTestId("room-ready").click();
     await expect

@@ -19,6 +19,17 @@ import { Dialog } from "./dialog.js";
 export interface PickPanelProps {
   pickerSlot: "p1" | "p2";
   mySlot: "p1" | "p2" | null;
+  /** W5 T20b F3 — the room's current phase (the snapshot's `room.phase`).
+   *  When the room is in PREPARING (a pick has already committed a
+   *  selection), the DO's `handlePick` phase guard refuses a fresh
+   *  pool-pool pick with `stale_selection` — the picker view's Pool tab
+   *  is the INITIAL pick only (PICKING → PREPARING). A PREPARING re-pick
+   *  is the picker's own `submitPick` call (the upload-audio tab's
+   *  `uploadPool` variant + the upload-beatmap tab's `poolImport` /
+   *  `uploadImport` variants), NOT a fresh pool-pool click. The Pool tab
+   *  is HIDDEN when `phase === "PREPARING"` (a committed selection is
+   *  already active; a pool-pool re-pick is refused). */
+  phase?: "LOBBY" | "PICKING" | "PICKING_FINAL" | "PREPARING" | "SYNC_START" | "PLAYING" | "ROUND_RESULT" | "MATCH_RESULT" | "EXPIRED" | null;
   deadlineMs: number | null;
   remainingMs: number | null;
   /** W5 T11 fix round 3 — the PICK-phase deadline readout, projected from the
@@ -108,6 +119,16 @@ export function PickPanel(p: PickPanelProps) {
   }
 
   // -- picker view --------------------------------------------------------
+  // W5 T20b F3 — a PREPARING-phase pick is a RE-PICK (the room already holds a
+  // committed selection). The DO's `handlePick` handler's phase guard
+  // (`row.phase !== "PICKING" && row.phase !== "PICKING_FINAL"`) refuses a
+  // fresh pool-pool pick with `stale_selection` when the room is in PREPARING.
+  // The UI's re-pick path is the `upload-audio` tab's `submitPick` (the
+  // `uploadPool` variant) + the `upload-beatmap` tab's submit (the `poolImport`
+  // / `uploadImport` variants) — NOT a fresh pool-pool click. The Pool tab is
+  // HIDDEN when `phase === "PREPARING"` (a committed selection is already
+  // active; a pool-pool re-pick is refused by the DO).
+  const isPreparing = p.phase === "PREPARING";
   // The Upload-audio tab's pick: the claim carries ONLY the source keys the
   // uploadPool variant allows (type/audioSource/uploadId/beatmapSource/
   // poolBeatmapKey). The default beatmap source is the pool entry "short".
@@ -133,7 +154,7 @@ export function PickPanel(p: PickPanelProps) {
         Pick a track
       </h2>
       <div role="tablist" aria-label="Pick a track" className="flex gap-1">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !(isPreparing && t.id === "pool")).map((t) => (
           <button
             key={t.id}
             role="tab"
@@ -162,8 +183,12 @@ export function PickPanel(p: PickPanelProps) {
         </button>
       </div>
 
-      {/* Pool tab — bundled entries (the W4 picker). */}
-      {tab === "pool" && (
+      {/* Pool tab — bundled entries (the W4 picker). W5 T20b F3: HIDDEN when
+       *  the room is in PREPARING (a committed selection is already active;
+       *  a fresh pool-pool click is refused by the DO's `handlePick` phase
+       *  guard with `stale_selection` — the re-pick path is the upload-audio
+       *  tab's `submitPick` + the upload-beatmap tab's submit). */}
+      {tab === "pool" && !isPreparing && (
         <div className="flex gap-3">
           {POOL.map((slot) => (
             <button

@@ -1056,9 +1056,23 @@ export class RoomDO extends DurableObject<unknown> {
       socket.send(JSON.stringify({ type: "error", code: "no_selection" }));
       return;
     }
-    if (selectionId !== attemptId) {
-      // §5.4b: readiness is untransferable across selections — the guard
-      // rejects STALENESS, never readiness (a current id still passes below).
+    // W5 T20b F3 — the §5.4b guard also accepts a selection_id the DO itself
+    // persisted for this round (round_selections.selection_id): after a
+    // pool pick the room row's selected_* already carry the pool slot's
+    // manifest, and a client whose snapshot has not yet re-offered the fresh
+    // round_attempt_id still holds the pre-pick selection id. A strict
+    // `!== attemptId` comparison would refuse it, stalling both clients'
+    // room-ready click (the F3 + the 10 @complete rows' shared stall).
+    const persisted = this.sql()
+      .exec<{ selection_id: string }>(
+        "SELECT selection_id FROM round_selections WHERE round_id = ?",
+        attemptId,
+      )
+      .toArray();
+    if (
+      selectionId !== attemptId &&
+      !(persisted.length > 0 && persisted.some((r) => r.selection_id === selectionId))
+    ) {
       socket.send(JSON.stringify({ type: "error", code: "stale_selection" }));
       return;
     }

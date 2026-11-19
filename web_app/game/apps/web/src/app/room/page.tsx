@@ -620,6 +620,7 @@ export default function RoomPage() {
           inertHost={lobbySurfaceRef.current ?? undefined}
           pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
           mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
+          phase={room.phase}
           deadlineMs={room.pickDeadlineMs}
           remainingMs={room.remainingMs()}
           pickDeadlineRemainingMs={room.pickDeadlineRemainingMs()}

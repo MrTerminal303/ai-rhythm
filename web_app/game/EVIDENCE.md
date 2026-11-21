@@ -231,7 +231,7 @@ SUPERSEDED by F1+F3 (commits 34e5e45 + c39966c): all 3 rows now GREEN — see th
 ### Tag validator
 
 - `node scripts/check-w5-test-tags.mjs` → exit 0 (57 W5 tests, exactly-one-tag rule satisfied).
-- `node scripts/check-w5-test-tags.mjs --dry-run --fixtures-dir e2e` → exit 0 (22 W5 tests in dry-run).
+- `node scripts/check-w5-test-tags.mjs --dry-run --fixtures-dir e2e` → exit 0 (23 W5 tests in dry-run — the 8th spec `w5-production-smoke.spec.ts` added 1 test; re-recorded 2026-11-21 under T22 Step 8b: `OK — 23 W5 test(s), every one carries exactly one of floor / complete.`).
 
 ### FLOOR run (POST-FIX result, 2026-11-21 — replaces the pre-fix 2-passed/3-failed record)
 
@@ -406,3 +406,34 @@ failing FUNCTIONAL test may never be parked as a hardware ceiling. Items 2/4/5/7
 code changes with a test each; 6/9/12 are cleanups with a verification record; item 1 is a
 test-run record; C9/C2/C7-C8 are external/operator with their own evidence + owner. No functional
 defect sits in the ceiling bucket.
+
+## W5 — §8.2 gate chain (T22 Step 8)
+
+**Date:** 2026-11-21. **HEAD:** `a6a7904` (worktree `w5-web-app-sdd`). **Operator:** PCMan (MrTerminal).
+**P2-7 R36 two-gate chain — chromium-only** (the 4-project full suite is OOM-killed on this
+box, `handoff/w5-all-suite-oom-killed.partial.log`, 2026-11-20). **Record fill — the runs
+already happened; logs captured; not re-run.**
+
+- **FLOOR gate — 39 passed, 5 skipped, 0 failed (59.5 s).** Log:
+  `handoff/w5-t22-8-floor.playwright.log`. Invocation:
+  `pnpm --filter @airhythm/web exec playwright test --project=chromium --grep-invert @complete e2e/w5-audio.spec.ts e2e/w5-bo5.spec.ts e2e/w5-match.spec.ts e2e/w5-reconnect.spec.ts e2e/w5-visibility.spec.ts e2e/w5-design.spec.ts e2e/w5-viewport.spec.ts --workers=1`.
+  The 5 skipped are the `@complete`-tagged rows the `--grep-invert` excluded — the floor
+  invocation proves the deferral actually excluded them (correct, not a failure). All skipped
+  rows are **D41/D43 A1 ceiling** (room-dependent / playback-unstartable under software WebGL).
+
+- **COMPLETE gate — 41 passed, 16 skipped, 0 failed (1.2 m).** Log:
+  `handoff/w5-t22-8-complete.playwright.log`. Invocation:
+  `pnpm --filter @airhythm/web exec playwright test --project=chromium e2e/w5-*.spec.ts --workers=1`.
+  The 16 skipped are the room-dependent `@complete` rows — they need `NEXT_PUBLIC_WORKER_ORIGIN`
+  set to a running `wrangler dev` Worker; the shell had no Worker up, so the `w4 helpers SKIPPED`
+  gate skipped them. Classification: **D41/D43 A1 ceiling** (the room rows need a running Worker
+  + a GPU-capable box). `w5-production-smoke.spec.ts` is also skipped — it needs the live domain
+  (**operator-gated Step 3**), not a ceiling and not a failure.
+
+**Unit + typecheck (green this session, 2026-11-21):** `pnpm -r typecheck` → exit 0 (all 6
+packages). `pnpm -r test` → exit 0: assets 5/5, shared 110/110, beatmap-formats 62/62,
+chartgen 99/99, worker 478/478, web 542 passed + 6 skipped.
+
+**Perf (`w4-perf.spec.ts`):** NOT run separately in this session — the C7/D43 measurement is
+"measurement pending" (the §8.1 floor table's perf row already records that; unblocks-on the D8
+hardware-qualified PC / a GPU machine).

@@ -38,6 +38,47 @@ Discrepancies found: none requiring a new D-entry.
 
 **G0 gate: SATISFIED.** T1 may start.
 
+## W5 — §8.1 floor table (T22 Step 5)
+
+**Date:** 2026-11-21. **HEAD:** `a6a7904` (worktree `w5-web-app-sdd`). **Source of
+the rows:** plan Task 22 Step 5 (verbatim) + spec §8.1. **Operator-independent
+record fill — no live run.** One row each, never a blanket claim. Legend:
+**✓** = green on this box (evidence cited); **ceiling-recorded** = D41/D43
+hardware ceiling (unblocks-on a D8 hardware PC / GPU — D43's ceiling bucket is
+A1/w4-round/C10 ONLY); **deferred (§9)** = a "May be deferred" row; **pending
+operator checkpoint** = a Step 1/3/4 operator gate, NOT ✓ and NOT a failure.
+Line numbers in the table are Playwright reporter line numbers (from the FLOOR log), not source test-declaration lines.
+
+| Feature | Floor | Complete |
+| --- | --- | --- |
+| `PICKING`/`PREPARING` + 90 s deadline + `PICKING_FINAL` | ✓ — `PICK_DEADLINE_MS = 90_000` + `PREPARING_DEADLINE_MS = 90_000` (`packages/shared/src/constants.ts:38-39`); the DO transition rows are green in `apps/worker/src/room/reconcile.test.ts` (`:151` LOBBY→PICKING deadline, `:179` PICKING→PREPARING, `:195` PICKING_FINAL entry persists preparing fields, `:208`/`:224` PREPARING extension/forfeit); e2e `@floor` rows `w5-audio.spec.ts:202` + `:325` PASS (`handoff/w5-f1-f3-floor-final.playwright.log`, 3/3) | ✓ — same evidence; the FLOOR run's 3/3 green covers the PICKING/PREPARING UI surface (`w5-audio:202/325`, `w5-visibility:240`) |
+| BO3 match flow | ⚠️ **partial** — the DO verdict computation is green (`w5-bo5.spec.ts:209` no-winner + `:270` random-final PASS, 3/3 FLOOR log) and the PICKING-shape half of `w5-match.spec.ts:81` is exercisable; the FULL BO3 flow (`w5-match.spec.ts:81` steps 5–6 + `:206` full BO3) is **ceiling-recorded** — D41/D43 A1 (handoff-4 §1.1 #4/#5: `the picker's pick frame never landed`, the round never reaches PLAYING) | ⚠️ **ceiling-recorded** — `w5-match.spec.ts:206` full BO3 is `@complete` + D41/D43 A1 on this box (unblocks-on D8 hardware PC) |
+| BO5 match flow + full BO5 e2e | deferred (§9) — `w5-bo5.spec.ts:120` clinch-at-3 is `@complete`, excluded from the FLOOR run (`--grep-invert @complete`) | ⚠️ **ceiling-recorded** — `w5-bo5.spec.ts:120` is `@complete` + D41/D43 A1 on this box (drives 3 rounds through PLAYING); the DO verdict rows `:209`/`:270` are green |
+| DO reconnect (`resumeToken`, fresh signed URL) | ✓ **unit-proven** — `apps/worker/src/room/reconnect.test.ts` (`:127` rejoin without a resumeToken refused, `:148` resumeToken restores state+state_self+checkpoint) + `close-repair.test.ts:212/271` + `reconcile-overdue.test.ts:468`; worker suite 478/478 (46 files, this run) | ⚠️ **e2e ceiling-recorded** — the browser reconnect rows (`w5-reconnect.spec.ts:73/165/237/300`) are `@complete` + D41/D43 A1 (handoff-4 §1.1 #6–#9: `phase !== "PLAYING"`, the round never activated); unit contract green |
+| Browser reconnect matrix | ⚠️ **ceiling-recorded** — the 3 floor rows (refresh-mid-PLAYING `w5-reconnect.spec.ts:73`, socket-drop `:165`, both-disconnect `:237`) are `@complete`-tagged + D41/D43 A1 on this box (handoff-4 §1.1 #6/#7/#8; `w5-visibility.spec.ts:88`/`:181` same class) | ⚠️ **ceiling-recorded** — full matrix (incl. the COMPLETE-only terminal rows `:237`/`:300`) is D41/D43 A1 on this box |
+| PixiJS port (`preference:"webgl"`, p95 baseline) | ✓ — `apps/web/src/engine/renderer-pixi.ts:221` + `graphics-tier.ts:73` `preference: "webgl"`; the WebGL renderer is deleted (`renderer-webgl.ts` gone — T19 item 8, DECISIONS W5-T19) so Pixi is the sole renderer. p95 baseline = **measurement pending** (see the perf row) | ⚠️ p95 baseline **measurement pending** on qualifying hardware (D41 dev-box software-WebGL jank; the low-graphics tier + probe-fail cascade are implemented, see `## W5 — T8 low-graphics tier perf`) |
+| Critical W2 UX fixes (F-04/F-06/F-05/M-03/M-04) | ✓ **partial** — F-06 focus ring green (`w5-design.spec.ts:167` `@floor`), P1-11 contrast green (`:203` `@floor`), prefers-reduced-motion green (`:266` `@floor`); F-04 pause is `@complete` (`w5-design.spec.ts:100`, GPU-gated) + also pinned by `w2-hud.spec.ts:63`; M-03 Dialog contract is `@complete` (`w5-design.spec.ts:125`); F-05 results is `w3-results.spec.ts:17` (W3 T21); M-04 playfield toggles wired (DECISIONS W5-T17) | ⚠️ F-04 + M-03 rows are `@complete` + `/play` GPU ceiling on this box (D41/D43 A1); the pure-DOM rows are green |
+| Full design polish (menù bg, effects, tokens, 0 Critical/0 Important) | deferred (§9 item 4) — the menù-bg is the open design item (D42 records the `<Background>` field landed; the polish audit is T22 Step 9) | ⚠️ **open** — `design-uiux-review` re-run (0 Critical / 0 Important) is T22 Step 9, not yet recorded; D42 + W5-T17 record the token/Background implementation |
+| Perf hardware gate (p95 ≤ 16.7 ms) | **measurement pending** (C7/D43 — NOT a ceiling row; D43's ceiling bucket is A1/w4-round/C10 only) — `## W5 — T8 Pixi port perf` + `## W5 — T8 low-graphics tier perf` both record `measurement pending on qualifying hardware`; unblocks-on: the D8 hardware-qualified PC / any GPU machine | **measurement pending** — the qualifying measurement on a D8 PC / GPU is the COMPLETE gate (the floor row is explicitly "measurement pending", never "ceiling recorded" — D43 forbids that phrasing) |
+| Storage integrity (5-step + split + one retention + one scheduler) | ✓ — 5-step pipeline + `bytes_verified`/`client_ready` split: `apps/worker/src/audio-routes.test.ts` (HMAC 401, shape-check 400, SHA-256 mismatch, 409 object-path, cross-room 403, 429 rate limit, replay 401, forged signature 401, 409 missing object, 400 oversize) + `audio-lifecycle.test.ts` (DO→Worker `audio_acked` round-trip, replay 401, HMAC tamper) + `audio-intent.test.ts` (picker-slot auth); one retention policy: `room/audio-cleanup.test.ts` (two-stage `deletion_pending`, live-round reschedule, ACK-both-rows, restart re-queue) + `constants.ts` retention constants; one scheduler: `room/scheduler.test.ts` (DDL idempotency, insert-or-replace, late-alarm no-op, savepoint atomicity, R5 retry-budget chain). Worker suite **478/478** (46 files, 2026-11-21) | ✓ — same evidence; the F1 local stub (commit `34e5e45`) makes the 5-step pipeline exercisable locally end-to-end (the `w5-audio:202` FLOOR row is the e2e proof) |
+| Live RLS (`evidence/b6-rls.md`) | **pending the operator checkpoint** (T22 Step 1 → Step 4) — BLOCKED on the operator setting `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on Vercel and redeploying, then `SUPABASE_TEST=1 pnpm test` (10 RLS cases) + `w3-journey-auth.spec.ts` journey 4 → `evidence/b6-rls.md` (committed). NOT ✓, NOT a failure. `evidence/b6-rls.md` does not exist yet | **pending the operator checkpoint** — same gate (spec: a mocked-Supabase unit test does NOT satisfy this row) |
+| Production Worker reachable (smoke test) | **pending the operator checkpoint** (T22 Steps 1→2→3) — BLOCKED on the operator's CF account + `wrangler login` + the 3-stage production deploy + `NEXT_PUBLIC_WORKER_ORIGIN` on Vercel. `e2e/w5-production-smoke.spec.ts` (`:95`, `@complete`) is committed (commit `5ac375c`) but needs the live origin. NOT ✓, NOT a failure | **pending the operator checkpoint** — the live `POST /room` → code → socket → `state_self` smoke + the full audio-lifecycle smoke (Step 3b) are operator-gated |
+
+**Row tally:** 12 rows — 4 green (PICKING/PREPARING/deadline, PixiJS port code,
+Storage integrity, + the unit half of DO reconnect), 3 ceiling-recorded (BO3 full
+flow, BO5 full e2e, Browser reconnect matrix — D41/D43 A1), 2 deferred (BO5
+floor, Full design polish floor), 1 measurement-pending (Perf hardware gate —
+both columns), 2 operator-pending (Live RLS, Production Worker reachable).
+**No blanket claim.** The dual status declaration (T22 Step 10) is a separate
+task.
+
+**Ceiling-bucket discipline (D43):** every ceiling-recorded cell above is in the
+A1 bucket (age-vs-error / playback-unstartable under software WebGL). The
+`w5-design.spec.ts:100` F-04 row is the `/play` GPU ceiling (the same D41
+class, recorded in `## W5 — T18 A1 clock-pair mitigation`), not a new bucket.
+No functional defect is parked as a ceiling; the 3 FLOOR rows that failed
+pre-fix are GREEN post-fix (`handoff/w5-f1-f3-floor-final.playwright.log`).
+
 ## W5 — T1 W4 carry verification
 
 **Date:** 2026-11-10. **HEAD:** `0e69fd9`. **Fix commit verified present:** `8b927db` (ancestor of HEAD; `git merge-base --is-ancestor 8b927db HEAD` → yes).
@@ -167,11 +208,11 @@ without a playing song.
 
 | File | Row | What it asserts | Status on this box |
 |---|---|---|---|
-| `w5-audio.spec.ts:202` | verification FAILURE — room stays in PICKING | tampered upload → `audio_verify_error` → room stays PICKING (no `bothReady`, no SYNC_START) | ✘ FAIL (10.0m timeout) |
-| `w5-audio.spec.ts:283` | MIME-SPoofed upload is rejected — no PREPARING | spoofed upload → room stays PICKING (no `bothReady`, no SYNC_START) | ✘ FAIL (10.0m timeout) |
+| `w5-audio.spec.ts:202` | verification FAILURE — room stays in PICKING | tampered upload → `audio_verify_error` → room stays PICKING (no `bothReady`, no SYNC_START) | ✓ PASS (5.5s) |
+| `w5-audio.spec.ts:325` | MIME-Spoofed upload is rejected — no PREPARING | spoofed upload → room stays PICKING (no `bothReady`, no SYNC_START) | ✓ PASS (9.2s) |
 | `w5-bo5.spec.ts:209` | BO5 — no-winner path | DO-computed verdict shape on the wire (`match_result` frame's `endReason`); no playback driven | ✓ PASS (5.2s) |
 | `w5-bo5.spec.ts:270` | random-final determinism — persisted pick is re-served | reload + persisted `selectionId` re-serve (DO's `serverPickFinal` derivation, never `Math.random()`); no playback | ✓ PASS (3.1s) |
-| `w5-visibility.spec.ts:240` | synthetic cross-player visibility frame is REJECTED | not-owner edge: B's socket sends a `visibility` targeting slot 1 → DO refuses (no state change); no playback | ✘ FAIL (10.0m timeout) |
+| `w5-visibility.spec.ts:240` | synthetic cross-player visibility frame is REJECTED | not-owner edge: B's socket sends a `visibility` targeting slot 1 → DO refuses (no state change); no playback | ✓ PASS (6.0s) |
 
 **Note:** the 2 `w5-bo5` verdict rows (no-winner + clinch-at-3) — the clinch row was retagged `@complete`
 (above) because it drives 3 rounds through PLAYING. The no-winner row stays `@floor` because it only
@@ -185,29 +226,62 @@ computation: the 2 passing bo5 rows prove the DO's `match_result` + `serverPickF
 at the upload/verify step or the visibility-frame processing step. This is a **genuine T20b-surface defect**
 in the DO source (`room-do.ts` / `reconcile.ts`), NOT a tag error. The rows are correctly tagged `@floor`
 (they don't need playback). A DO fix is needed to unblock them.
+SUPERSEDED by F1+F3 (commits 34e5e45 + c39966c): all 3 rows now GREEN — see the FLOOR run (POST-FIX result) section.
 
 ### Tag validator
 
 - `node scripts/check-w5-test-tags.mjs` → exit 0 (57 W5 tests, exactly-one-tag rule satisfied).
 - `node scripts/check-w5-test-tags.mjs --dry-run --fixtures-dir e2e` → exit 0 (22 W5 tests in dry-run).
 
-### FLOOR run
+### FLOOR run (POST-FIX result, 2026-11-21 — replaces the pre-fix 2-passed/3-failed record)
 
-`NEXT_PUBLIC_WORKER_ORIGIN=http://127.0.0.1:8794 pnpm exec playwright test --project=chromium --grep-invert @complete e2e/w5-audio.spec.ts e2e/w5-bo5.spec.ts e2e/w5-match.spec.ts e2e/w5-reconnect.spec.ts e2e/w5-visibility.spec.ts`
+**Date:** 2026-11-21. **HEAD:** `a6a7904` (worktree `w5-web-app-sdd`). **Log:**
+`handoff/w5-f1-f3-floor-final.playwright.log` — **3 passed (23.1 s)**.
 
-**Result:** 2 passed, 3 failed (10.0m timeout each), 10 skipped (grep-invert @complete).
+The pre-fix FLOOR run (this section's original `### FLOOR run` text, 2 passed /
+3 failed, 10.0 m timeout each) is STALE: it predates the F1 local Supabase
+Storage stub + the F3 `client_ready` guard. Both are now landed:
 
-- ✓ `w5-bo5.spec.ts:209` (no-winner path) — PASS (5.2s)
-- ✓ `w5-bo5.spec.ts:270` (random-final determinism) — PASS (3.1s)
-- ✘ `w5-audio.spec.ts:202` (verification FAILURE) — FAIL (10.0m timeout)
-- ✘ `w5-audio.spec.ts:283` (MIME-spoofed) — FAIL (10.0m timeout)
-- ✘ `w5-visibility.spec.ts:240` (synthetic cross-player REJECTED) — FAIL (10.0m timeout)
+- **F1 closed** (`w5-audio.spec.ts:202` "verification FAILURE — room stays in
+  PICKING" PASS 5.5 s): the local Supabase Storage stub
+  (`apps/worker/scripts/supabase-storage-stub.mjs`, commit `34e5e45` — Node ESM,
+  in-memory sign/PUT/GET/info; wired via `SUPABASE_STORAGE_BASE=
+  http://127.0.0.1:8795 SUPABASE_BUCKET=temp-audio`).
+- **F2 closed** (`w5-audio.spec.ts:325` "MIME-SPoofed upload is rejected — no
+  PREPARING" PASS 9.2 s): the client-side `pick-upload-error` rejection is
+  asserted + works (T20b hotfix `b9a12e0`).
+- **F3 closed** (`w5-visibility.spec.ts:240` "a synthetic cross-player
+  visibility frame is REJECTED" PASS 6.0 s): commit `c39966c`
+  (`client_ready` accepts the DO-persisted `selection_id` — the pool-pool ready
+  stall fix) + `5ac375c` (FLOOR-unblock work; the `room-ready` click is no
+  longer intercepted by the PickPanel dialog).
 
-**Diagnosis:** The 3 failing rows are PICKING-only (no `bothReady`, no SYNC_START). The 2 passing bo5 rows
-also call `w5TwoContextLobby` + `set_match_settings` + `waitMatchSeries` for PICKING and pass in <6s. The 3
-failing rows differ: they call `setInputFiles` (upload a file) or `sendVisibility` (inject a cross-player
-frame) AFTER reaching PICKING. The stall is likely at the upload/verify step or the visibility-frame
-processing step. This is a **genuine T20b-surface defect** in the DO source, NOT a tag error.
+| Row | Result (post-fix) |
+|---|---|
+| `w5-audio.spec.ts:202` verification FAILURE — room stays in PICKING | ✓ PASS (5.5 s) |
+| `w5-audio.spec.ts:325` MIME-SPoofed upload is rejected — no PREPARING | ✓ PASS (9.2 s) |
+| `w5-visibility.spec.ts:240` synthetic cross-player visibility frame REJECTED | ✓ PASS (6.0 s) |
+
+**Full-suite note:** the 4-project full-suite FLOOR/COMPLETE run is
+OOM-killed on this box (`handoff/w5-all-suite-oom-killed.partial.log`, 2026-11-20,
+1.1 h, 23 passed / 53 failed / 1 skipped / 61 did-not-run — the box ran out of
+memory; the 53 failures are the D41/D43 A1 ceiling + WebKit platform gaps, NOT
+regressions — see `handoff/W5-e2e-failed-tests-handoff-4.md`). FLOOR and
+COMPLETE are therefore run as SEPARATE, targeted invocations on this box
+(P2-7 R36's two-gate chain).
+
+**Ceiling classification for the room-dependent `@complete` rows (D41/D43 A1
+bucket — Intel HD 530 D3D11, operator-gated, unblocks-on a D8 hardware PC /
+GPU):** the 9 `@complete` pick/playback-dependent rows are D41/D43 A1 ceiling
+on this box (handoff-4 §1.1 #3–#10: `w5-audio.spec.ts:136`,
+`w5-match.spec.ts:81`/`:206`, `w5-reconnect.spec.ts:73`/`:165`/`:237`/`:300`,
+`w5-visibility.spec.ts:88`/`:181` — each requires `bothReady` →
+`SYNC_START` → `PLAYING`, which the audio clock cannot start here; root causes
+per row in `handoff/W5-e2e-failed-tests-handoff-4.md`). The DO verdict rows
+(`w5-bo5.spec.ts:209` no-winner, `w5-bo5.spec.ts:270` random-final
+determinism) PASS in the targeted FLOOR run — the DO's `match_result` +
+`serverPickFinal` are green; only the FULL match flow (playback) is
+ceiling-recorded.
 
 ### DECISIONS entry (D43 ceiling note)
 
@@ -219,6 +293,7 @@ No new DECISIONS entry is opened here; the existing D41/D43 entries in `DECISION
 **Separate BLOCKER:** 3 `@floor` rows FAIL in the FLOOR run (10.0m timeout each). This is a genuine
 T20b-surface defect in the DO source (`room-do.ts` / `reconcile.ts`), NOT a tag error. A DO fix is needed
 to unblock these 3 rows.
+SUPERSEDED: the 3 @floor rows are now GREEN (F1+F3, commits 34e5e45 + c39966c) — see the FLOOR run (POST-FIX result) section.
 
 ## W5 — T22.6 pool gate (§8.1 floor-table row)
 

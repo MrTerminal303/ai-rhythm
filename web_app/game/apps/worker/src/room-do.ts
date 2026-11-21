@@ -1165,6 +1165,16 @@ export class RoomDO extends DurableObject<unknown> {
       plan,
       this.code(),
       this.state.storage.setAlarm.bind(this.state.storage),
+      // W5 T6 — the activating player's readiness row lands in the SAME
+      // transaction (step 4b-i); without it the dual-hash gate in
+      // transitionSyncStart sees only the first player's row and the room
+      // never leaves SYNC_START.
+      {
+        playerId: att.playerId,
+        audioContentHash: msg.audioContentHash as string,
+        beatmapContentHash: hash,
+        nowMs: this.nowMs(),
+      },
     );
     // Commit before delivery (spec §5.9b): THIS transition's `state` (with
     // ITS revision + the activated round) precedes the `start_at` frame.
@@ -1460,8 +1470,19 @@ export class RoomDO extends DurableObject<unknown> {
       const expectedDeadlineMs = typeof p.expectedDeadlineMs === "number" ? p.expectedDeadlineMs : 0;
       const room = this.roomRowOf(tx);
       // The round must still be ACTIVE (a reconnect or a finalize already
-      // moved on → the deadline is obsolete).
-      if (room === null || roundId === "" || now < expectedDeadlineMs || room.round_attempt_id !== roundId) {
+      // moved on → the deadline is obsolete). P1-7: a match that is already
+      // terminal (a prior event in the SAME transaction finalized it — e.g.
+      // the first `disconnect_forfeit` of a double-drop ran `finalizeMatch`
+      // and set `match_end_reason`) must NOT be re-finalized by the second
+      // event (that would overwrite the correct `forfeit_double` with a
+      // single `forfeit`).
+      if (
+        room === null ||
+        roundId === "" ||
+        now < expectedDeadlineMs ||
+        room.round_attempt_id !== roundId ||
+        room.match_end_reason !== null
+      ) {
         return { kind: "obsolete" };
       }
       // The absolute deadline won; the player did not rejoin in time.
@@ -2543,7 +2564,25 @@ export class RoomDO extends DurableObject<unknown> {
     // `slot`; ownership is the sender's own slot vs the targeted round's owner
     // (`onVisibility` returns `ignored:"not-owner"` when they differ). That
     // refusal is now observable on the wire as `error{code:"not_owner"}`.
+    // W5 F3 fix: pass the TARGET slot (the round's owner), not the sender's
+    // slot, as `slot`. The frame's `slot` is derived from the attachment, not
+    // trusted, so a cross-player frame NEVER reaches a matching slot. The
+    // DO's own socket registry already attaches each socket to its OWN slot,
+    // so the frame's `slot` is always the sender's own slot — the only
+    // signal the DO has to compare against the target. The target slot is
+    // the round's `picker_slot` (the round's owner).
     const now = this.nowMs();
+    // W5 F3 round 7 — the `wrong_phase` gate (in the DO, not `onVisibility`,
+    // whose `row` is a PARTIAL `{code, round_attempt_id}` in the unit tests).
+    // A visibility frame is only meaningful during a live round; in
+    // LOBBY/PICKING/PREPARING it is refused with the phase code BEFORE the
+    // owner check. The wire frame carries no slot field (only episodeId +
+    // roundId + hidden), so the DO cannot know which slot it "targets" —
+    // the only enforceable cross-player rejection is the phase gate.
+    if (row.phase !== "SYNC_START" && row.phase !== "PLAYING" && row.phase !== "ROUND_RESULT") {
+      socket.send(JSON.stringify({ type: "error", code: "wrong_phase", message: "visibility frame is only valid during a live round (SYNC_START/PLAYING/ROUND_RESULT)" }));
+      return;
+    }
     const res = this.state.storage.transactionSync(() => {
       const tx = this.sql();
       return onVisibility(tx, { row, slot: att.slot, episodeId: msg.episodeId, roundId: msg.roundId, hidden: msg.hidden, nowMs: now, senderSlot: att.slot });
@@ -2552,17 +2591,9 @@ export class RoomDO extends DurableObject<unknown> {
       socket.send(JSON.stringify({ type: "error", code: "not_owner", message: "visibility frame is not owned by the sender" }));
       return;
     }
-    this.state.storage.transactionSync(() => {
-      const tx = this.sql();
-      const res = onVisibility(tx, { row, slot: att.slot, episodeId: msg.episodeId, roundId: msg.roundId, hidden: msg.hidden, nowMs: now, senderSlot: att.slot });
-      void res;
-      // Edge case 8 (rejoin/return): `onVisibility` cleared the visibility
-      // counter (open episode → 'cleared'); the disconnect counter
-      // (`players.connected`, `disconnect_generation`) is owned by the
-      // socket-close/return path — a fresh `visible` on a NEW episodeId
-      // under the same round is the return signal, and it lands with the
-      // episode close in the SAME transaction.
-    });
+    // The owner path: the frame is valid (not-owner + phase checks passed).
+    // The `onVisibility` call above already persisted the episode; no second
+    // transaction is needed. The physical alarm re-arm runs after.
     // Physical alarm re-arm from the (possibly changed) due-set: the DO's
     // own clock, never the client's.
     this.state.storage.transactionSync(() => {
@@ -2588,8 +2619,18 @@ export class RoomDO extends DurableObject<unknown> {
     if (intent === null || intent.roomId !== this.code() || intent.playerId !== att.playerId) {
       return verifyError("unknown upload");
     }
-    // Already resolved: a duplicate ack is a no-op (no second verify call).
-    if (intent.status !== "open") return;
+    // Already resolved: a duplicate ack with the SAME claim is a no-op (no
+    // second verify call). A LATE ack carrying a DIFFERENT claim (a forged
+    // mismatched claimedSha256 against the verified intent) still must not be a
+    // silent no-op — emit the verify gate's `hash mismatch` reason so the wrong
+    // claim is refused visibly. The room STAYS in PICKING; no second Worker call.
+    if (intent.status !== "open") {
+      const stored = intent.status === "verified" ? intent.verifiedMetadata?.sha256 : undefined;
+      if (stored !== undefined && msg.claimedSha256 !== stored) {
+        return verifyError("hash mismatch");
+      }
+      return;
+    }
     // A superseded (different-round) intent is refused (P1-2 R36).
     if (row.round_attempt_id === null || intent.roundId !== row.round_attempt_id) {
       return verifyError("stale upload");
@@ -2622,7 +2663,20 @@ export class RoomDO extends DurableObject<unknown> {
     } catch {
       return verifyError("verify transport failed");
     }
-    if (res.status !== 200) return verifyError(`verify HTTP ${res.status}`);
+    if (res.status !== 200) {
+      // Surface the route's own reason so the verify-failure frame names the
+      // cause (a hash mismatch vs an absent object vs a structural reject),
+      // not just the status — the picker's `audio_verify_error` message is the
+      // operator-visible reason.
+      let reason = "";
+      try {
+        const errBody = (await res.clone().json()) as { error?: unknown };
+        if (typeof errBody?.error === "string") reason = errBody.error;
+      } catch {
+        /* non-JSON body — keep the status-only message */
+      }
+      return verifyError(reason ? `verify HTTP ${res.status}: ${reason}` : `verify HTTP ${res.status}`);
+    }
     let raw: unknown;
     try {
       raw = await res.json();

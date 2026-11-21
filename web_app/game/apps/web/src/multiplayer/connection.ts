@@ -333,6 +333,11 @@ export class RoomConnection {
   private reSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private syncing = false;
+  /** W5 T20b — frames queued while `ws.readyState === WebSocket.CONNECTING`
+   *  (0). Flushed on the socket's `open` event. Previously dropped silently,
+   *  which meant the picker's `pick` frame (sent right after `set_match_settings`
+   *  while the socket was still connecting) never reached the DO. */
+  private pendingOutbound: string[] = [];
   /** W5 T2 — fatal codes already fired through `onFatalError` (duplicate
    *  frames cannot re-fire; one notification per code per connection). */
   private fatalFired = new Set<ErrorCode>();
@@ -448,6 +453,11 @@ export class RoomConnection {
       this.ws = ws;
       ws.onopen = () => {
         this.options.onStatus("open");
+        // W5 T20b — flush any frames queued while the socket was still CONNECTING.
+        const queued = this.pendingOutbound.splice(0, this.pendingOutbound.length);
+        for (const payload of queued) {
+          if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(payload);
+        }
         this.send(this.joinMessage());
         resolve();
         // W4 flake-fix r3: anchor the clock on a FRESH connect too — the
@@ -1339,9 +1349,15 @@ export class RoomConnection {
       // writing a frame) is the only safe outcome.
       throw new Error("judge_batch may only be sent via enqueueEvents/resendAs");
     }
-    // Messages written before the socket is open (or after close) are dropped:
-    // the wire has not answered `join` yet, so any state they assume is stale.
-    if (this.ws === null || this.ws.readyState !== 1) return;
+    // Messages written before the socket is open are QUEUED (not dropped):
+    // the picker's `pick` frame can arrive while the socket is still
+    // CONNECTING (0); the queue is flushed on the `open` event.
+    // After close, frames are still dropped (the wire is dead).
+    if (this.ws === null || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) return;
+    if (this.ws.readyState === WebSocket.CONNECTING) {
+      this.pendingOutbound.push(JSON.stringify(m));
+      return;
+    }
     this.ws.send(JSON.stringify(m));
   }
 }

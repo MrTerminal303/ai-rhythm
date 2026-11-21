@@ -23,6 +23,13 @@ const isWebGLRenderer = (app: Application): boolean =>
   (app.renderer as unknown as { name?: string } | undefined)?.name === "webgl";
 
 import { Application } from "pixi.js";
+// Production CSP drops `unsafe-eval`; `wasm-unsafe-eval` covers the WASM path
+// but Pixi's GL shader-compile path still calls `new Function`. This
+// side-effect import overrides `_unsafeEvalCheck` + the UBO/shader sync
+// polyfills so the no-unsafe-eval build runs. Lives here (the probe's own
+// module) because the probe creates the first `Application()` and calls
+// `app.init()` before the polyfill could otherwise have executed.
+import "pixi.js/unsafe-eval";
 import type { GraphicsTier } from "./pixi-init.js";
 
 export type TierDecision =
@@ -38,15 +45,34 @@ export interface ProbeArgs {
 }
 
 /** One probe attempt. Resolves true only when pixi landed on the WebGL backend;
- *  a rejection (no WebGL at all) throws and is classified by the caller. */
+ *  a rejection (no WebGL at all) throws and is classified by the caller.
+ *
+ *  The probe uses its OWN 1×1 canvas, NOT the page's canvas: calling
+ *  `app.init({ canvas: pageCanvas })` here would race the real `PixiRenderer`
+ *  init (two concurrent WebGL contexts on one canvas element → the second
+ *  hangs). Using a separate canvas means the probe's GL context is fully
+ *  independent and cleanly destroyed before the real renderer starts. */
 async function attempt({ canvas, ApplicationClass }: ProbeArgs, failIfCaveat: boolean): Promise<boolean> {
   const App = ApplicationClass ?? Application;
+  // A browser owns the page's canvas, so the probe uses its OWN 1×1 canvas to
+  // avoid racing the real PixiRenderer init (two concurrent GL contexts on one
+  // element → the second hangs). In a non-browser (node) unit-test env there is
+  // no `document` and the ApplicationClass is a pure stub, so fall back to the
+  // caller's `canvas` (never dereferenced by the stub).
+  const ownsProbeCanvas = typeof document !== "undefined";
+  const probeCanvas = ownsProbeCanvas
+    ? (document.createElement("canvas") as HTMLCanvasElement)
+    : (canvas as HTMLCanvasElement);
+  if (ownsProbeCanvas) {
+    probeCanvas.width = 1;
+    probeCanvas.height = 1;
+  }
   const app = new App();
   try {
     await app.init({
       preference: "webgl",
       failIfMajorPerformanceCaveat: failIfCaveat,
-      canvas,
+      canvas: probeCanvas,
       autoStart: false,
       width: 1,
       height: 1,
@@ -54,8 +80,23 @@ async function attempt({ canvas, ApplicationClass }: ProbeArgs, failIfCaveat: bo
     });
     return isWebGLRenderer(app);
   } finally {
-    // removeView:false — the canvas is the PAGE's, never the probe's to remove.
-    app.destroy({ removeView: false }, { children: true, texture: true, textureSource: true, context: true });
+    // Guard destroy: ResizePlugin.destroy() calls this._cancelResize(), but
+    // _cancelResize is only assigned in the instance constructor AFTER
+    // init() completes. If init fails or the Canvas renderer lands, the
+    // field is still undefined and destroy() throws — swallow it so the
+    // cascade result is never poisoned by a destroy-time TypeError.
+    try {
+      app.destroy({ removeView: false }, { children: true, texture: true, textureSource: true, context: true });
+    } catch {
+      // half-initialized app — safe to ignore
+    }
+    // Force-release the probe's GL context even if destroy() threw above
+    // (a half-initialized app may not have registered the context for cleanup).
+    // Only on the probe's own canvas — the caller's page canvas is not ours to lose.
+    if (ownsProbeCanvas) {
+      const gl = probeCanvas.getContext("webgl2") ?? probeCanvas.getContext("webgl");
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    }
   }
 }
 

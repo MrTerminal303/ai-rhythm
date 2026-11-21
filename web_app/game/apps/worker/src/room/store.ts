@@ -14,6 +14,7 @@
 // only the final one.
 import type { SqlLike } from "./schema.js";
 import type { ActivationPlan } from "./selection.js";
+import { markClientReady } from "./audio-intent.js";
 
 /** W4 T8 — `rounds.round_seed` is `BLOB CHECK (length = 32)`: the BOUNDARY
  *  helper that turns the plan's 64-hex `roundSeed` (the SHA-256 digest) into
@@ -57,6 +58,18 @@ export function activateRound(
   plan: ActivationPlan,
   roomCode: string,
   setAlarm: (t: number) => void,
+  /** W5 T6 — the activating player's readiness row. The activation branch is
+   *  triggered by the SECOND player's `client_ready`; that player's row was
+   *  never written by the single-player `markClientReady` path (the first
+   *  player's was). Without this, the P0-5 dual-hash gate in
+   *  `transitionSyncStart` sees only ONE `audio_readiness` row and the
+   *  SYNC_START → PLAYING transition is permanently skipped. */
+  readiness?: {
+    playerId: string;
+    audioContentHash: string;
+    beatmapContentHash: string;
+    nowMs: number;
+  },
 ): ActivationCommit {
   const alarmMs = plan.startAtMs;
   commit(() => {
@@ -118,6 +131,20 @@ export function activateRound(
     // INSERT → PK violation, thrown silently) instead of the §5.9a
     // idempotent repeat.
     sql.exec("UPDATE players SET ready = 1 WHERE slot = ? OR slot = ?", 1, 2);
+    // 4b-i. W5 T6 — persist the ACTIVATING player's audio_readiness row in the
+    // SAME transaction. The first player's row came from the single-player
+    // `markClientReady` path; this is the second. The P0-5 dual-hash gate
+    // (`transitionSyncStart`) reads TWO agreeing rows to leave SYNC_START, so
+    // both must exist by the activation commit.
+    if (readiness !== undefined) {
+      markClientReady(sql, {
+        selectionId: plan.roundId,
+        playerId: readiness.playerId,
+        audioContentHash: readiness.audioContentHash,
+        beatmapContentHash: readiness.beatmapContentHash,
+        nowMs: readiness.nowMs,
+      });
+    }
     // 4c. W5 T12 (§3.3) — PIN the settings snapshot: the activation transaction
     // is the ONE point where the match's settings surface is fixed. Each
     // player's `settings_snapshot_json` (the pre-match write,

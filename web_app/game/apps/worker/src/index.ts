@@ -198,7 +198,15 @@ export default {
    *  cron triggers it and fails loudly when no run has succeeded in 24 h. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      runAudioSweep({ sbSecret: env.SUPABASE_STORAGE_SECRET, bucket: "temp-audio" }).then((report) => {
+      runAudioSweep({
+        sbSecret: env.SUPABASE_STORAGE_SECRET,
+        bucket: "temp-audio",
+        // W5 T20b F1 — the sweep's Storage base is env-driven (the local
+        // e2e stub points it at 8795; prod keeps the default).
+        storageBase:
+          (env as { SUPABASE_STORAGE_BASE?: string }).SUPABASE_STORAGE_BASE ??
+          "https://airhythm.supabase.co/storage/v1",
+      }).then((report) => {
         console.log(`audio-sweep: ${JSON.stringify(report)}`);
         if (report.errors.length > 0) {
           console.error(`audio-sweep: ${report.errors.length} error(s) — the next run retries`);

@@ -15,13 +15,15 @@
 //                 (default 3: a subtle CRT-style band).
 //
 // GLSL ES 3.0 (pixi.js v8 default): `texture()`, `out vec4 finalColor`, and
-// the built-in varyings `vTextureCoord` (in vec2) + `vColor`.
-
+// the built-in varying `vTextureCoord` (in vec2). NOTE: Pixi v8's
+// `defaultFilterVert` only outputs `vTextureCoord` — it does NOT emit a
+// `vColor` varying, so the fragment must not declare `in vec4 vColor`
+// (a mismatched varying makes the shader fail to link: "Could not initialize
+// shader" / "vColor does not match any vertex varying").
 export const SCANLINE_FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
 
 in vec2 vTextureCoord;
-in vec4 vColor;
 out vec4 finalColor;
 
 uniform sampler2D uTexture;   // provided by the filter system (the input)
@@ -40,7 +42,7 @@ void main() {
   float shimmer = 0.5 + 0.5 * sin(uTime * 0.002 + vTextureCoord.y * 6.28318);
   float amount = uShimmer * (0.08 + 0.12 * shimmer); // subtle: 8–20% darkening
   color.rgb *= mix(1.0, bands, amount);
-  finalColor = color * vColor;
+  finalColor = color;
 }`;
 
 export const SCANLINE_UNIFORMS = {

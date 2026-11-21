@@ -45,7 +45,7 @@ export interface RoundResultProps {
   /** M-03: the playfield wrapper to `inert` while this overlay is open (the
    *  Dialog's `inertHost`) — the room page passes its own `playSurfaceRef`
    *  wrapper, never its own `<main>`. */
-  inertHost?: HTMLElement;
+  inertHost?: HTMLElement | { readonly current: HTMLElement | null } | null;
 }
 
 // D37 — the 3 s client-side fade: the round_result presentation window. Pure

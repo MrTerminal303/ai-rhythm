@@ -231,6 +231,7 @@ export function processDueEvents(
   tx: SqlLike,
   nowMs: number,
   apply: (tx: SqlLike, e: ScheduledEvent) => ApplyOutcome,
+  outerSavepoint?: string,
 ): {
   effects: unknown[];
   processed: string[];
@@ -287,8 +288,9 @@ export function processDueEvents(
       return;
     }
     const workEvent: ScheduledEvent = original.id === e.id ? e : { ...e, kind: original.kind, payload: original.payload };
-    const savepoint = `se_${n}`;
-    tx.exec(`SAVEPOINT ${savepoint}`);
+    const savepoint = outerSavepoint ?? `se_${n}`;
+    const openSavepoint = outerSavepoint === undefined;
+    if (openSavepoint) tx.exec(`SAVEPOINT ${savepoint}`);
     let outcome: ApplyOutcome;
     try {
       outcome = apply(tx, workEvent);
@@ -297,8 +299,10 @@ export function processDueEvents(
       // event's OWN state mutation is rolled back, and the failed-mark
       // + retry row below commit with the outer transaction (crash
       // atomicity: both survive even though the business mutation did not).
-      tx.exec(`ROLLBACK TO ${savepoint}`);
-      tx.exec(`RELEASE ${savepoint}`);
+      if (openSavepoint) {
+        tx.exec(`ROLLBACK TO ${savepoint}`);
+        tx.exec(`RELEASE ${savepoint}`);
+      }
       recordCleanupFailure(tx, {
         originalEventId: original.id,
         executingEventId: e.id,
@@ -371,7 +375,7 @@ export function processDueEvents(
       effects.push(...(outcome.effects ?? []));
       processed.push(e.id);
     }
-    tx.exec(`RELEASE ${savepoint}`);
+    if (openSavepoint) tx.exec(`RELEASE ${savepoint}`);
   };
 
   const due = dueEvents(tx, nowMs);

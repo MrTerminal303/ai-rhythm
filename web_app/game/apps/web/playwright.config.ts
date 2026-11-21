@@ -6,14 +6,17 @@ export default defineConfig({
   // i.e. BEFORE `next build` — it CANNOT be generated in a globalSetup: `next start` snapshots
   // public/ at boot (next/dist/server/lib/router-utils/filesystem.js), so a file written after the
   // webServer is up is never served and every start click 404s.
-  // Weak-PC tuning: 5 parallel Chromium workers starve the CPU (software WebGL →
-  // multi-second frames; the 60-frame sampling loop and the 1920x1080 capture blew
-  // the old 60s budget). 2 workers + 180s keeps every assertion, just fits a weak machine.
+  // W5 F3 fix (2026-11-20): the GPU gate (global-setup.ts) runs BEFORE any test —
+  // it launches Chromium once, reads UNMASKED_RENDERER_WEBGL, and throws if the
+  // box is not on D3D11 (SwiftShader / no WebGL). That stops a software-GL box in
+  // ~5 s instead of letting the /play render-loop rows burn 1+ h. workers=1: two
+  // headless Chromiums on d3d11 contend for one GPU adapter and stall.
+  globalSetup: require.resolve("./global-setup"),
   timeout: 180_000,
-  workers: 2,
+  workers: 1,
   retries: 0,
   use: {
-    baseURL: "http://localhost:3000", // spec calls page.goto("/play") — relative URLs need a baseURL
+    baseURL: process.env.PLW_BASE_URL || "http://localhost:3000", // spec calls page.goto("/play") — relative URLs need a baseURL; PLW_BASE_URL lets a guest-only prod build run on :3001
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
     // W5 T20b hotfix: bound the per-action and per-expectation waits so a hung
@@ -75,10 +78,45 @@ export default defineConfig({
         // to them, that is a REASON not to send them there, not a documented WebKit
         // outcome — no such outcome is recorded in-tree.) They are scoped here, not in
         // the top-level `use` block.
-        launchOptions: { args: ["--enable-gpu", "--use-gl=angle", "--use-angle=d3d11", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"] },
+        // W5 F3 — the headless shell (chrome-headless-shell) has no usable
+        // D3D11, so the old args left the Pixi app half-initialized (init
+        // never finished → destroy threw `this._cancelResize is not a
+        // function`). `channel: "chromium"` selects the FULL Chromium
+        // browser (new headless mode, full GPU stack); D3D11 is the
+        // preferred backend, `--enable-unsafe-swiftshader` is the software
+        // fallback for headless/CI.
+        channel: "chromium",
+        // W5 F3 fix (2026-11-20): keep d3d11 + --enable-gpu; drop
+        // --enable-unsafe-swiftshader so Chromium never silently falls back to
+        // software GL (hides GPU problems). Single-worker mode: two headless
+        // Chromiums with d3d11 contend for one GPU adapter → stalls.
+        // Round 13 fix: add --autoplay-policy=no-user-gesture-required +
+        // --disable-background-timer-throttling so audio playback never stalls
+        // when windows lose focus (the w3-timing A5 standing rows hide/show tabs).
+        launchOptions: { args: ["--use-angle=d3d11","--enable-gpu","--ignore-gpu-blocklist","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling"] },
       },
     },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/ },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        // Firefox on Windows blocklists Intel HD 530 WebGL drivers, quantizes
+        // performance.now() (privacy.reduceTimerPrecision), and gates autoplay
+        // unless configured via firefoxUserPrefs. These prefs bypass the blocklist,
+        // disable timer clamping, and allow immediate AudioContext.resume() so
+        // the w3-timing / w3-clock-invariant / w3-fixture-decode specs run on this box.
+        launchOptions: {
+          firefoxUserPrefs: {
+            "webgl.force-enabled": true,
+            "layers.acceleration.force-enabled": true,
+            "media.autoplay.default": 0,
+            "dom.min_background_timeout_value": 4,
+            "privacy.reduceTimerPrecision": false,
+          },
+        },
+      },
+      grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/,
+    },
     { name: "webkit", use: { ...devices["Desktop Safari"] }, grep: /w3-timing|w3-fixture-decode|w3-clock-invariant/ },
   ],
 });

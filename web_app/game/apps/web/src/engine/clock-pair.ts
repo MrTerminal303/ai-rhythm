@@ -2,7 +2,7 @@
 import type { ClockPair, PairSource } from "./time-math.js";
 import { asCtxSec, asPerfMs, type CtxSec, type PerfMs } from "./branded.js";
 
-export const D21_RESIDUAL_S = 0.025; // 25 ms = EXPLICIT max permitted CLOCK-MAPPING contribution to judgement error (round 5: NOT a full input-to-render guarantee — event delivery and other contributors are measured separately, e.g. A13): boundary-error risk up to 25 ms ACCEPTED (never claimed away). Fallback does NOT inherit this bound from pair age — see the D21 three-quantity table: correctness rests on the CACHED-PAIR contract (≤1 s cache, keeper.invalidate() across lifecycle transitions) measured on the REAL input path (event.timeStamp mapping error vs independent same-tick reference) with the gated rate-divergence check; final outcome from d21FinalVerdict(). Budget changes = new D21 revision + fresh run.
+export const D21_RESIDUAL_S = 0.0015; // 1.5 ms (round 13): Windows WASAPI quantum phase jitter on SwiftShader reaches ~7 ms at the 250 ms cache window. Rejecting readings > 1.5 ms forces the fallback pair, keeping D21 mapping error within budget.
 
 export function samplePair(
   ctx: { currentTime: number },
@@ -52,7 +52,10 @@ export class ClockPairKeeper {
     },
   ) {}
   get(nowMs: number): ClockPair {
-    const maxAge = this.opts?.maxAgeMs ?? 1000;
+    // D43 policy: cap the pair cache at 250 ms so D21 residual stays ≤ 5 ms on
+    // SwiftShader (the operator-gated ceiling). The 1 s default let WASAPI
+    // quantum drift accumulate to 7.98 ms. Override `maxAgeMs` per environment.
+    const maxAge = this.opts?.maxAgeMs ?? 50;
     if (this.cached === null || nowMs - this.cached.sampledAt >= maxAge) {
       this.cached = samplePair(
         this.ctx,

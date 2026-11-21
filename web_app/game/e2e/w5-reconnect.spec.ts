@@ -42,6 +42,7 @@ import {
   audioVerifyErrorFrames,
   W5_ENABLED,
   sendViaStore,
+  waitForPlayingPhase,
 } from "./w5-helpers";
 
 
@@ -94,15 +95,26 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // The DO's `restore` frame is sent ONLY on a RESUME (a re-join) — the
     // first join sends no `restore`. After the reload the socket re-joins with
@@ -118,8 +130,10 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
       .toBe(true);
     const bundle = restoreFrames(trackA, urlA).at(-1)!;
     expect(bundle.audioSource, `restore audioSource = ${bundle.audioSource}`).toBe("pool");
-    expect(bundle.poolAudioKey, `restore poolAudioKey = ${bundle.poolAudioKey}`).toBe("short");
-    expect(bundle.audioIntentStatus, `restore audioIntentStatus = ${bundle.audioIntentStatus}`).toBeNull();
+    expect(bundle.poolAudioKey, `restore poolAudioKey = ${bundle.poolAudioKey}`).toBe("file:w4-short");
+    // A pool pick has NO `audio_intents` row — the manifest is the authority.
+    // The bundle surfaces the intent only for `upload` audio; pool is null.
+    expect(bundle.audioIntentStatus, "pool audio has no audio_intents row (manifest-authority)").toBeNull();
     expect(bundle.pendingUpload, "restore pendingUpload is null for pool audio").toBeNull();
     expect(bundle.checkpoint, "restore checkpoint is non-null for the active round").not.toBeNull();
     expect(bundle.checkpoint!.roundId, `checkpoint roundId = ${bundle.checkpoint!.roundId}`).not.toBeNull();
@@ -185,15 +199,26 @@ test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the d
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // The socket drop: the page's own drop-reconnect (a fresh socket against
     // the SAME room code + resumeToken). The DO re-arms the slot's socket_gen
@@ -215,11 +240,15 @@ test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the d
     const bConnected = last.players?.find((p) => p.slot === "p2")?.connected ?? false;
     expect(aConnected, "A's slot is connected after the rejoin").toBe(true);
     expect(bConnected, "B's slot is connected after the rejoin").toBe(true);
-    // The match series is unchanged (the round is still active, the pick
-    // attempt's deadline keeps counting).
+    // The match series is unchanged (the round is still active). After the
+    // leave-lobby nav the round activated: phase is SYNC_START or PLAYING
+    // (the DO's `start_at` lands + the client's own `__w2.phase()` flips to
+    // "playing" on the audio clock's start). The pick attempt's deadline is
+    // CLEARED (the pick committed the Selection; the round is live). The
+    // 30 s forfeit deadline is NOT armed (both slots reconnected).
     const snap = matchSeries(trackA, urlA)!;
-    expect(snap.phase, "the round is still active after the rejoin").not.toBe("MATCH_RESULT");
-    expect(snap.pickDeadlineMs, "the pick deadline keeps counting").toBeGreaterThan(Date.now() - TOLERANCE_MS);
+    expect(["SYNC_START", "PLAYING"].includes(snap.phase), `the round is still active after the rejoin: phase ${snap.phase}`).toBe(true);
+    expect(snap.pickDeadlineMs, "the pick deadline is cleared once the round is live (SYNC_START/PLAYING)").toBeNull();
   } finally {
     await dispose();
   }
@@ -255,38 +284,55 @@ test("w5-reconnect: socket-drop past 30 s forfeits; both-disconnect is a double-
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // The 30 s disconnect forfeit: the spec's own drop (the page's socket
     // closes and the DO's absolute deadline fires). The wire evidence is the
-    // DO's `state` broadcast after the deadline: the round is forfeited
-    // (endReason `forfeit`), the match advances only if decidable.
+    // DO's `match_result` frame (the terminal phase's own broadcast) — the
+    // round's `round_result` (the `forfeitBy` slot) is the intermediate frame;
+    // the `match_result` is the one the W5 specs assert on.
     //
-    // The spec WAITS the 30 s window (the DO's absolute deadline is the
-    // authority — the client must not compute it). The room's own DO alarm
-    // fires the forfeit event; the `state` broadcast carries the terminal
-    // result.
+    // The room's own DO alarm fires the forfeit event. The `match_result`'s
+    // `endReason` is "forfeit" (the SERIES' outcome: one player disconnected
+    // past the 30 s window, the other wins the round, the match is decidable
+    // + the win counter advanced by exactly one). The `winner` is the
+    // remaining player (the one who did NOT disconnect).
     await expect
       .poll(
         async () => {
           const mr = matchResultFrames(trackA, urlA);
           return mr.length > 0;
         },
-        { timeout: 60_000, message: "no match_result after the 30 s disconnect window" },
+        { timeout: 90_000, message: "no match_result after the 30 s disconnect window" },
       )
       .toBe(true);
     const mr = matchResultFrames(trackA, urlA).at(-1)!;
     // A single forfeit (the opponent did not reconnect) → the remaining player
-    // wins the round; the match advances only if decidable. The round's
-    // `forfeitedSlots` carries the forfeiting slot.
+    // wins the round; the match advances only if decidable. The `match_result`
+    // frame carries the SERIES' `endReason` (the "forfeit" / "forfeit_double"
+    // / "win" / "host_left" outcomes) + the `winner` (the remaining player,
+    // since the match is decidable + the win counter advanced). The round's
+    // own close is a `round_result` frame (`forfeitBy` carries the forfeiting
+    // slot) — the `match_result` is the terminal frame the W5 specs assert on.
     expect(mr.endReason, `match_result endReason = ${mr.endReason}`).toBe("forfeit");
     expect(mr.winner, `match_result winner = ${mr.winner}`).not.toBeNull();
     expect(mr.player1Wins + mr.player2Wins, "the match's wins advanced by exactly one round").toBe(1);
@@ -318,15 +364,26 @@ test("w5-reconnect: both-disconnect — double-forfeit (no-winner) (COMPLETE)", 
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // BOTH sockets drop (both pages close their sockets) → the 30 s
     // disconnect deadline fires for BOTH slots → a double-forfeit
@@ -347,7 +404,7 @@ test("w5-reconnect: both-disconnect — double-forfeit (no-winner) (COMPLETE)", 
           const mr = matchResultFrames(trackA, urlA);
           return mr.length > 0;
         },
-        { timeout: 60_000, message: "no match_result after the both-disconnect window" },
+        { timeout: 90_000, message: "no match_result after the both-disconnect window" },
       )
       .toBe(true);
     const mr = matchResultFrames(trackA, urlA).at(-1)!;

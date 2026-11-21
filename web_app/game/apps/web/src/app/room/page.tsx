@@ -279,23 +279,12 @@ export default function RoomPage() {
   }, [room.round, router, hooks]);
 
   // -- the Ready handler: the primary audio-unlock gesture -----------------
-  // W4 T16 diag seam: log the exact values the onReady guard sees, so a
-  // dropped commit can be attributed from the browser console (test-side
-  // readout only; no behavior change — the returns below are unchanged).
   const onReady = async (): Promise<void> => {
     const liveRoom = roomRef.current;
     const currentSelection = liveRoom.selectionId;
     const poolId = liveRoom.selectedPoolId;
-    if (process.env.NEXT_PUBLIC_E2E === "1") {
-      console.info(
-        `[room-ready] guard: selectionId=${currentSelection} selectedPoolId=${poolId}`,
-      );
-    }
     if (currentSelection === null || poolId === null) return;
     const slot = poolSlot(poolId);
-    if (process.env.NEXT_PUBLIC_E2E === "1") {
-      console.info(`[room-ready] poolSlot(${poolId}) = ${slot === undefined ? "undefined" : slot.id}`);
-    }
     if (slot === undefined) return;
 
     // 1. Create + resume the context WHILE the click is live — the ONLY
@@ -617,7 +606,7 @@ export default function RoomPage() {
            `elementFromPoint` against the `pick-tab-pool` control. */}
       {room.pickerSlot !== null && room.mySlot !== null && (
         <PickPanel
-          inertHost={lobbySurfaceRef.current ?? undefined}
+          inertHost={lobbySurfaceRef}
           pickerSlot={(room.pickerSlot ?? 1) === 1 ? "p1" : "p2"}
           mySlot={room.mySlot === 1 ? "p1" : room.mySlot === 2 ? "p2" : null}
           phase={room.phase}

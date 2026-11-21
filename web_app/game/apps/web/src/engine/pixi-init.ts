@@ -40,6 +40,11 @@ export interface PixiInitArgs {
   probe?: (a: { canvas: HTMLCanvasElement }) => Promise<TierDecision>;
 }
 
+/** W5 T13 (A9): the "full" tier's atlas fetch bound — a route that outlasts
+ *  this commits the PERMANENT "fallback" outcome (the w3-affordances row
+ *  asserts `__w2.atlas() === "fallback"` after the 5 s abort settles). */
+const ATLAS_TIMEOUT_MS = 5_000;
+
 export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
   const decision = await (a.probe ?? probeGraphicsTier)({ canvas: a.canvas });
   if (decision.tier === "unsupported") throw new UnsupportedGraphicsError(decision.cause);
@@ -47,15 +52,30 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
   // The atlas load is opportunistic, exactly like the WebGL baseline's initAtlas
   // (gameplay never blocks on assets, spec §6.4): a failure degrades to the
   // code-drawn lane path, it does NOT reject. "low" never fetches it at all.
+  //
+  // W5 T13 (A9): the "full" tier bounds the fetch at 5 s — a route that hangs
+  // or times out must commit the PERMANENT "fallback" outcome. The bound is a
+  // `Promise.race` against a 5 s timer, so a slow atlas no longer stalls init.
+  let initialAtlasState: "loaded" | "fallback" = "fallback";
   if (tier === "full") {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const sheet: Spritesheet = await Assets.load({
-        alias: "atlas",
-        src: ["/atlas/atlas.json", "/atlas/sprites.png"],
-      });
+      const sheet: Spritesheet = await Promise.race([
+        Assets.load<Spritesheet>({
+          alias: "atlas",
+          src: ["/atlas/atlas.json", "/atlas/sprites.png"],
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("atlas load timed out after 5000ms")), ATLAS_TIMEOUT_MS);
+        }),
+      ]);
       void sheet; // frames are cached; the renderer's textured path picks them up
+      initialAtlasState = "loaded";
     } catch {
-      /* atlas failed — the code-drawn fallback renders (the W2 permanent-fallback rule) */
+      /* atlas failed / aborted — the code-drawn fallback renders (the W2 permanent-fallback rule) */
+      initialAtlasState = "fallback";
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
   const renderer = new PixiRenderer(a.canvas, a.chart, {
@@ -63,6 +83,8 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
     tier,
     // T8: the low tier's DRAWING-BUFFER reduction (not a CSS upscale).
     resolutionScale: resolutionScaleForTier(tier),
+    // A9: forward the committed atlas outcome so `__w2.atlas()` is honest.
+    initialAtlasState,
   });
   // The renderer's constructor kicked off the async app.init(); make sure the
   // GL backend is actually up before the page draws (B6: webglReady is set

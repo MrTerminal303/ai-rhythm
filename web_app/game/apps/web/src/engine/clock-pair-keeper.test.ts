@@ -15,7 +15,7 @@ const pair = (sampledAt: number, source: "getOutputTimestamp" | "fallback" = "ge
   });
 
 describe("keepPair — the age-vs-resample decision table", () => {
-  const opts: KeeperOptions = { ...DEFAULT_KEEPER_OPTIONS }; // maxPairAgeMs 1000, resampleBeforeBatchMs 50
+  const opts: KeeperOptions = { ...DEFAULT_KEEPER_OPTIONS }; // maxPairAgeMs 250 (the live ClockPairKeeper cache bound, lowered 2026-11-20), resampleBeforeBatchMs 50
 
   it("a null previous always takes the fresh sample (post-invalidate / fresh tick)", () => {
     const fresh = pair(100);

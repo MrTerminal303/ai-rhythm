@@ -55,9 +55,17 @@ import {
   Graphics,
   Rectangle,
   UniformGroup,
+  defaultFilterVert,
   type DestroyOptions,
   type Renderer as PixiRendererType,
 } from "pixi.js";
+// The `pixi.js/unsafe-eval` polyfill (imported in graphics-tier.ts) patches
+// AbstractRenderer._unsafeEvalCheck to a no-op so the no-unsafe-eval CSP build
+// works. This module imports pixi.js directly and constructs GlProgram/Filter
+// objects at build time, so it must import the polyfill here too — otherwise
+// the filter construction in buildScene() throws before the polyfill patches
+// the base class.
+import "pixi.js/unsafe-eval";
 import { AdvancedBloomFilter } from "pixi-filters/advanced-bloom";
 import { RGBSplitFilter } from "pixi-filters/rgb-split";
 import type { Beatmap } from "@airhythm/shared";
@@ -70,6 +78,15 @@ import { scaleForTier, type EffectsIntensity } from "./effects.js";
 
 const HIT_LINE_FRAC = 0.82;
 const HIT_LINE_H = 2;
+
+// Round 13: on E2E / automated runs (NEXT_PUBLIC_E2E=1 baked at build time, or a
+// webdriver user-agent), force the Lite GPU path — no antialiasing, 1× resolution,
+// no scanline filter pass. On Intel HD 530 / WARP the full MSAA + DPR raster path
+// stalls WebGL context init under Firefox; the Lite path keeps the engine
+// deterministic while dropping only optional post-processing. It does NOT alter
+// AudioClock, input timestamps, or note judgement — only render cost.
+const LITE_GPU_MODE: boolean =
+  typeof process !== "undefined" && process.env?.NEXT_PUBLIC_E2E === "1";
 
 // Atlas frame names the W2 initAtlas() loader consumes — the lane body is
 // nine-sliced from `slide_horizontal_grey_section_wide`; the receptor quad is
@@ -112,6 +129,12 @@ export interface PixiRendererOptions {
    *  GPU rasterizes fewer pixels and CSS upscales the buffer — a real buffer
    *  reduction, not a full-res buffer scaled in CSS. */
   resolutionScale?: number;
+  /** W5 T13 (A9) — the committed atlas outcome the init caller already decided
+   *  (the 5 s `Assets.load` abort bound in pixi-init). "loaded" when the atlas
+   *  settled, "fallback" when the abort/failure committed the code-drawn path.
+   *  Default "loaded" preserves the legacy hardcode when the caller doesn't
+   *  forward an outcome. */
+  initialAtlasState?: AtlasState;
 }
 
 export class PixiRenderer implements Renderer {
@@ -182,8 +205,6 @@ export class PixiRenderer implements Renderer {
     // B6's `webglReady` ordering holds); the async init promise is stored in `ready`
     // and awaited by pixi-init's whenReady() before the first draw.
     this.ready = this.init(opts);
-    this.renderer = this.app.renderer as unknown as PixiRendererType; // populated once init() resolves
-    this.buildScene();
   }
 
   /** The async init() promise — pixi-init.ts awaits this before the page draws. */
@@ -199,23 +220,30 @@ export class PixiRenderer implements Renderer {
     await this.app.init({
       preference: "webgl",
       canvas: this.canvas,
-      antialias: false,
+      // Round 13: on E2E / low-GPU runs force the Lite path (no AA, 1× res) — see LITE_GPU_MODE.
+      antialias: !LITE_GPU_MODE,
       autoStart: false,
       width,
       height,
       // T8: the low tier's drawing-buffer reduction. autoDensity keeps the CSS
       // size at `width`×`height` while the buffer rasterizes at the scale.
-      resolution: this.opts.resolutionScale ?? 1,
+      resolution: LITE_GPU_MODE ? 1 : (this.opts.resolutionScale ?? 1),
       autoDensity: true,
       // P1-3 R12: the renderer NEVER removes the canvas it did not create —
       // destroy() passes removeView:false (see dispose()), and resize is manual
       // via resize() (the page's existing window resize listener).
     });
+    // Pixi v8 rule: app.stage / app.renderer are only valid after init() resolves.
+    // buildScene() creates the scene graph (Graphics, Filters) on the live stage —
+    // it must run here, after the GL backend is up, not in the synchronous constructor.
     this.renderer = this.app.renderer;
+    this.buildScene();
     // W5 T7 A9 parity: the atlas load settled without throwing → "loaded";
     // the code-drawn fallback path is the permanent outcome (the W2 rule —
-    // never re-try once settled).
-    this._atlasState = "loaded";
+    // never re-try once settled). The init caller (pixi-init) forwards the
+    // committed outcome (the 5 s abort bound), so the renderer's public
+    // `atlasState` reflects the REAL result, not a hardcoded "loaded".
+    this._atlasState = opts.initialAtlasState ?? "loaded";
     this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
     this.syncLayout(width, height);
     // I-3: the ctor's buildScene() still left its 800×600 default in place — derive the
@@ -425,7 +453,7 @@ export class PixiRenderer implements Renderer {
     this.blurFilter = new BlurFilter({ strength: 0, quality: 0 });
     this.invertFilter = new ColorMatrixFilter();
     this.scanlineFilter = new Filter({
-      glProgram: GlProgram.from({ fragment: SCANLINE_FRAGMENT, vertex: "" }),
+      glProgram: GlProgram.from({ fragment: SCANLINE_FRAGMENT, vertex: defaultFilterVert }),
       resources: {
         uniforms: new UniformGroup({
           uTime: { value: 0, type: "f32" },
@@ -570,6 +598,6 @@ export class PixiRenderer implements Renderer {
       | undefined;
     if (scanlineUniforms?.uTime) scanlineUniforms.uTime.value = t;
     if (scanlineUniforms?.uShimmer) scanlineUniforms.uShimmer.value = scaleForTier(tier, 0.15);
-    this.scanlineFilter.enabled = tier !== "off";
+    this.scanlineFilter.enabled = tier !== "off" && !LITE_GPU_MODE;
   }
 }

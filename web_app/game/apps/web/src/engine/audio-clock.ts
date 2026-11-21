@@ -81,15 +81,15 @@ export class AudioClock implements GameClock {
     src.buffer = this.pendingBuffer;
     if (this.output) src.connect?.(this.output);
     // Late start: `when` is already past `currentTime`, so Web Audio's clamp is
-    // "start now". The source's buffer offset stays 0 (the front of the chart),
-    // NOT the nominal catch-up position — see the doc comment above.
-    // `sourceStartCtxTime` records the ACTUAL scheduled instant, not the requested
-    // `whenCtxTimeSeconds`: `chartTimeMs()` is `audioSourceOffsetMs + (currentTime −
-    // sourceStartCtxTime)×1000`, so a pre-clamp `when` in the past would make the
-    // chart time jump by the clamp gap at the first read.
-    const when = whenCtxTimeSeconds > this.ctx.currentTime ? whenCtxTimeSeconds : this.ctx.currentTime;
+    // "start now". The source's buffer offset advances by `lateMs` (the gap
+    // between the requested `when` and the actual `currentTime`) so the chart
+    // position stays correct — a pre-clamp `when` in the past would otherwise
+    // make the chart time jump by the clamp gap at the first read.
+    const nowCtx = this.ctx.currentTime;
+    const lateMs = whenCtxTimeSeconds < nowCtx ? (nowCtx - whenCtxTimeSeconds) * 1000 : 0;
+    const when = Math.max(whenCtxTimeSeconds, nowCtx);
     this.sourceStartCtxTime = when;
-    const offsetSec = when > whenCtxTimeSeconds ? raw / 1000 : 0;
+    const offsetSec = (raw + lateMs) / 1000;
     src.start(when, offsetSec);
     this.source = src;
     this.state = "running";

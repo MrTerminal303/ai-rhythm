@@ -41,11 +41,13 @@ export interface NonceStore {
 }
 
 export class NonceDO extends DurableObject<unknown> implements NonceStore {
+  private state: DurableObjectState;
   private sql: SqlLike;
 
   constructor(state: DurableObjectState, env: unknown) {
     super(state, env);
-    this.sql = state.storage as unknown as SqlLike;
+    this.state = state;
+    this.sql = state.storage.sql as unknown as SqlLike;
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS nonces (
          nonce TEXT PRIMARY KEY,
@@ -64,6 +66,13 @@ export class NonceDO extends DurableObject<unknown> implements NonceStore {
     this.sql.exec(
       `CREATE INDEX IF NOT EXISTS idx_rate_limit_hits ON rate_limit_hits (room_id, hit_ts_ms)`,
     );
+  }
+
+  /** The DO's own transaction wrapper — `state.storage.transactionSync`
+   *  (the workerd-safe API). `this.sql` is the SQLite handle, which has no
+   *  `transactionSync`; the DO's `state.storage` does. */
+  private tx<T>(fn: () => T): T {
+    return (this.state.storage as unknown as { transactionSync<T>(fn: () => T): T }).transactionSync(fn);
   }
 
   seen(nonce: string, _expiresAtMs: number): boolean {
@@ -86,7 +95,7 @@ export class NonceDO extends DurableObject<unknown> implements NonceStore {
    *  claimed the nonce (the first consumer); false = replay. */
   async consume(nonce: string, expiresAtMs: number): Promise<boolean> {
     let claimed = false;
-    this.sql.transactionSync(() => {
+    this.tx(() => {
       this.sql.exec("DELETE FROM nonces WHERE expires_ms < ?", expiresAtMs);
       const existing = this.sql
         .exec<{ nonce: string }>("SELECT nonce FROM nonces WHERE nonce = ?", nonce)
@@ -113,7 +122,7 @@ export class NonceDO extends DurableObject<unknown> implements NonceStore {
     const windowStart = nowMs - AUDIO_RATE_LIMIT_WINDOW_MS;
     let allowed = false;
     let retryAfterMs: number | null = null;
-    this.sql.transactionSync(() => {
+    this.tx(() => {
       const rows = this.sql
         .exec<{ hit_ts_ms: number }>(
           "SELECT hit_ts_ms FROM rate_limit_hits WHERE room_id = ? AND hit_ts_ms > ? ORDER BY hit_ts_ms",

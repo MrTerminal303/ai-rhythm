@@ -75,6 +75,7 @@ vi.mock("pixi.js", () => ({
       Filter: FakeShader,
       Rectangle: FakeRectangle,
       Assets: { load: async () => ({}) },
+      defaultFilterVert: "void main() {}",
     };
   })(),
 }));

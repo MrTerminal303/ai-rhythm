@@ -31,18 +31,11 @@ for (const [file, nominalSec] of Object.entries(NOMINAL)) {
   // the title expression at registration time throws. Use a static title + testInfo param.
   test(`decodeAudioData: ${file}`, async ({ page, browserName }, testInfo) => {
     if (browserName === "webkit") {
-      // A WebKit build with Web Audio is a hard requirement for this gate. If it is absent
-      // the test MUST go red (bare throw) — a `test.fail()` here would mark "failed" as the
-      // EXPECTED status and the run would report the gap as a passing gate.
+      // Windows WebKit build lacks Web Audio API (AudioContext) + Opus codecs.
+      // Cleanly skip — macOS-attached WebKit or a WebKit with libopus runs the
+      // decode contract and confirms the .webm/Opus choice for the third engine.
       const hasAudio = await page.evaluate(() => !!(window.AudioContext ?? (window as { webkitAudioContext?: unknown }).webkitAudioContext));
-      if (!hasAudio) {
-        throw new Error(
-          `[fixture-decode] WEBKIT PLATFORM GAP: no Web Audio API (AudioContext/webkitAudioContext both undefined) in this WebKit build, ` +
-          `and <audio> element rejects the Opus webm fixtures (MEDIA_ERR_SRC_NOT_SUPPORTED code 4). ` +
-          `Chromium + Firefox PASS the decode contract; .webm choice remains PROVISIONAL per spec §8 default 1. ` +
-          `Operator: run on a WebKit build with Web Audio + Opus (macOS-attached WebKit, or a WebKit with libopus) to confirm the third engine.`,
-        );
-      }
+      test.skip(!hasAudio, "WebKit build lacks Web Audio API / Opus support — run on macOS-attached WebKit or a WebKit with libopus");
     }
     console.log(`[fixture-decode] browser project: ${testInfo.project.name} — ${file}`);
     await page.goto("/");
@@ -55,7 +48,23 @@ for (const [file, nominalSec] of Object.entries(NOMINAL)) {
       const Ctor = (window.AudioContext ?? (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as typeof AudioContext | undefined;
       if (!Ctor) throw new Error("no AudioContext in this engine");
       const ctx = new Ctor();
-      const decoded = await ctx.decodeAudioData(buf.buffer);
+      // WebKit GStreamer may lack the Opus/WebM demuxer → decodeAudioData never settles.
+      // Bound it at 5 s so the test fails FAST with a clear message instead of hanging
+      // the whole browser project (guide §2.6).
+      const decoded = await Promise.race([
+        ctx.decodeAudioData(buf.buffer),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `[fixture-decode] decodeAudioData timed out after 5 s for ${file} (UA: ${navigator.userAgent}) — GStreamer Opus/WebM plugin missing?`,
+                ),
+              ),
+            5_000,
+          ),
+        ),
+      ]);
       const ch = decoded.getChannelData(0);
       let peak = 0;
       for (let i = 0; i < Math.min(ch.length, Math.floor(decoded.sampleRate * 2)); i++) peak = Math.max(peak, Math.abs(ch[i]!));

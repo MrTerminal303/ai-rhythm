@@ -26,7 +26,9 @@ export const PLAY_TRANSITIONS: Readonly<Record<PlayPhase, readonly PlayPhase[]>>
   recovering: ["countdown"],
   // context-lost is a DETOUR, not a recovery: the audio clock never stopped, so there is
   // nothing to re-anchor — the ONLY exit is the user's own pause/recover/restart.
-  "context-lost": ["paused", "recovering", "completed", "idle"],
+  // `countdown` is added so the Resume button on the context-lost overlay can
+  // go straight to a 3-2-1 countdown back to playing (the clock keeps running).
+  "context-lost": ["paused", "recovering", "countdown", "completed", "idle"],
   completed: ["idle"],
 };
 

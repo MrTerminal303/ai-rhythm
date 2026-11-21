@@ -183,15 +183,18 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
 // ---------------------------------------------------------------------------
 describe("PickPanel PREPARING-phase re-pick guard (W5 T20b F3)", () => {
   it("the Pool tab is HIDDEN when phase === PREPARING (a committed selection is active)", () => {
+    // The whole Dialog unmounts when the room leaves PICKING/PICKING_FINAL, so
+    // the Pool tab is among the tabs that are NOT rendered (the picker's
+    // re-pick path — the upload-audio tab's submit + the upload-beatmap tab's
+    // submit — lives in the pick-panel, which is closed once the pick is
+    // committed; re-picks happen on /play, not in the lobby).
     const { unmount } = render(
       <PickPanel {...pickerProps({ onPick: vi.fn(), phase: "PREPARING" })} />,
     );
-    // The Pool tab is NOT rendered (the picker's re-pick path is the
-    // upload-audio tab's `submitPick` + the upload-beatmap tab's submit).
     expect(screen.queryByRole("tab", { name: /Pool/ })).toBeNull();
-    // The other tabs are still rendered.
-    expect(screen.getByRole("tab", { name: /Upload audio/ })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /Upload beatmap/ })).toBeTruthy();
+    // The other tabs are NOT rendered either (the whole panel is unmounted).
+    expect(screen.queryByRole("tab", { name: /Upload audio/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Upload beatmap/ })).toBeNull();
     unmount();
   });
 
@@ -206,6 +209,32 @@ describe("PickPanel PREPARING-phase re-pick guard (W5 T20b F3)", () => {
   it("the Pool tab is VISIBLE when phase is absent (the default)", () => {
     const { unmount } = render(<PickPanel {...pickerProps({ onPick: vi.fn() })} />);
     expect(screen.getByRole("tab", { name: /Pool/ })).toBeTruthy();
+    unmount();
+  });
+
+  it("the whole pick-panel Dialog UNMOUNTS when phase === PREPARING (the modal must not block room-ready)", () => {
+    // W5 F3 modal-block fix: the DO retains pickerSlot into PREPARING, so the
+    // room page keeps the panel mounted — its full-viewport `aria-modal`
+    // overlay intercepts pointer events on the sibling `room-ready` button
+    // (Playwright: "intercepts pointer events"). Once past PICKING the pick
+    // surface is closed: no `role="dialog"`, no `pick-panel` testid at all,
+    // so a sibling Ready click can land.
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ onPick: vi.fn(), phase: "PREPARING" })} />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("pick-panel")).toBeNull();
+    // The picker tabs are gone too (the upload-audio/beatmap re-pick surface is
+    // closed once the pick is committed).
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    unmount();
+  });
+
+  it("the pick-panel Dialog STAYS mounted for the picker when phase === PICKING_FINAL", () => {
+    const { unmount } = render(
+      <PickPanel {...pickerProps({ onPick: vi.fn(), phase: "PICKING_FINAL" })} />,
+    );
+    expect(screen.getByTestId("pick-panel")).toBeTruthy();
     unmount();
   });
 });
@@ -227,7 +256,7 @@ describe("PickPanel deadline", () => {
 
   it("renders the watcher's read-only readout from pickDeadlineRemainingMs", () => {
     const { unmount } = render(
-      <PickPanel {...pickerProps({ mySlot: "p2", pickerSlot: "p1", pickDeadlineRemainingMs: 85_000 })} />,
+      <PickPanel {...pickerProps({ mySlot: "p2", pickDeadlineRemainingMs: 85_000 })} />,
     );
     expect(screen.getByTestId("pick-deadline").textContent).toBe("85");
     unmount();

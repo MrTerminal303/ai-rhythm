@@ -8,17 +8,22 @@
 
 import { AUDIO_RETENTION_ABANDONED_MS } from "@airhythm/shared";
 
-// The Supabase Storage LIST + DELETE REST calls (secret-key transport).
-async function supabase(sbSecret: string, path: string, init?: RequestInit): Promise<Response> {
-  const url = `https://airhythm.supabase.co/storage/v1/${path}`;
-  return fetch(url, { ...init, headers: { apikey: sbSecret, ...(init?.headers ?? {}) } });
-}
+// W5 T20b F1 — the production default. `storageBase` (env-driven since
+// b9a12e0) overrides it; a local e2e points it at the stub on 8795.
+const DEFAULT_STORAGE_BASE = "https://airhythm.supabase.co/storage/v1";
 
 interface SweepOptions {
   sbSecret: string;
   bucket: "temp-audio";
   nowMs?: number;
   fetchImpl?: typeof fetch;
+  /** W5 T20b F1 — the Supabase Storage base URL (env-driven; defaults to
+   *  the production URL so prod is unchanged). */
+  storageBase?: string;
+}
+
+function sweepStorageBase(a: SweepOptions): string {
+  return a.storageBase ?? DEFAULT_STORAGE_BASE;
 }
 
 export interface SweepReport {
@@ -35,6 +40,7 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
   const cutoffMs = nowMs - AUDIO_RETENTION_ABANDONED_MS;
   const report: SweepReport = { scanned: 0, deleted: 0, errors: [], oldestObjectAgeMs: null };
   const f = a.fetchImpl ?? globalThis.fetch;
+  const base = sweepStorageBase(a);
 
   let offset = 0;
   // Pagination: the Storage LIST API's `offset` cursor (idempotent — a
@@ -42,7 +48,7 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
   // keys simply don't appear).
   for (;;) {
     const listRes = await f(
-      `https://airhythm.supabase.co/storage/v1/object/list/${a.bucket}?limit=${PAGE_SIZE}&offset=${offset}`,
+      `${base}/object/list/${a.bucket}?limit=${PAGE_SIZE}&offset=${offset}`,
       { method: "POST", headers: { apikey: a.sbSecret, "Content-Type": "application/json" }, body: "{}" },
     );
     if (!listRes.ok) {
@@ -57,7 +63,7 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
       if (ageMs !== null && report.oldestObjectAgeMs === null) report.oldestObjectAgeMs = ageMs;
       if (ageMs !== null && ageMs < AUDIO_RETENTION_ABANDONED_MS) continue; // still young
       const delRes = await f(
-        `https://airhythm.supabase.co/storage/v1/object/${a.bucket}/${obj.name}`,
+        `${base}/object/${a.bucket}/${obj.name}`,
         { method: "DELETE", headers: { apikey: a.sbSecret } },
       );
       if (delRes.status === 404 || delRes.status === 200 || delRes.status === 202 || delRes.status === 204) {
@@ -73,6 +79,5 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
     if (page.length < PAGE_SIZE) break;
   }
   void cutoffMs;
-  void supabase;
   return report;
 }

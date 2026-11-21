@@ -183,8 +183,9 @@ export async function handleAudioRoutes(
     return json({ error: "conflict" }, 409);
   }
 
-  // Step 5 — the Supabase Storage call.
-  const sb = { sbSecret: env.SUPABASE_STORAGE_SECRET, bucket: env.SUPABASE_BUCKET };
+  // Step 5 — the Supabase Storage call. `storageBase` is env-driven (the
+  // local e2e stub points it at 127.0.0.1:8795; prod keeps the default).
+  const sb = { sbSecret: env.SUPABASE_STORAGE_SECRET, bucket: env.SUPABASE_BUCKET, storageBase: env.SUPABASE_STORAGE_BASE };
   if (path === "/audio/upload-url") {
     const { signedUrl } = await createSignedUploadUrl({ ...sb, path: body.objectKey });
     return json({

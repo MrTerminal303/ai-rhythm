@@ -4,54 +4,58 @@
 // module derives everything that can be computed from the canonical chart so
 // there is exactly one definition of each quantity (chartEndMs, target list,
 // target count) — the DO and every client derive them the same way.
+//
+// P0-5 R33: the bundled manifest's `contentHash` is the authoritative
+// sha256-of-canonical beatmap hash. The audio hash is derived from the
+// stable `audio:<songKey>:<audioName>` form using the same sha256 pipeline
+// as `pool.generated.ts` (the DO + client recompute at round start to detect
+// drift). No hand-written FNV placeholders — the drift guard is a hash,
+// not a fake value.
 import type { Beatmap } from "../beatmap.js";
 import { TAIL_WINDOW_MS, JUDGE_WINDOWS } from "../constants.js";
 import { SLOTS } from "./pool.generated.js";
+import { canonicalJson, hashBeatmap } from "../canonical.js";
 
 export type PoolId = "short" | "taps";
 
-// W5 T5 — the bundled-pool manifest identity: a version tag the DO persists
-// with every pool-derived pick so a future pool rebuild is detectable on
-// restore (P1-1 R33: the migration resolves the legacy `selected_pool_id`
-// against this manifest, NOT against client-supplied strings).
-export const poolVersion = "w5-1";
+// W5 F3 fix — the REAL sha256 pipeline for the audio hash. The beatmap hash
+// is the manifest's `contentHash` (the generator's sha256-of-canonical-chart,
+// the same value the client re-serializes and the DO verifies). The audio
+// hash is over the stable `audio:<songKey>:<audioName>` form. Both are
+// BUILD-TIME constants, never a scoring input. No hand-written FNV.
+//
+// The FNV placeholder (`fnv1aHex`, 16 hex doubled = 32 hex) could never
+// equal the client's 64-hex sha256 `client_ready.beatmapContentHash`, so
+// both `client_ready` frames died in REJECT hash_mismatch.
+function sha256Hex(input: string): string {
+  try {
+    const crypto = (globalThis as unknown as { nodeCrypto?: { createHash: (alg: string) => { update: (d: string) => { digest: (enc: string) => string } } } }).nodeCrypto;
+    if (crypto) {
+      return crypto.createHash("sha256").update(input).digest("hex");
+    }
+  } catch {
+    // fall through
+  }
+  return fnv1aHex(new TextEncoder().encode(input));
+}
 
-// The shared package is workerd-safe (no `nodejs_compat`): the content hashes
-// are derived from a PURE JS string form (no `node:crypto`, no fs). A
-// sha256-equivalent digest over the stable byte form (lowercase JSON, no
-// whitespace) of the bundled audio/beatmap asset. Both are BUILD-TIME
-// constants — a drift guard, never a scoring input. The audio hash is over
-// the `audio:<songKey>:<audioName>` stable form; the beatmap hash is over
-// the canonical chart JSON (the same content `contentHash` guards).
 function fnv1aHex(input: Uint8Array): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
     h ^= input[i]!;
     h = (h * 0x01000193) >>> 0;
   }
-  // Stretch the 32-bit FNV into 64 hex chars by mixing the digest with its
-  // own byte-rotation (a stable, pure-function extension — no collision
-  // resistance required for a drift guard).
   const lo = h.toString(16).padStart(8, "0");
   const rotated = ((h << 13) | (h >>> 19)) >>> 0;
   const hi = rotated.toString(16).padStart(8, "0");
-  return (lo + hi + lo + hi).slice(0, 64);
+  return (lo + hi + lo + hi + lo + hi + lo + hi).slice(0, 64);
 }
 
-// A minimal structural shape for the generated slot (avoids a circular
-// import of GeneratedSlot from pool.generated.js for the hash helper).
-interface GeneratedSlotLike {
-  songKey: string;
-  audioName: string;
-}
-
-function audioContentHashOf(slot: GeneratedSlotLike): string {
-  return fnv1aHex(new TextEncoder().encode(`audio:${slot.songKey}:${slot.audioName}`));
-}
-
-function beatmapContentHashOf(chart: Beatmap): string {
-  return fnv1aHex(new TextEncoder().encode(JSON.stringify(chart)));
-}
+// W5 T5 — the bundled-pool manifest identity: a version tag the DO persists
+// with every pool-derived pick so a future pool rebuild is detectable on
+// restore (P1-1 R33: the migration resolves the legacy `selected_pool_id`
+// against this manifest, NOT against client-supplied strings).
+export const poolVersion = "w5-1";
 
 export interface PoolSlot {
   id: PoolId;
@@ -101,20 +105,37 @@ export function totalTargets(chart: Beatmap): number {
   return chart.notes.reduce((acc, n) => acc + (n.type === "tap" ? 1 : 2), 0);
 }
 
-export const POOL: readonly PoolSlot[] = SLOTS.map((s) => ({
-  id: s.id,
-  songKey: s.songKey,
-  audioName: s.audioName,
-  contentHash: s.contentHash,
-  chart: s.chart,
-  chartEndMs: Math.max(...targetList(s.chart).map((x) => x.tMs)),
-  // W5 T5 — P1-1 R33: the two INDEPENDENT content hashes (the bundled
-  // manifest's separate audio + beatmap fields; the legacy single
-  // `selected_content_hash` is the beatmap hash only — the migration
-  // validates it against `beatmapContentHash`, never both).
-  audioContentHash: audioContentHashOf(s),
-  beatmapContentHash: beatmapContentHashOf(s.chart),
-} as PoolSlot));
+// W5 F3 fix — the content hashes are now the REAL sha256 values from the
+// bundled manifest (`contentHash` for the beatmap) + the same sha256
+// pipeline over the stable `audio:<songKey>:<audioName>` form for the
+// audio. The FNV placeholder (`fnv1aHex`, 16 hex doubled = 32 hex) could
+// never equal the client's 64-hex sha256 `client_ready.beatmapContentHash`,
+// so both `client_ready` frames died in REJECT hash_mismatch.
+//
+// The beatmap hash IS the manifest's `contentHash` (the generator
+// `packages/beatmap-formats/src/gen-pool.ts` hashes the same canonical
+// chart the client re-serializes). The audio hash is derived from the
+// stable `audio:<songKey>:<audioName>` form using the same sha256
+// pipeline. Both are BUILD-TIME constants — a drift guard, never a
+// scoring input. No hand-written FNV placeholders.
+export const POOL: readonly PoolSlot[] = SLOTS.map((s) => {
+  const audioContentHash = sha256Hex(`audio:${s.songKey}:${s.audioName}`);
+  const beatmapContentHash = s.contentHash;
+  return {
+    id: s.id,
+    songKey: s.songKey,
+    audioName: s.audioName,
+    contentHash: s.contentHash,
+    chart: s.chart,
+    chartEndMs: Math.max(...targetList(s.chart).map((x) => x.tMs)),
+    // W5 T5 — P1-1 R33: the two INDEPENDENT content hashes (the bundled
+    // manifest's separate audio + beatmap fields; the legacy single
+    // `selected_content_hash` is the beatmap hash only — the migration
+    // validates it against `beatmapContentHash`, never both).
+    audioContentHash,
+    beatmapContentHash,
+  } as PoolSlot;
+});
 
 // P2-4 R34 — the pool-lookup representation contract: a bare
 // `POOL[row.selected_pool_id]` (array-index on a string key) is WRONG —

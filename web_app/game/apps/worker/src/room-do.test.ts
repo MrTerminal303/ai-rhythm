@@ -616,3 +616,65 @@ function doer_drop(doer: RoomDO, ws: TestSocket): void {
   doer.webSocketClose(ws as never);
 }
 
+// W5 T20b F1 — the `request_upload_intent` reply carries a non-empty
+// `uploadId` for a joined picker. The DO mints the intent (openIntent) and
+// replies `upload_intent` through the signed-URL route. This test exercises
+// the happy path with a mocked SELF binding so the route resolves without
+// a live Worker.
+describe("W5 T20b F1 — request_upload_intent reply carries uploadId", () => {
+  // Create the room row with a custom env (mock SELF binding + HMAC secret),
+  // mirroring `create()` but passing the env to the DO constructor.
+  async function createWithAudioEnv(): Promise<{ h: Harness; doer: RoomDO }> {
+    const h = makeState();
+    const env = {
+      SELF: {
+        fetch: async (_req: Request) =>
+          new Response(
+            JSON.stringify({ signedUrl: "https://upload.local/mock", expiresAtMs: 9_999_999_999 }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+      },
+      HMAC_MASTER_SECRET: "test-master-secret-32bytes!!",
+    };
+    const doer = new RoomDO(h.state as never, env);
+    const res = await doer.fetch(new Request("https://do/create", { method: "POST" }));
+    expect(res.status).toBe(201);
+    return { h, doer };
+  }
+
+  it("a joined picker's request_upload_intent reply carries a non-empty uploadId", async () => {
+    const { h, doer } = await createWithAudioEnv();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "Host" });
+    await send(doer, ws, { type: "set_match_settings", format: "BO3" });
+    // The room is now PICKING with match_id + round_attempt_id set.
+    await send(doer, ws, { type: "request_upload_intent", requestId: "req-1", ext: "webm" });
+    const uploadIntent = frames(ws).find((f) => f.type === "upload_intent") as
+      | { uploadId?: string; objectKey?: string; signedUrl?: string }
+      | undefined;
+    expect(uploadIntent, "no upload_intent frame in reply").toBeTruthy();
+    expect(uploadIntent!.uploadId, "uploadId must be a non-empty string").toBeTruthy();
+    expect((uploadIntent!.uploadId as string).length).toBeGreaterThan(0);
+    expect(uploadIntent!.objectKey, "objectKey must be present").toBeTruthy();
+    expect(uploadIntent!.signedUrl, "signedUrl must be present").toBeTruthy();
+    h.sql.close();
+  });
+
+  it("a non-picker socket is refused with audio_url_error", async () => {
+    const { h, doer } = await createWithAudioEnv();
+    const host = openSocket(h, doer);
+    const guest = openSocket(h, doer);
+    await send(doer, host, { type: "join", displayName: "Host" });
+    await send(doer, guest, { type: "join", displayName: "Guest" });
+    await send(doer, host, { type: "set_match_settings", format: "BO3" });
+    // Guest is NOT the picker (slot 1 = host); their request is refused.
+    await send(doer, guest, { type: "request_upload_intent", requestId: "req-x", ext: "webm" });
+    const err = frames(guest).find((f) => f.type === "audio_url_error") as
+      | { code?: string; message?: string }
+      | undefined;
+    expect(err, "expected audio_url_error for non-picker").toBeTruthy();
+    expect(err!.code).toBe("not_owner");
+    h.sql.close();
+  });
+});
+

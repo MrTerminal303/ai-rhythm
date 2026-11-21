@@ -17,6 +17,8 @@
 // `connect-src` is inlined from) it SKIPS and PRINTS the cases that did not
 // run. A skip is not a pass.
 import { Page, expect, test } from "@playwright/test";
+import { attachDiagnostics } from "./debug-probe";
+import { sendViaStore } from "./w5-helpers";
 
 // The Worker's ws origin — the SAME build-time variable the app's CSP inlines
 // (see w4-transport.spec.ts). Deriving it here instead of pinning a port is
@@ -165,7 +167,7 @@ test.describe("W4 room — a refused third player is NOT a forfeit", () => {
 
   test("two join, colors are the §6.2 tokens, the third gets room_full and stays out", async ({
     browser,
-  }) => {
+  }, testInfo) => {
     // --- the two admitted players ------------------------------------
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -284,11 +286,24 @@ test.describe("W4 room — a refused third player is NOT a forfeit", () => {
     // otherwise look like a dead socket, which is exactly the false negative this
     // assertion must not produce. The retry is on the CLICK, never on the frame
     // assertion: the frames still have to arrive by themselves.
-    await clickUntilSettled(
-      pageA,
-      () => pageA.getByTestId("room-pool-taps").click(), // the host-only picker
-      () => pageA.getByTestId("room-ready").isEnabled(),
-    );
+    const diagA = attachDiagnostics(pageA, "w4-room-A");
+    const diagB = attachDiagnostics(pageB, "w4-room-B");
+    await diagA.dumpState("before-pool-click");
+    try {
+      // Advance LOBBY → PICKING so the DO sets pickerSlot = 1 and mounts PickPanel.
+      await sendViaStore(pageA, { type: "set_match_settings", format: "BO3" });
+      await expect(pageA.getByTestId("pick-panel")).toBeVisible({ timeout: 15_000 });
+      await pageA.getByTestId("pick-tab-pool").click({ timeout: 5_000 }).catch(() => {});
+      await clickUntilSettled(
+        pageA,
+        () => pageA.getByTestId("pick-pool-taps").click({ timeout: 2_000 }), // the host-only picker
+        () => pageA.getByTestId("room-ready").isEnabled(),
+      );
+    } finally {
+      await diagA.dumpState("after-pool-click");
+      await diagA.flushToTestInfo(testInfo);
+      await diagB.flushToTestInfo(testInfo);
+    }
     const sawPickedState = (t: { frames: { url: string; frame: Record<string, unknown> }[] }): boolean =>
       t.frames.some((f) => {
         const snap = f.frame.snapshot as { room?: { selectedPoolId?: string } } | undefined;

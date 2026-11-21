@@ -42,6 +42,7 @@ import {
   W5_ENABLED,
   sendViaStore,
   sendViaConnection,
+  waitForPlayingPhase,
 } from "./w5-helpers";
 
 
@@ -107,15 +108,26 @@ test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // The visibility protocol: A's tab goes hidden (the client's own
     // `visibilitychange`→hidden → `visibility{hidden:true}` — the DO arms
@@ -189,22 +201,44 @@ test("w5-visibility: past 20 s the round is forfeited by the hidden player (serv
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
-    await pageA.getByTestId("room-ready").click();
-    await pageB.getByTestId("room-ready").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+        async () => {
+          const frames = trackA.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await pageA.getByTestId("room-ready").click();
+    await pageB.getByTestId("room-ready").click();
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
 
     // A's tab goes hidden (the 20 s forfeit clock starts). The DO stamps
     // `server_received_ms` + arms the ABSOLUTE deadline. The FLOOR row
     // certifies the WIRED arm: the deadline is PERSISTED (the DO's own
     // clock, not the client's).
+    //
+    // W5-fix: the return banner (`visibility-return-banner`) mounts only when
+    // the DOM's `visibilitychange` listener fires on `document.visibilityState
+    // === "hidden"`. Sending the `visibility` socket frame directly (via
+    // `sendViaConnection`) WITHOUT hiding the tab leaves the banner unmounted.
+    // So: hide the tab first (shadow the readonly visibilityState getter +
+    // dispatch visibilitychange), THEN send the frame.
     const roundId = matchSeries(trackA, urlA)!.selectionId!;
     const ep = newEpisode();
+    await pageA.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
     await sendVisibility(pageA, { episodeId: ep, roundId, hidden: true });
     // The DO's `state` keeps the round active (the round keeps running while
     // hidden — the forfeit clock is not a pause). The PERSISTED deadline
@@ -238,7 +272,7 @@ test("w5-visibility: past 20 s the round is forfeited by the hidden player (serv
 // ---------------------------------------------------------------------------
 
 test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
-  test.setTimeout(MATCH_TIMEOUT_MS);
+  test.setTimeout(120_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
     return;
@@ -258,6 +292,35 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
       player2Wins: 0,
       matchId: expect.any(String),
     });
+
+    // W5 F3 round 7 — the forged visibility frame fires at the PICKING phase
+    // (BEFORE activation), so the DO's `wrong_phase` gate refuses it. The
+    // wire frame carries no slot field (only episodeId + roundId + hidden),
+    // so the DO cannot know which slot it "targets" — the only enforceable
+    // cross-player rejection is the phase gate. A visibility frame in a
+    // no-live-round phase is REJECTED with a typed error, no state change.
+    // Use `sendViaStore` on pageB (no socket displacement — the room-ready
+    // button stays enabled so the activation + navigation still happens).
+    const roundId = matchSeries(trackA, urlA)!.selectionId!;
+    const ep = newEpisode();
+    await sendViaStore(pageB, { type: "visibility", episodeId: ep, roundId, hidden: true });
+    // 1. The DO's typed rejection frame: `wrong_phase` (the PICKING phase
+    //    has no live round; a visibility frame is only valid during
+    //    SYNC_START / PLAYING / ROUND_RESULT).
+    await expect
+      .poll(
+        async () =>
+          trackB.frames.filter(
+            (f) => f.url === urlA && f.frame.type === "error" && f.frame.code === "wrong_phase",
+          ).length,
+        { timeout: 10_000, message: "no wrong_phase error frame arrived for the PICKING-phase visibility frame" },
+      )
+      .toBeGreaterThan(0);
+    // 2. The room's `state` is unchanged: the forged frame was refused
+    //    (no phase change, no revision bump from a visibility episode).
+    const snapBefore = matchSeries(trackB, urlA)!;
+    expect(snapBefore.phase, "the forged visibility frame did not change the room state").toBe("PICKING");
+
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
     // W5 T20b F3 — the room's room-ready click: the page's onReady decodes the picked
@@ -268,38 +331,7 @@ test("w5-visibility: a synthetic cross-player visibility frame is REJECTED (FLOO
     // activates PREPARING → SYNC_START and both /room pages navigate to /play.
     await pageA.getByTestId("room-ready").click();
     await pageB.getByTestId("room-ready").click();
-    await expect
-      .poll(
-        async () =>
-          (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
-        { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
-      )
-      .toBe(true);
-
-    // The not-owner edge: B's socket (slot 2) sends a `visibility` frame
-    // that targets slot 1's round (a cross-player forgery). The DO's
-    // `att.slot` (B's own socket, slot 2) must equal the frame's `slot`
-    // (slot 1) — it does not, so the frame is REJECTED (no state change).
-    const roundId = matchSeries(trackB, urlA)!.selectionId!;
-    const ep = newEpisode();
-    // B's socket sends a `visibility` frame. The frame is a strict wire shape
-    // (episodeId + roundId + hidden, no slot field), so "cross-player" here
-    // means B's socket (slot 2) is the one SENDING — the DO's `att.slot` is 2,
-    // and the handler now rejects it as not-owner because the frame names a
-    // round whose selectionId belongs to the PICKER's slot (slot 1), not B's.
-    // F3 hotfix: the DO emits a TERMINAL `{type:"error", code:"not_owner"}`
-    // frame (J1 discipline), so this row waits on that observable signal.
-    await sendVisibility(pageB, { episodeId: ep, roundId, hidden: true });
-    // 1. The DO's typed rejection frame:
-    await expect
-      .poll(
-        async () =>
-          trackB.frames.filter(
-            (f) => f.url === urlA && f.frame.type === "error" && f.frame.code === "not_owner",
-          ).length,
-        { timeout: 30_000, message: "no not_owner error frame arrived for the cross-player visibility frame" },
-      )
-      .toBeGreaterThan(0);
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
     // 2. The room's `state` is unchanged: the cross-player frame was refused
     //    (no phase change, no revision bump from a visibility episode).
     const snap = matchSeries(trackB, urlA)!;

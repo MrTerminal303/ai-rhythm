@@ -97,6 +97,17 @@ export function audioVerifyErrorFrames(
     .map((f) => f.frame as never);
 }
 
+/** The tracker's captured `download_url` frames (the opponent's fresh signed
+ *  download URL for the CURRENT selection). */
+export function downloadUrlFrames(
+  track: { frames: CapturedFrame[] },
+  url: string,
+): { requestId: string; selectionId: string; signedUrl: string; expiresAtMs: number }[] {
+  return track.frames
+    .filter((f) => f.url === url && f.frame.type === "download_url")
+    .map((f) => f.frame as never);
+}
+
 /** The tracker's captured `upload_intent` frames (the DO-minted signed-URL
  *  intent for an `upload`-source pick). */
 export function uploadIntentFrames(
@@ -350,10 +361,21 @@ export async function waitRoomSocketOpen(page: Page, timeout = 60_000): Promise<
   await page.waitForFunction(
     () => {
       const w = window as unknown as {
-        __roomStore?: { revision?: number; players?: unknown[] };
+        __roomStore?: {
+          revision?: number;
+          players?: unknown[];
+          getSnapshot?: () => { revision?: number; players?: unknown[] } | null;
+        };
       };
       const s = w.__roomStore;
-      return !!s && (s.revision ?? 0) > 0 && (s.players?.length ?? 0) > 0;
+      if (!s) return false;
+      // /play exposes the raw RoomConnection (has getSnapshot()); /room exposes
+      // the useRoom wrapper (has .revision / .players directly). Both work.
+      if (typeof s.getSnapshot === "function") {
+        const snap = s.getSnapshot();
+        return !!snap && (snap.revision ?? 0) > 0 && (snap.players?.length ?? 0) > 0;
+      }
+      return (s.revision ?? 0) > 0 && (s.players?.length ?? 0) > 0;
     },
     undefined,
     { timeout, polling: 100 },
@@ -380,6 +402,8 @@ export async function sendViaStore(page: Page, frame: Record<string, unknown>): 
     const w = window as unknown as {
       __roomStore?: {
         setMatchSettings?: (a: { poolId?: string; format?: string }) => void;
+        audioAcked?: (a: { uploadId: string; claimedSha256: string; metadata: { durationMs: number; codec: string; sampleRate: number; channels: number } }) => void;
+        visibility?: (episodeId: string, roundId: string, hidden: boolean) => void;
       };
     };
     const store = w.__roomStore;
@@ -390,6 +414,20 @@ export async function sendViaStore(page: Page, frame: Record<string, unknown>): 
         ...(typeof f.poolId === "string" ? { poolId: f.poolId } : {}),
         ...(typeof f.format === "string" ? { format: f.format } : {}),
       });
+      return;
+    }
+    if (f.type === "audio_acked") {
+      if (typeof store.audioAcked !== "function") throw new Error("__roomStore.audioAcked missing");
+      store.audioAcked({
+        uploadId: String(f.uploadId),
+        claimedSha256: String(f.claimedSha256),
+        metadata: f.metadata as { durationMs: number; codec: string; sampleRate: number; channels: number },
+      });
+      return;
+    }
+    if (f.type === "visibility") {
+      if (typeof store.visibility !== "function") throw new Error("__roomStore.visibility missing");
+      store.visibility(String(f.episodeId), String(f.roundId), Boolean(f.hidden));
       return;
     }
     throw new Error(`sendViaStore: unsupported frame type ${String(f.type)}`);
@@ -420,4 +458,55 @@ export async function sendViaConnection(page: Page, frame: Record<string, unknow
     }
     throw new Error(`sendViaConnection: unsupported frame type ${String(f.type)}`);
   }, JSON.parse(JSON.stringify(frame)));
+}
+
+/** Wait for the room to transition from SYNC_START → PLAYING (the DO's
+ *  `round_attempt_id` is populated and the audio clock is running on both
+ *  clients). The w5-reconnect / w5-visibility specs must call this BEFORE
+ *  reloading, dropping sockets, or hiding tabs — the 30 s disconnect forfeit
+ *  (`armDisconnectForfeit`) checks `round_attempt_id !== null` and silently
+ *  no-ops otherwise. */
+export async function waitForPlayingPhase(
+  pageA: Page,
+  pageB: Page,
+  trackA: { frames: CapturedFrame[] },
+  urlA: string,
+): Promise<void> {
+  // 1. Both /room pages have navigated to /play?room=<code>.
+  await expect.poll(
+    async () => (await pageA.url()) === pageB.url() && /\/play\?room=/.test(await pageA.url()),
+    { timeout: 60_000, message: "leave-lobby nav did not fire on both sides" },
+  ).toBe(true);
+
+  // 2. Click the audio gate on both pages if it's still showing (a hard reload
+  //    in Chromium resets the user-gesture activation, re-mounting the gate).
+  for (const p of [pageA, pageB]) {
+    const gate = p.getByTestId("room-audio-gate");
+    if ((await gate.count()) > 0) {
+      await gate.click().catch(() => {});
+    }
+  }
+
+  // 3. The DO's `state` carries phase === "PLAYING" (round_attempt_id populated).
+  await expect.poll(
+    () => matchSeries(trackA, urlA)?.phase === "PLAYING",
+    { timeout: 60_000, message: "room never transitioned from SYNC_START to PLAYING" },
+  ).toBe(true);
+}
+
+/** Click the pool picker's `short` button through the room page's PickPanel,
+ *  retrying until `room-ready` is enabled (the DO's `pick` frame lands + the
+ *  room moves to PREPARING). The pool button fires `onPick` directly — no
+ *  separate confirm step. */
+export async function pickShort(page: Page, track: { frames: CapturedFrame[] }, url: string): Promise<void> {
+  await page.getByTestId("pick-tab-pool").click({ timeout: 5_000 }).catch(() => {});
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    await page.getByTestId("pick-pool-short").click({ timeout: 2_000 }).catch(() => {});
+    if (await page.getByTestId("room-ready").isEnabled().catch(() => false)) {
+      return;
+    }
+    await page.waitForTimeout(150);
+  }
+  await page.getByTestId("pick-pool-short").click();
 }

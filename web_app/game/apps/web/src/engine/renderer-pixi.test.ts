@@ -93,6 +93,10 @@ vi.mock("pixi.js", () => ({
       Filter: FakeShader,
       Rectangle: FakeRectangle,
       Assets: { load: vi.fn(async () => ({})) },
+      // Pixi v8 default filter vertex shader — a real string in the library; the
+      // mock just needs a stable truthy value so the scanline Filter's
+      // `GlProgram.from({ vertex })` receives a non-empty string.
+      defaultFilterVert: "void main() {}",
     };
   })(),
 }));

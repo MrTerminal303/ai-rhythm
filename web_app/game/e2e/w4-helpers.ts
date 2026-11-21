@@ -79,7 +79,8 @@ export function trackSocketUrls(context: BrowserContext) {
       ws.on("framereceived", (ev) => {
         if (typeof ev.payload !== "string") return;
         try {
-          frames.push({ url, frame: JSON.parse(ev.payload) as Record<string, unknown> });
+          const parsed = JSON.parse(ev.payload) as Record<string, unknown>;
+          frames.push({ url, frame: parsed });
         } catch {
           /* not a JSON frame — nothing to assert against */
         }
@@ -138,17 +139,6 @@ export async function roomHydrated(page: Page): Promise<void> {
 export async function createRoomViaUi(page: Page): Promise<string> {
   await page.goto("/room");
   await roomHydrated(page);
-  // DIAG: capture why the POST /room fetch fails (candidate 1: bad origin baked
-  // into the chunk; candidate 2: CORS/connection refused).
-  page.on("console", (m) => console.log("[browser]", m.type(), m.text()));
-  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
-  page.on("request", (r) =>
-    r.url().includes("/room") ? console.log("[req]", r.method(), r.url()) : undefined,
-  );
-  page.on("requestfailed", (r) => {
-    const f = r.failure();
-    console.log("[reqfailed]", r.url(), f?.errorText);
-  });
   const codeEl = page.getByTestId("room-code");
   const errEl = page.getByTestId("room-create-error");
   const createBtn = page.getByTestId("room-create");
@@ -291,13 +281,25 @@ export async function twoContextShortRound(browser: Browser): Promise<TwoContext
   await joinViaUi(pageB, code);
   await expect.poll(() => inLobby(pageB), { timeout: 60_000 }).toBe(true);
 
+  // Advance LOBBY → PICKING so the DO assigns pickerSlot = 1 and mounts PickPanel.
+  await pageA.evaluate(() => {
+    const store = (window as unknown as {
+      __roomStore?: { send?: (msg: unknown) => void; setMatchSettings?: (a: { format?: string }) => void };
+    }).__roomStore;
+    if (store?.setMatchSettings) store.setMatchSettings({ format: "BO3" });
+  });
+  await expect(pageA.getByTestId("pick-panel")).toBeVisible({ timeout: 15_000 });
+
   // Host picks the `short` pool (the 30 s chart both clients will play).
-  // The `clickUntilSettled` retry is on the pick CLICK only (the host's
-  // `set_settings` is idempotent); the settled signal is the Ready
-  // button enabling.
+  // The picker is a PickPanel Dialog (W5 T17): open the pool tab, then click
+  // the pool button — that click fires the picker's `onPick` (the `set_settings`
+  // commit, idempotent). The `clickUntilSettled` retry is on the pool click;
+  // the settled signal is the Ready button enabling (the DO's `state` shows the
+  // pick landed).
+  await pageA.getByTestId("pick-tab-pool").click({ timeout: 5_000 }).catch(() => {});
   await clickUntilSettled(
     pageA,
-    () => pageA.getByTestId("room-pool-short").click(),
+    () => pageA.getByTestId("pick-pool-short").click({ timeout: 2_000 }),
     async () => (await pageA.getByTestId("room-ready").isEnabled()),
   );
   // WAIT for the pick to land on BOTH views before either side clicks

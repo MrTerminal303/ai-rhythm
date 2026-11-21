@@ -44,6 +44,16 @@ function logLine(req, res) {
 
 function startServer() {
   const server = http.createServer((req, res) => {
+    // CORS: the e2e browser (localhost:3000) PUTs to this stub directly.
+    // Allow any origin; OPTIONS preflight returns 204 immediately.
+    for (const [k, v] of Object.entries({
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET,PUT,POST,DELETE,OPTIONS",
+      "Access-Control-Allow-Headers": "*",
+      "Access-Control-Max-Age": "600",
+    })) res.setHeader(k, v);
+    if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const seg = url.pathname.split("/").filter(Boolean);
 

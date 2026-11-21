@@ -13,6 +13,15 @@ import {
 // (the structural check never sees a >10 MB buffer).
 const BOUNDED_READ_LIMIT_BYTES = 10 * 1024 * 1024 + 1;
 
+/** W5 T20b F1 — the production default. `storageBase` (env-driven since
+ * b9a12e0) overrides it; a local e2e points it at the Supabase Storage
+ * REST stub on 127.0.0.1:8795. Prod keeps the real URL (the default). */
+const DEFAULT_STORAGE_BASE = "https://airhythm.supabase.co/storage/v1";
+
+function storageBaseOf(a: { storageBase?: string }): string {
+  return a.storageBase ?? DEFAULT_STORAGE_BASE;
+}
+
 /** A Supabase-Storage-REST-shaped fetch: the Worker's global `fetch`
  *  (workerd) or an injected fake in tests. */
 export type R2Like = (url: string, init?: RequestInit) => Promise<Response>;
@@ -20,8 +29,6 @@ export type R2Like = (url: string, init?: RequestInit) => Promise<Response>;
 export interface SupabaseLike {
   fetch(url: string, init?: RequestInit): Promise<Response>;
 }
-
-const STORAGE_BASE = "https://airhythm.supabase.co/storage/v1";
 
 function headers(sbSecret: string, extra?: Record<string, string>): Record<string, string> {
   return { apikey: sbSecret, Authorization: `Bearer ${sbSecret}`, ...extra };
@@ -33,9 +40,10 @@ async function mintSignedUrl(
   path: string,
   ttlS: number,
   kind: "upload" | "download",
+  storageBase: string,
 ): Promise<{ signedUrl: string }> {
   const res = await fetch(
-    `${STORAGE_BASE}/object/sign/${bucket}/${encodeURIComponent(path)}`,
+    `${storageBase}/object/sign/${bucket}/${encodeURIComponent(path)}`,
     {
       method: "POST",
       headers: headers(sbSecret, { "Content-Type": "application/json" }),
@@ -49,7 +57,7 @@ async function mintSignedUrl(
   // Supabase's sign endpoints return { signedURL } (newer) or { token }
   // (older) — accept both shapes.
   const url =
-    body.signedURL ?? `${STORAGE_BASE}/object/authenticated/${bucket}/${encodeURIComponent(path)}?token=${encodeURIComponent(body.token ?? "")}`;
+    body.signedURL ?? `${storageBase}/object/authenticated/${bucket}/${encodeURIComponent(path)}?token=${encodeURIComponent(body.token ?? "")}`;
   return { signedUrl: url };
 }
 
@@ -62,8 +70,9 @@ export function createSignedUploadUrl(a: {
   bucket: string;
   path: string;
   ttlS?: number;
+  storageBase?: string;
 }): Promise<{ signedUrl: string }> {
-  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? UPLOAD_URL_TTL_S, "upload");
+  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? UPLOAD_URL_TTL_S, "upload", storageBaseOf(a));
 }
 
 /** GET target (completed upload, P1-2 R38's `uploadUrlKind: "download"`). */
@@ -72,8 +81,9 @@ export function createSignedDownloadUrl(a: {
   bucket: string;
   path: string;
   ttlS?: number;
+  storageBase?: string;
 }): Promise<{ signedUrl: string }> {
-  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? DOWNLOAD_URL_TTL_S, "download");
+  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? DOWNLOAD_URL_TTL_S, "download", storageBaseOf(a));
 }
 
 /** Bounded read (P1-05): abort past the cap; throw when the object is
@@ -82,8 +92,10 @@ export async function getObjectBytes(a: {
   sbSecret: string;
   bucket: string;
   path: string;
+  storageBase?: string;
 }): Promise<Uint8Array> {
-  const res = await fetch(`${STORAGE_BASE}/object/${a.bucket}/${encodeURIComponent(a.path)}`, {
+  const base = storageBaseOf(a);
+  const res = await fetch(`${base}/object/${a.bucket}/${encodeURIComponent(a.path)}`, {
     headers: headers(a.sbSecret),
   });
   if (res.status === 404 || res.status === 400) {
@@ -108,9 +120,10 @@ export async function objectExists(a: {
   sbSecret: string;
   bucket: string;
   path: string;
+  storageBase?: string;
 }): Promise<boolean> {
   const res = await fetch(
-    `${STORAGE_BASE}/object/info/${a.bucket}/${encodeURIComponent(a.path)}`,
+    `${storageBaseOf(a)}/object/info/${a.bucket}/${encodeURIComponent(a.path)}`,
     { headers: headers(a.sbSecret), method: "GET" },
   );
   return res.status === 200;
@@ -127,9 +140,10 @@ export async function deleteObject(a: {
   sbSecret: string;
   bucket: string;
   path: string;
+  storageBase?: string;
 }): Promise<void> {
   const res = await fetch(
-    `${STORAGE_BASE}/object/${a.bucket}/${encodeURIComponent(a.path)}`,
+    `${storageBaseOf(a)}/object/${a.bucket}/${encodeURIComponent(a.path)}`,
     { method: "DELETE", headers: headers(a.sbSecret) },
   );
   if (res.status === 404) return; // already absent = the goal state

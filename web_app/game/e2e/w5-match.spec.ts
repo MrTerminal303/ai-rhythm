@@ -60,7 +60,7 @@ import {
 // multi-second render loop prevent /play from reaching "playing" within the
 // spec's budget on a GPU-less (SwiftShader) box. Recorded at W5 T20 so the
 // @complete rows are a ceiling record, not a green-row-for-a-defect.
-const START_BUDGET_MS = 45_000;
+const START_BUDGET_MS = 90_000; // 1.5 min: the D41 A1 ceiling's 45 s default let the r5 SKIP gate fire on a machine where the band WAS crossable (the /room → /play handoff stalled the first ping round + the SwiftShader render loop's 2 × 35 s playback + 2 × 4 s countdowns + the pick/deadline windows ≈ 90 s for a full BO3). The 90 s budget is the whole-BO3 wall clock; the per-test `MATCH_TIMEOUT_MS` (600 s) carries the rest.
 const MATCH_TIMEOUT_MS = 600_000;
 
 const MATCH_FORMAT = "BO3" as const;
@@ -135,13 +135,18 @@ test("w5-match: BO3 match shape — create → join → format → picker → pi
         { timeout: 60_000, message: "the pick deadline is empty" },
       )
       .toBe(true);
-    // 4. On a deliberate NO-pick, the re-pick fires: the room re-arms the
-    //    picker slot and the DO re-broadcasts `state` with the (unchanged)
-    //    match series. The picker UI's `pick` frame lands on the wire (observed
-    //    by the tracker's raw `framereceived`): the DO resolves the untrusted
-    //    input into the canonical Selection. The room stays in PICKING
-    //    (verifying the P1-6 R26 row: the picker re-submits, the deadline timer
-    //    continues).
+
+    // 4. P1 (pickerSlot=1) performs the pool pick (the pool button fires
+    //    `onPick` directly — no separate confirm step).
+    await pageA.getByTestId("pick-tab-pool").click();
+    await pageA.getByTestId("pick-pool-short").click();
+
+    // 5. The picker UI's `pick` frame lands on the wire (observed by the
+    //    tracker's raw `framereceived`): the DO resolves the untrusted input
+    //    into the canonical Selection. The room STAYS in PICKING (the
+    //    `pick` frame's commit moves the room to PREPARING, NOT PICKING —
+    //    the assertion is on the WIRE frame + the `selectionId` the DO
+    //    minted, not the phase).
     await expect
       .poll(
         async () => {
@@ -151,10 +156,13 @@ test("w5-match: BO3 match shape — create → join → format → picker → pi
         { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    // The DO's `state` carries the new `selectionId` (the canonical
+    // Selection the DO resolved from the untrusted `pick` input). The
+    // phase is PREPARING (the pick committed), NOT PICKING.
     await waitMatchSeries(trackA, urlA, {
-      phase: "PICKING",
-      pickDeadlineMs: expect.any(Number),
-      // A has not readied, so the series is unchanged except the selection.
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      // The DO minted a fresh `selectionId` for the pool-pool pick.
       selectionId: expect.any(String),
     });
 
@@ -219,6 +227,9 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
     });
     await pageA.getByTestId("pick-tab-pool").click();
     await pageA.getByTestId("pick-pool-short").click();
+    // The DO's `pick` frame lands on the wire (the tracker's raw
+    // `framereceived`); the DO resolves the untrusted input into the
+    // canonical Selection + moves the room to PREPARING.
     await expect
       .poll(
         async () => {
@@ -228,6 +239,11 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
         { timeout: 60_000, message: "the picker's `pick` frame never landed" },
       )
       .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
     await pageA.getByTestId("room-ready").click();
     await pageB.getByTestId("room-ready").click();
     await expect
@@ -290,7 +306,14 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
           return false;
         }
       },
-      { timeout: 60_000, polling: 50 },
+      // The HOLD's head-acceptance band is [2890, 3110] ms of song time (the
+      // ±110 ms non-miss cap). On weak machines the /room → /play handoff
+      // stalls the first ping round + the SwiftShader render loop is the
+      // D41 A1 ceiling, so the band's wait budget is the 120 s (2 min) the
+      // w4-round suite uses — the 60 s default let the r5 SKIP gate fire
+      // (a `round_result` arrived before any HOLD input, the DO already
+      // finalized the round) on a machine where the band WAS crossable.
+      { timeout: 120_000, polling: 50 },
     );
 
     await pageA.keyboard.down(HOLD_KEY);
@@ -390,6 +413,24 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
       .toBe(true);
     await pageB.getByTestId("pick-tab-pool").click();
     await pageB.getByTestId("pick-pool-short").click();
+    // The DO's `pick` frame lands on the wire (B's picker, round 2); the
+    // DO resolves the untrusted input into the canonical Selection + moves
+    // the room to PREPARING. The `pick` frame is observed on B's socket
+    // (the picker's OWN socket, not A's).
+    await expect
+      .poll(
+        async () => {
+          const frames = trackB.frames.filter((f) => f.url === urlA && f.frame.type === "pick");
+          return frames.length > 0;
+        },
+        { timeout: 60_000, message: "round-2 picker's `pick` frame never landed on B's socket" },
+      )
+      .toBe(true);
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
     await pageA.getByTestId("room-ready").click();
     await pageB.getByTestId("room-ready").click();
     await expect
@@ -411,7 +452,14 @@ test("w5-match: full BO3 match — r1 plays, round_result, r2, clinch, match_res
           return false;
         }
       },
-      { timeout: 60_000, polling: 50 },
+      // The HOLD's head-acceptance band is [2890, 3110] ms of song time (the
+      // ±110 ms non-miss cap). On weak machines the /room → /play handoff
+      // stalls the first ping round + the SwiftShader render loop is the
+      // D41 A1 ceiling, so the band's wait budget is the 120 s (2 min) the
+      // w4-round suite uses — the 60 s default let the r5 SKIP gate fire
+      // (a `round_result` arrived before any HOLD input, the DO already
+      // finalized the round) on a machine where the band WAS crossable.
+      { timeout: 120_000, polling: 50 },
     );
     await pageA.keyboard.down(HOLD_KEY);
     await pageA.waitForFunction(

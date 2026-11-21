@@ -29,19 +29,19 @@ describe("samplePair", () => {
   });
 });
 
-describe("ClockPairKeeper — refresh cadence ~1 s", () => {
+describe("ClockPairKeeper — refresh cadence ~250 ms", () => {
   it("reuses a pair younger than maxAge, re-samples at/after maxAge", () => {
-    let ctxTime = 10;
-    const keeper = new ClockPairKeeper({ get currentTime() { return ctxTime; } }, { maxAgeMs: 1000 });
+    let ctxTime = 0;
+    const keeper = new ClockPairKeeper({ get currentTime() { return ctxTime; } }, { maxAgeMs: 250 });
     const a = keeper.get(0);
-    ctxTime = 10.4;
-    const b = keeper.get(500);
+    ctxTime = 0.2;
+    const b = keeper.get(200);
     expect(b).toBe(a); // same object, not re-sampled
-    ctxTime = 10.9;
-    const c = keeper.get(1000);
+    ctxTime = 0.3;
+    const c = keeper.get(300);
     expect(c).not.toBe(a);
-    expect(c.sampledAt).toBe(1000);
-    expect(c.contextTimeSeconds).toBe(10.9);
+    expect(c.sampledAt).toBe(300);
+    expect(c.contextTimeSeconds).toBe(0.3);
   });
 });
 

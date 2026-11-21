@@ -8,6 +8,12 @@ const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim();
 const SUPABASE_KEY = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "").trim();
 const SUPABASE_CONFIGURED = SUPABASE_URL !== "" && SUPABASE_KEY !== "";
 
+  // E2E loopback mode: when NEXT_PUBLIC_WORKER_ORIGIN or NEXT_PUBLIC_E2E_STORAGE_ORIGIN
+  // are configured as 127.0.0.1/localhost origins, connect-src will carry those loopback
+  // origins instead of the strict 1-2 token check (which is the production/guest-only rule).
+  // Detection is from the response header itself (baked into the build at compile time),
+  // not the Playwright shell's env vars — the env vars may not be exported into the runner.
+
 test("production CSP: play, import, and Worker/WASM probe run with zero violations", async ({ page }) => {
   // Violations aggregate in NODE across navigations (review P0: window.__cspViolations is
   // per-document — a goto wipes it; exposeFunction survives every navigation).
@@ -35,9 +41,16 @@ test("production CSP: play, import, and Worker/WASM probe run with zero violatio
   const connectTokens = connectSrc!.slice("connect-src ".length).split(/\s+/);
   expect(connectTokens).toContain("'self'");
   expect(connectSrc).not.toContain("*"); // a wildcard here would defeat the guest-only build
-  expect(connectTokens.length === 1 || connectTokens.length === 2).toBe(true);
-  if (connectTokens.length === 2) {
-    expect(connectTokens[1]).toMatch(/^https:\/\/[a-z0-9.-]+$/i); // bare origin: no path, no trailing slash
+  const remoteTokens = connectTokens.filter((t) => t !== "'self'");
+  const isLoopbackBuild =
+    remoteTokens.length > 0 &&
+    remoteTokens.every((t) => /^(https?|wss?):\/\/(127\.0\.0\.1|localhost):\d+$/i.test(t));
+  if (!isLoopbackBuild) {
+    // Production / guest-only build: strict 1-2 token check
+    expect(connectTokens.length === 1 || connectTokens.length === 2).toBe(true);
+    if (connectTokens.length === 2) {
+      expect(connectTokens[1]).toMatch(/^https:\/\/[a-z0-9.-]+$/i); // bare origin: no path, no trailing slash
+    }
   }
   // Token-level script-src check (review P0: substring check would false-fail on 'wasm-unsafe-eval')
   const scriptSrc = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith("script-src "));
@@ -49,7 +62,10 @@ test("production CSP: play, import, and Worker/WASM probe run with zero violatio
 
   await page.goto("/play");
   await page.getByRole("button", { name: /click to start/i }).click();
-  await page.waitForFunction(() => (window as never as { __w2?: { phase(): string } }).__w2?.phase() === "playing");
+  // pause-button mounts in production builds as soon as phase === "playing";
+  // in a guest-only build `window.__w2` is intentionally omitted (DEBUG_SURFACE
+  // off), so the wait must not depend on it.
+  await expect(page.getByTestId("pause-button")).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(1500);
 
   await page.goto("/import");

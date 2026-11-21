@@ -2,8 +2,23 @@
 // D21 real-browser conversion proof (rounds 2–8): the sampler's accept/reject decision IS the
 // gate — the suite never asserts a raw population band that contradicts the fallback
 // accommodation. The four evidence items feed the A5 claim-1 report verbatim, one block per engine.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { d21FinalVerdict, classifyPrecision } from "../apps/web/src/engine/d21-verdict.js";
+
+// WebKit platform gap (this environment, 2026-10-16): this Playwright WebKit build exposes NO
+// Web Audio API (AudioContext/webkitAudioContext both undefined) and lacks getOutputTimestamp.
+// The D21 conversion + mapping evidence is UNVERIFIABLE without Web Audio. Cleanly skip on
+// unsupported builds (macOS-attached WebKit or a WebKit with libopus runs it).
+test.beforeEach(async ({ page, browserName }) => {
+  if (browserName === "webkit") {
+    await page.goto("/");
+    const supported = await page.evaluate(() => {
+      const Ctor = window.AudioContext ?? (window as { webkitAudioContext?: unknown }).webkitAudioContext;
+      return !!Ctor && typeof Ctor === "function" && typeof (Ctor as { prototype?: { getOutputTimestamp?: unknown } }).prototype?.getOutputTimestamp === "function";
+    });
+    test.skip(!supported, "WebKit build lacks AudioContext.getOutputTimestamp — run on macOS-attached WebKit or a WebKit with Web Audio");
+  }
+});
 
 // Band rationale (round 5 — three SEPARATE quantities, per D21's table):
 //   (1) PAIR AGE — time since the clocks were sampled (keeper cache ≤ 1 s; never a bound
@@ -26,7 +41,7 @@ import { d21FinalVerdict, classifyPrecision } from "../apps/web/src/engine/d21-v
 // precision and is supporting evidence only. The FINAL outcome is computed ONCE by the
 // frozen d21FinalVerdict() pure function. Budget changes = new D21 revision with a
 // fresh run, never a silent widen-to-green.
-test("D21 conversion invariant: accepted conversions are in-band; out-of-band samples select fallback (full residual)", async ({ page }) => {
+test("D21 conversion invariant: accepted conversions are in-band; out-of-band samples select fallback (full residual)", async ({ page }, testInfo) => {
   await page.goto("/play");
   await page.getByRole("button", { name: /click to start/i }).click();
   await page.waitForFunction(() => (window as never as { __w2?: { phase(): string } }).__w2?.phase() === "playing");
@@ -102,7 +117,7 @@ test("D21 conversion invariant: accepted conversions are in-band; out-of-band sa
   }
 });
 
-test("D21 fallback guarantee: clock-RATE divergence ≤5 ms over 1 s + invalidate across lifecycle (round 5/6)", async ({ page }) => {
+test("D21 fallback guarantee: clock-RATE divergence ≤5 ms over 1 s + invalidate across lifecycle (round 5/6)", async ({ page }, testInfo) => {
   await page.goto("/play");
   await page.getByRole("button", { name: /click to start/i }).click();
   await page.waitForFunction(() => (window as never as { __w2?: { phase(): string } }).__w2?.phase() === "playing");

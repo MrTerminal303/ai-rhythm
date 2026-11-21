@@ -42,7 +42,7 @@ export interface MatchResultProps {
   onLeave: () => void;
   /** M-03: the playfield wrapper to `inert` while this overlay is open (the
    *  Dialog's `inertHost`) — the room page passes its own playfield wrapper. */
-  inertHost?: HTMLElement;
+  inertHost?: HTMLElement | { readonly current: HTMLElement | null } | null;
 }
 
 export function MatchResult(p: MatchResultProps): ReactElement {

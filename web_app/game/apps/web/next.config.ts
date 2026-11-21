@@ -47,6 +47,34 @@ if (workerOriginRaw && workerOriginRaw.trim() !== "") {
   workerHttpOrigin = parsed.origin;
   workerWsOrigin = `${wsScheme}//${parsed.host}`;
 }
+// W5 F1 — the e2e storage stub origin joins connect-src ONLY when the e2e
+// build env sets NEXT_PUBLIC_E2E_STORAGE_ORIGIN. The prod CSP is unchanged:
+// a prod build never sets this var, so the origin is absent from connect-src.
+// The value is validated the same way as the worker origin: bare origin,
+// http(s) only. A malformed non-empty value throws at BUILD time.
+const storageOriginRaw = process.env.NEXT_PUBLIC_E2E_STORAGE_ORIGIN;
+let storageOrigin: string | null = null;
+if (storageOriginRaw && storageOriginRaw.trim() !== "") {
+  let parsed: URL;
+  try {
+    parsed = new URL(storageOriginRaw);
+  } catch {
+    throw new Error(
+      `NEXT_PUBLIC_E2E_STORAGE_ORIGIN must be a valid URL, got: ${storageOriginRaw}`,
+    );
+  }
+  if (parsed.origin !== storageOriginRaw) {
+    throw new Error(
+      `NEXT_PUBLIC_E2E_STORAGE_ORIGIN must be a bare origin, got: ${storageOriginRaw}`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `NEXT_PUBLIC_E2E_STORAGE_ORIGIN must be http(s), got: ${parsed.protocol}`,
+    );
+  }
+  storageOrigin = parsed.origin;
+}
 const csp = [
   "default-src 'self'",
   "img-src 'self' data: blob:",
@@ -65,6 +93,7 @@ const csp = [
     supabaseOrigin,
     workerHttpOrigin,
     workerWsOrigin,
+    storageOrigin,
   ]
     .filter(Boolean)
     .join(" "),
@@ -78,6 +107,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // W5 e2e handoff: allow an isolated build dir so the e2e build (.next) and a
+  // guest-only prod CSP build (.next-prod) can coexist without overwriting each
+  // other. Defaults to ".next" so existing single-build runs are unchanged.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   reactStrictMode: true,
   transpilePackages: ["@airhythm/shared", "@airhythm/chartgen"], // shared exports raw .ts — let Next compile it instead of failing at first build
   experimental: {

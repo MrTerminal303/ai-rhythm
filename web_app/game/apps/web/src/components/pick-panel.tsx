@@ -54,7 +54,7 @@ export interface PickPanelProps {
   /** M-03: the playfield wrapper to `inert` while this overlay is open (the
    *  Dialog's `inertHost`) — the room page passes its own `playSurfaceRef`
    *  wrapper, never the raw `<main>`. */
-  inertHost?: HTMLElement;
+  inertHost?: HTMLElement | { readonly current: HTMLElement | null } | null;
 }
 
 type Tab = "pool" | "upload-audio" | "upload-beatmap";
@@ -66,6 +66,14 @@ const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
 ];
 
 export function PickPanel(p: PickPanelProps) {
+  // W5 F3 modal-block fix: the room leaves PICKING when the pick commits (phase → PREPARING).
+  // The DO retains `pickerSlot` into PREPARING, so the page keeps this panel mounted; its Dialog
+  // is a full-viewport `absolute inset-0` overlay (M-03) that intercepts pointer events on the
+  // sibling `room-ready` button — Playwright's `locator.click` stalls with "intercepts pointer
+  // events". Once the room is past PICKING/PICKING_FINAL the pick surface is closed: the whole
+  // Dialog unmounts (not just the Pool tab), so the overlay is gone and `room-ready` is clickable.
+  // `phase` undefined (unit-test default) renders mounted — preserves the no-phase rows.
+  const phaseOpen = p.phase === undefined || p.phase === null || p.phase === "LOBBY" || p.phase === "PICKING" || p.phase === "PICKING_FINAL";
   const [tab, setTab] = useState<Tab>("pool");
   // W5 T11 fix round 1 — the Upload-beatmap tab's imported .osu text (the
   // `beatmapInline` the poolImport/uploadImport input variants carry).
@@ -82,10 +90,15 @@ export function PickPanel(p: PickPanelProps) {
 
   // -- watcher view -------------------------------------------------------
   if (!isPicker) {
+    // F3 — `open={phaseOpen}` (NOT an early `return null`): the Dialog must stay
+    // MOUNTED so its `useEffect` cleanup clears the M-03 `inert` attribute on
+    // `lobbySurfaceRef` when the room leaves PICKING. An early return would
+    // unmount the Dialog entirely and skip that cleanup, leaving the sibling
+    // `room-ready` inert — the non-picker's click would be blocked.
     return (
       // The watcher view is the SAME Dialog (M-03): the picker is a modal the
       // opponent drives, so the room behind is inert for this player too.
-      <Dialog open labelledBy="pick-watcher-title" data-testid="pick-panel" inertHost={p.inertHost}>
+      <Dialog open={phaseOpen} labelledBy="pick-watcher-title" data-testid="pick-panel" inertHost={p.inertHost}>
         <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
           <h2 id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
             Player is choosing…
@@ -147,7 +160,7 @@ export function PickPanel(p: PickPanelProps) {
     // W5 T17 (M-03/M-07) — the pick overlay is a Dialog: focus-in, the opaque
     // panel, and the rest of the room inert. Escape is NOT wired (the picker
     // has no Escape action — the deadline owns the exit).
-    <Dialog open labelledBy="pick-title" data-testid="pick-panel" inertHost={p.inertHost}>
+    <Dialog open={phaseOpen} labelledBy="pick-title" data-testid="pick-panel" inertHost={p.inertHost}>
     <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 340 }}>
       {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
       <h2 id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>

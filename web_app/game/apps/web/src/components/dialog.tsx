@@ -31,7 +31,7 @@
 // open→false render — `hostRef` survives the panel's detach because the Dialog
 // component itself never unmounts.
 
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 export const TOP_FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -53,10 +53,15 @@ export interface DialogProps {
   /** M-03: the element to `inert` while the dialog is open — the page's
    *  interactive surface (a SIBLING of the panel in the DOM, carrying the
    *  canvas/HUD/controls), never an ancestor of the panel and never the panel
-   *  itself. Every call site in this app passes it explicitly; a screen that
-   *  renders the Dialog as the page wrapper's only child may omit it and the
-   *  Dialog falls back to inerting the panel's PARENT. */
-  inertHost?: HTMLElement;
+   *  itself. Accepts a ref whose element is attached after first commit, so a
+   *  caller can pass `playSurfaceRef` and the effect reads `.current` post-commit
+   *  (an element captured at render is null on first paint and would wrongly
+   *  trigger the parent fallback). Every call site in this app passes it; a
+   *  screen that renders the Dialog as the page wrapper's only child may omit
+   *  it and the Dialog falls back to inerting the panel's PARENT. */
+  /** A ref whose element is attached after first commit (read in the effect,
+   *  post-commit), OR a directly-attached element. */
+  inertHost?: HTMLElement | { readonly current: HTMLElement | null } | null;
   children: ReactNode;
 }
 
@@ -73,6 +78,10 @@ export function Dialog(p: DialogProps): React.JSX.Element {
   // listener is keyed on `open` + `closeOnEscape` only, not on the callback.
   const onCloseRef = useRef(p.onClose);
   onCloseRef.current = p.onClose;
+  // The last element a render inerted (see the M-03 effect below): a render that
+  // fell back to the panel's parent must be cleared by the render that later
+  // names the correct sibling — otherwise the parent stays inert for good.
+  const lastInertTarget = useRef<HTMLElement | null>(null);
 
   // Focus in + restore: keyed on `open` (NOT on a re-render, which would steal
   // focus mid-interaction when the parent re-renders with the dialog open).
@@ -103,11 +112,37 @@ export function Dialog(p: DialogProps): React.JSX.Element {
   useEffect(() => {
     // The `inertHost` prop is the panel's SIBLING backdrop (see the header);
     // with no prop the panel's PARENT is the wrapper the page lives in.
+    //
+    // The fallback parent can be a transiently-wrong target: on the first
+    // render that mounts a panel under a shared wrapper (the play page's
+    // `<main>`), the caller's `inertHost` ref is not yet attached, so the
+    // fallback inerts the parent — which contains the panel's own subtree and
+    // makes the whole overlay non-interactive. The caller's next render
+    // (ref now attached) names the correct sibling, but an attribute the
+    // earlier render set on the parent is never cleared unless we remember
+    // it. Track the last target so a later render clears what a prior one
+    // set before moving to the new host.
     const host = p.open ? panelRef.current?.parentElement : hostRef.current;
-    const inertTarget = p.inertHost ?? host ?? null;
+    // Resolve the caller's host at effect time, not render time: a ref passed as
+    // `inertHost` is attached AFTER the first commit, so reading `.current` here
+    // (post-commit) yields the real sibling, whereas the render-time value was
+    // null and would have fallen back to the (wrong) parent.
+    const named =
+      p.inertHost === null ? null : p.inertHost != null && "current" in p.inertHost ? p.inertHost.current : p.inertHost;
+    const inertTarget = named ?? host ?? null;
+    if (lastInertTarget.current !== inertTarget) {
+      lastInertTarget.current?.removeAttribute("inert");
+      lastInertTarget.current = inertTarget;
+    }
     if (inertTarget === null) return;
     if (p.open) inertTarget.setAttribute("inert", "");
     else inertTarget.removeAttribute("inert");
+    return () => {
+      // Unmount: release any attribute this component left on a tree it owned.
+      const t = lastInertTarget.current;
+      if (t !== null && t.isConnected && t.hasAttribute("inert")) t.removeAttribute("inert");
+      lastInertTarget.current = null;
+    };
   }, [p.open, p.inertHost]);
 
   // The Tab trap + the per-screen Escape handler: keyed on `open` +

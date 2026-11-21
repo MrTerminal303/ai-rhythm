@@ -179,6 +179,11 @@ function SoloPlayPage() {
   const phaseMachineRef = useRef<PlayPhaseMachine | null>(null);
   if (phaseMachineRef.current === null) phaseMachineRef.current = new PlayPhaseMachine();
   const rendererRef = useRef<Renderer | null>(null);
+  // W5 T13 (A9) fix: the mount's async initPixiRenderer promise. The start click
+  // may fire before init resolves (the atlas load is opportunistic + the 5 s
+  // abort bound); startGame defers onto this promise instead of throwing on a
+  // null renderer.
+  const rendererReadyRef = useRef<Promise<import("../../engine/renderer-pixi.js").PixiRenderer> | null>(null);
   const chartRef = useRef<Beatmap | null>(null);
   const benchmarkRef = useRef(false);
   const perfRef = useRef<PerfMonitor | null>(null);
@@ -317,6 +322,8 @@ function SoloPlayPage() {
   const resumeGame = (): void => {
     // W3 T7 (A11): resume accepts BOTH "paused" (user pause) and "recovering" (device-change /
     // interruption recovery) — both render the resume overlay; data-testid distinguishes them.
+    // "context-lost" is a DETOUR (the audio clock never stopped) — resuming it goes straight
+    // to playing without re-starting the clock.
     if (phaseRef.current !== "paused" && phaseRef.current !== "recovering" && phaseRef.current !== "context-lost") return;
     const clock = clockRef.current;
     if (!clock) return;
@@ -324,12 +331,17 @@ function SoloPlayPage() {
     // A11: user-resume is dispatched BEFORE the 3-2-1 (recovery-paused → resyncing is legal
     // only from recovery-paused; it must NOT run from "paused" — user pause stays off-machine)
     const fromRecovery = phaseMachineRef.current!.current === "recovering";
+    const fromContextLost = phaseMachineRef.current!.current === "context-lost";
     if (fromRecovery) resyncRef.current!.dispatch("user-resume");
     setResuming(true);
     runCountdown(() => {
-      clock.start(at);
-      pairKeeperRef.current?.invalidate(); // D21 round 5 P0-1: after clock.start() (resume path)
-      pauseCtlRef.current?.clear();
+      // context-lost: the audio clock never stopped (A7/C4), so there is nothing to
+      // re-anchor — skip clock.start() and just return to playing.
+      if (!fromContextLost) {
+        clock.start(at);
+        pairKeeperRef.current?.invalidate(); // D21 round 5 P0-1: after clock.start() (resume path)
+        pauseCtlRef.current?.clear();
+      }
       setResuming(false);
       applyPhase("playing");
       if (fromRecovery) resyncRef.current!.dispatch("alignment-ok"); // resyncing → aligned
@@ -393,7 +405,7 @@ function SoloPlayPage() {
     // REF that startGame (the first click) guarantees is filled, since the B6 contract
     // is "webglReady before any click", not "constructor at mount".
     const rendererRefLocal: { current: Renderer | null } = { current: null };
-    void initPixiRenderer({
+    const rendererInit = initPixiRenderer({
       canvas,
       chart,
       presentation: {
@@ -415,7 +427,9 @@ function SoloPlayPage() {
         // atlas through its own Assets cache — no page-side re-fetch needed); the
         // audio clock never stopped (C4), so no re-anchor.
       },
-    }).then((r) => {
+    });
+    rendererReadyRef.current = rendererInit; // startGame defers onto this if the renderer is not ready
+    void rendererInit.then((r) => {
       rendererRefLocal.current = r;
       rendererRef.current = r; // the shared ref the rest of the page reads through
       canvas.dataset.webglReady = "true"; // the B6 e2e gate — set ONLY after init resolves
@@ -423,6 +437,8 @@ function SoloPlayPage() {
         // the __w2.atlas seam + appliedPresentation readback now come from the Pixi renderer
       }
     }).catch((err: unknown) => {
+      // Mark the canvas failed so e2e races ready/failed (fails in 20 s, not 3 min).
+      canvas.dataset.webglFailed = "true";
       if (err instanceof UnsupportedGraphicsError) {
         // T8: the probe said WebGL is unavailable — swap the canvas + playfield for the
         // <UnsupportedDevice/> alert (a11y role="alert", Back-to-library button).
@@ -717,9 +733,19 @@ function SoloPlayPage() {
       const buffer = await audioCtx.decodeAudioData(audioData); // "Preparing…" while decoding
       if (!mountedRef.current) return; // never schedule the countdown on a dead page
       const chart = chartRef.current;
-      const renderer = rendererRef.current;
       const perf = perfRef.current;
-      if (!chart || !renderer || !perf) throw new Error("play page not initialized");
+      if (!chart || !perf) throw new Error("play page not initialized");
+      // W5 T13 (A9): the mount's initPixiRenderer may still be settling (the
+      // atlas load is opportunistic; the 5 s abort bound delays the "full"
+      // tier). Defer the start onto the promise instead of throwing on a null
+      // renderer — a click that lands before init resolves now starts the run
+      // once the renderer is ready, not fail with "play page not initialized".
+      if (rendererRef.current === null) {
+        if (rendererReadyRef.current === null) throw new Error("play page not initialized");
+        await rendererReadyRef.current;
+      }
+      if (rendererRef.current === null) throw new Error("play page not initialized");
+      const renderer = rendererRef.current;
       // W3 T22 (B5): settings read ONCE here, at run start. Presentation opts are re-applied
       // to the mount-time renderer; volumes shape the audio graph built just below; and the
       // keybind map is resolved once and shared by judging, held-lane tracking and the
@@ -1047,7 +1073,7 @@ function SoloPlayPage() {
           resolves against `<main>` (its nearest positioned ancestor), not this
           wrapper. */}
       {!libraryError && phase === "completed" && (
-        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={playSurfaceRef.current ?? undefined}>
+        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={playSurfaceRef}>
           <h2
             id="results-title"
             data-testid="results-title"
@@ -1094,7 +1120,7 @@ function SoloPlayPage() {
         </Dialog>
       )}
       {!libraryError && phase === "context-lost" && (
-        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay" inertHost={playSurfaceRef.current ?? undefined}>
+        <Dialog open labelledBy="context-lost-message" data-testid="context-lost-overlay" inertHost={playSurfaceRef}>
           <h2
             id="context-lost-message"
             role="alert"
@@ -1124,7 +1150,7 @@ function SoloPlayPage() {
       {!libraryError && phase !== "playing" && phase !== "completed" && phase !== "context-lost" && (
         <Dialog
           open
-          inertHost={playSurfaceRef.current ?? undefined}
+          inertHost={playSurfaceRef}
           labelledBy={
             phase === "paused" ? "pause-title" : phase === "recovering" ? "recovering-title" : "start-title"
           }
@@ -1316,6 +1342,13 @@ function RoomPlayPage({ code }: { code: string }) {
       normalizeBackgroundRule(getSetting("backgroundRule")),
     );
     connRef.current = conn;
+    // W5 F3 — expose the room connection on window for e2e specs (the
+    // `sendViaStore` in w5-helpers.ts drives the visibility frame through
+    // the store's `visibility(episodeId, roundId, hidden)` method). Gated
+    // on NEXT_PUBLIC_E2E — the prod build never sets this.
+    if (process.env.NEXT_PUBLIC_E2E === "1") {
+      (window as unknown as { __roomStore?: unknown }).__roomStore = conn;
+    }
     return conn;
   });
   const roomRef = useRef(room);
@@ -1484,6 +1517,8 @@ function RoomPlayPage({ code }: { code: string }) {
       pendingRun = null;
       if (p !== null) p();
     }).catch((err: unknown) => {
+      // Mark the room canvas failed so e2e can race ready/failed.
+      canvas.dataset.webglFailed = "true";
       if (err instanceof UnsupportedGraphicsError) {
         console.error("[play] room WebGL unsupported — showing UnsupportedDevice", err.cause);
         setGraphicsUnsupported(true);
@@ -1953,7 +1988,7 @@ function RoomPlayPage({ code }: { code: string }) {
       </div>
       {matchResultFrame !== null && (
         <MatchResult
-          inertHost={playSurfaceRef.current ?? undefined}
+          inertHost={playSurfaceRef}
           matchId={matchResultFrame.matchId}
           format={matchResultFrame.format}
           winner={matchResultFrame.winner}
@@ -1976,7 +2011,7 @@ function RoomPlayPage({ code }: { code: string }) {
       )}
       {matchResultFrame === null && roundResult !== null && room.round !== null && (
         <RoundResult
-          inertHost={playSurfaceRef.current ?? undefined}
+          inertHost={playSurfaceRef}
           roundId={roundResult.roundId}
           winner={roundResult.winner}
           forfeitBy={roundResult.forfeitBy}

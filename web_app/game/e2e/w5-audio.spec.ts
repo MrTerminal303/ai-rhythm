@@ -42,8 +42,10 @@ import {
   mimeSpoofedAudioBytes,
   W5_ENABLED,
   sendViaStore,
+  waitForPlayingPhase,
   type CapturedFrame,
 } from "./w5-helpers";
+import { HOLD_HEAD_MS, HOLD_KEY } from "./w4-helpers";
 
 
 // The D41 dev-box ceiling is a PLAYING-phase ceiling, not an audio-ceiling,
@@ -55,10 +57,23 @@ const TOLERANCE_MS = 60_000;
 
 /** Send the picker's `pick` frame for the short pool through the room page's
  *  own PickPanel (the picker's `onPick` carries the untrusted input to the
- *  DO). */
-async function pickShort(page: Page): Promise<void> {
+ *  DO). The DO's `handlePick` resolves the untrusted input into the canonical
+ *  Selection + moves the room to PREPARING (the `pick` frame's commit). The
+ *  assertion is on the WIRE frame + the `selectionId` the DO minted, not the
+ *  phase (the room STAYS in PREPARING until the `client_ready` pair lands —
+ *  the dual-hash gate, not a PICKING re-pick). */
+async function pickShort(page: Page, track: { frames: CapturedFrame[] }, url: string): Promise<void> {
   await page.getByTestId("pick-tab-pool").click();
   await page.getByTestId("pick-pool-short").click();
+  await expect
+    .poll(
+      async () => {
+        const frames = track.frames.filter((f) => f.url === url && f.frame.type === "pick");
+        return frames.length > 0;
+      },
+      { timeout: 60_000, message: "the picker's `pick` frame never landed" },
+    )
+    .toBe(true);
 }
 
 /** Click Ready on both clients — the primary audio-unlock gesture: it creates
@@ -71,7 +86,18 @@ async function bothReady(pageA: Page, pageB: Page): Promise<void> {
 
 /** The room stays in PICKING for the same pick attempt after a verification
  *  failure. Asserts the DO's `state` still carries the same pick attempt +
- *  deadline (the picker re-submits; the deadline timer keeps counting). */
+ *  deadline (the picker re-submits; the deadline timer keeps counting).
+ *
+ *  P1-6 R26: the `audio_verify_error` frame is a RECOVERABLE rejection — the
+ *  room STAYS in PICKING for the SAME attempt (the picker re-submits after
+ *  the verify; the deadline timer keeps counting). The `pick` frame's commit
+ *  moves the room to PREPARING, but a verify failure REFUSES the pick + the
+ *  DO's `handlePick` leaves the room in PICKING (the `phase !== "PICKING" &&
+ *  phase !== "PICKING_FINAL"` guard at room-do.ts:2193 is the stale-select
+ *  refusal, NOT the verify path — the verify failure is the `audio_verify_error`
+ *  typed frame the DO sends on the upload-audio branch at room-do.ts:2236-2244,
+ *  which returns WITHOUT committing the Selection + the room stays in the
+ *  phase it was in, which is PICKING). */
 async function assertRoomStaysPicking(
   track: { frames: CapturedFrame[] },
   url: string,
@@ -130,21 +156,49 @@ test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag
       matchId: expect.any(String),
     });
 
-    // Choose the POOL short source on BOTH clients (the trusted pipeline:
-    // real sharedpool bytes, not hashes from nowhere).
-    await pickShort(pageA);
-    await pickShort(pageB);
+    // Only the active pickerSlot (slot 1 = pageA) renders the picker tabs;
+    // pageB renders the watcher view ("Player is choosing…").
+    await pickShort(pageA, trackA, urlA);
+
+    // Wait for both clients to receive the PREPARING state + selectionId so
+    // room-ready is enabled on both pages before clicking.
+    await waitMatchSeries(trackA, urlA, {
+      phase: "PREPARING",
+      pickDeadlineMs: null,
+      selectionId: expect.any(String),
+    });
+    await expect(pageA.getByTestId("room-ready")).toBeEnabled({ timeout: 30_000 });
+    await expect(pageB.getByTestId("room-ready")).toBeEnabled({ timeout: 30_000 });
 
     // Both Ready (the primary audio-unlock gesture) → the round activates:
     // the DO's `state` carries the match series.
     await bothReady(pageA, pageB);
+    // Wait for the DO to transition SYNC_START → PLAYING before waiting for
+    // the HOLD note — the audio clock must be running on both clients for
+    // `__w2.chartTimeMs()` to be meaningful.
+    await waitForPlayingPhase(pageA, pageB, trackA, urlA);
+
+    // Wait for both pages to reach /play?room= and play the hold target on
+    // pageA so the DO emits judge_ack and increments p1's authoritative score.
+    await pageA.waitForFunction(
+      (targetMs: number) => {
+        const w = (window as unknown as { __w2?: { chartTimeMs(): number } }).__w2;
+        try {
+          return w !== undefined && w.chartTimeMs() >= targetMs - 30;
+        } catch {
+          return false;
+        }
+      },
+      HOLD_HEAD_MS,
+      { timeout: 60_000, polling: 15 },
+    );
+    await pageA.keyboard.down(HOLD_KEY);
+    await pageA.waitForTimeout(1000);
+    await pageA.keyboard.up(HOLD_KEY);
     await expect
       .poll(
-        async () => {
-          const snap = matchSeries(trackB, urlA);
-          return snap?.phase === "SYNC_START";
-        },
-        { timeout: 60_000, message: "the round did not activate after both Ready" },
+        () => trackA.frames.some((f) => f.url === urlA && f.frame.type === "judge_ack"),
+        { timeout: 15_000, message: "A received no judge_ack frames after holding" },
       )
       .toBe(true);
 
@@ -251,6 +305,24 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
       .toBeGreaterThan(0);
     // Now drive the DO with a wrong claimedSha256. The `uploadId` is the client's
     // own (from the `upload_intent` frame), so read it off the tracked frames.
+    // The frame arrives asynchronously; poll with a 15s timeout so a slow
+    // DO (the miniflare NonceDO SQL storage is unavailable locally, so the
+    // audio route's nonce check fails and the DO retries) doesn't race the
+    // spec's one-shot read.
+    await expect
+      .poll(
+        () =>
+          (
+            trackA.frames.find(
+              (f) => f.url === urlA && f.frame.type === "upload_intent",
+            ) as { frame?: { uploadId?: string } } | undefined
+          )?.frame?.uploadId,
+        {
+          timeout: 15_000,
+          message: "no upload_intent frame with uploadId arrived in 15s",
+        },
+      )
+      .toBeTruthy();
     const uploadIntent = trackA.frames.find(
       (f) => f.url === urlA && f.frame.type === "upload_intent",
     ) as { frame?: { uploadId?: string } };
@@ -263,13 +335,22 @@ test("w5-audio: verification FAILURE — room stays in PICKING for the same roun
       claimedSha256: wrongSha,
       metadata: { codec: "webm-audio", durationMs: 30_000, sampleRate: 44100, channels: 2 },
     });
+    // The verify step must reject the mismatched claim — assert the DO's
+    // `audio_verify_error` frame names the cause: the route's "hash mismatch"
+    // reason (the claimed sha does not match the stored bytes), NOT a
+    // transport/missing-object failure. This pins the failure to the
+    // verification gate itself so the row cannot pass on a `server_error`
+    // with a bare "verify HTTP <n>" (object absent / structural reject).
     await expect
       .poll(
         async () =>
-          trackA.frames.filter(
-            (f) => f.url === urlA && f.frame.type === "audio_verify_error",
-          ).length > 0,
-        { timeout: 60_000, message: "no audio_verify_error frame arrived for the wrong-hash audio_acked" },
+          trackA.frames.some(
+            (f) =>
+              f.url === urlA &&
+              f.frame.type === "audio_verify_error" &&
+              String((f.frame as { message?: unknown }).message ?? "").includes("hash mismatch"),
+          ),
+        { timeout: 60_000, message: "no audio_verify_error frame named the hash-mismatch cause for the wrong-hash audio_acked" },
       )
       .toBe(true);
     // The room stays in PICKING for the same pick attempt (the deadline timer

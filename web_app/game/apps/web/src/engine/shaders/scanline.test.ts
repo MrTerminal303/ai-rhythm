@@ -17,9 +17,8 @@ describe("scanline fragment shader", () => {
     expect(SCANLINE_FRAGMENT).toContain("texture(uTexture, vTextureCoord)");
   });
 
-  it("reads the built-in varyings vTextureCoord + vColor (default vertex shader)", () => {
+  it("reads the built-in varying vTextureCoord (default vertex shader)", () => {
     expect(SCANLINE_FRAGMENT).toContain("in vec2 vTextureCoord;");
-    expect(SCANLINE_FRAGMENT).toContain("in vec4 vColor;");
   });
 
   it("is driven by uTime (song-domain ms, caller-supplied) — no gl_FragCoord time hack", () => {

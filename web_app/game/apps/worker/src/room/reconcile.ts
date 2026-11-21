@@ -99,7 +99,9 @@ export function reconcileOverdue(
 } {
   let out: ReturnType<typeof processDueEvents> = { effects: [], processed: [], failed: [], deletionPending: [] };
   storage.transactionSync(() => {
-    out = processDueEvents(db, now, apply);
+    // workerd forbids SAVEPOINT/BEGIN inside transactionSync; pass an outer
+    // savepoint id so processDueEvents skips its inner SAVEPOINT pair.
+    out = processDueEvents(db, now, apply, "outer_reconcile");
   });
   rearmFromDueEvents(storage, room, db); // the post-commit re-arm (nextDueMs is the SOLE alarm input)
   return out;

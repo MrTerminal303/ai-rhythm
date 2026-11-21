@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:all": "pnpm -r test && pnpm --filter @airhythm/web exec playwright test",
     "check:assets": "node scripts/check-assets.mjs",
     "build:atlas": "pnpm --filter @airhythm/assets run atlas"
   },

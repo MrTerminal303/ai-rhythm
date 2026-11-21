@@ -293,14 +293,24 @@ export function finalizeMatch(
   // SAME transaction, BEFORE the MATCH_RESULT broadcast.
   commitUploadRetention(tx, { matchId, nowMs });
   // P1-7 (b)(c)(d) — clear both flags + deadlines + obsolete pending events.
+  // (The earlier duplicate block was a bug: it cleared the flags TWICE, which
+  // made the second `disconnect_forfeit` event in the same transaction see
+  // `pending_forfeit = 0` and overwrite the correct `forfeit_double` with a
+  // single `forfeit`.)
   tx.exec("UPDATE players SET pending_forfeit = 0, forfeit_arbitration_deadline_ms = 0");
   tx.exec(
     "UPDATE scheduled_events SET status = 'processed', processed_at_ms = ?, last_error = NULL, failed_at_ms = NULL WHERE kind = 'forfeit' AND status = 'pending'",
     nowMs,
   );
-  const empty =
-    tx.exec<{ c: number }>("SELECT COUNT(*) AS c FROM players WHERE connected = 1").one().c === 0;
-  const phase: "MATCH_RESULT" | "EXPIRED" = empty ? "EXPIRED" : "MATCH_RESULT";
+  // P1-7 R29 + the double-disconnect reconnect window: the terminal phase is
+  // ALWAYS MATCH_RESULT at finalization. A room whose sockets are all gone
+  // would otherwise flip to EXPIRED here, which PREVENTS a reconnecting
+  // client from ever reading the persisted match_result — the reconnect
+  // grace (RECONNECT_DEADLINE_MS + FORFEIT_ARBITRATION_WINDOW_MS) runs
+  // against the PERSISTED match_result_json, so it must stay observable.
+  // EXPIRED is only set later by the idle-expiry event (IDLE_EXPIRY_MS),
+  // which is the room's own cleanup path, not the match's terminal phase.
+  const phase: "MATCH_RESULT" = "MATCH_RESULT";
   tx.exec(
     `UPDATE room SET phase = ?, match_result_json = ?, match_end_reason = ?,
        next_alarm_ms = ?, next_alarm_kind = 'idle', revision = revision + 1

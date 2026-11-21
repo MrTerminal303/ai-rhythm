@@ -83,7 +83,7 @@ async function convergeClock(
   wsUrl: string,
 ): Promise<{ offset: number; rtt: number; samples: number; medianOffset: number }> {
   return page.evaluate(
-    async ({ wsUrl }) => {
+    async ({ wsUrl, pingSamples }) => {
       const token = sessionStorage.getItem("airhythm.resumeToken") ?? null;
       const ws = new WebSocket(wsUrl);
       await new Promise<void>((resolve, reject) => {
@@ -114,11 +114,11 @@ async function convergeClock(
           }
           if (m.type === "pong" && typeof m.t === "number" && typeof m.serverTimeMs === "number") {
             recs.push({ t0: m.t, serverTimeMs: m.serverTimeMs, t3: performance.now() });
-            if (recs.length === CLOCK_PING_SAMPLES) resolve();
+            if (recs.length === pingSamples) resolve();
           }
         };
       });
-      for (let i = 0; i < CLOCK_PING_SAMPLES; i++) {
+      for (let i = 0; i < pingSamples; i++) {
         ws.send(JSON.stringify({ type: "ping", t: performance.now() }));
       }
       await done;
@@ -151,7 +151,7 @@ async function convergeClock(
       const minRtt = withRtt[0]!.rtt;
       return { offset: spreadMs, rtt: minRtt, samples: recs.length, medianOffset: med.off };
     },
-    { wsUrl },
+    { wsUrl, pingSamples: CLOCK_PING_SAMPLES },
   );
 }
 

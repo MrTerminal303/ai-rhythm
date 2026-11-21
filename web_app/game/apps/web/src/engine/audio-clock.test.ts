@@ -152,13 +152,23 @@ describe("AudioClock", () => {
   // front of the chart (sourceStartCtxTime stays `when`, buffer offset stays 0) so the early
   // targets keep their chart times and a late start degrades to "the song restarts now" rather
   // than pre-sweeping a hold's head/tail.
-  it("startAtCtxTime clamps a past projected start to currentTime, replaying from the front (no throw)", () => {
+  it("startAtCtxTime clamps a past projected start to currentTime, advancing the offset by the late gap (no throw)", () => {
     const { ctx, calls, keeper } = makeCtx();
     const c = new AudioClock(ctx, keeper, () => 0);
     c.load({}, asAudioOffsetMs(0));
     expect(() => c.startAtCtxTime(-0.6)).not.toThrow();
-    expect(calls).toEqual([{ when: 100, offset: 0 }]); // currentTime (100), not −0.6
-    ctx.currentTime = 101; // 1 s of the replayed song
+    // lateMs = (currentTime − when) × 1000 = (100 − (−0.6)) × 1000 = 100.6 s;
+    // the buffer offset advances by the late gap so the chart position stays
+    // correct (the W4 "replay-from-front" offset: 0 was superseded — a pre-clamp
+    // `when` in the past would make the chart time jump by the clamp gap at the
+    // first read; advancing the offset keeps the chart time stable across the
+    // clamp boundary).
+    expect(calls).toEqual([{ when: 100, offset: 100.6 }]); // currentTime (100), offset 100.6 s into the buffer
+    ctx.currentTime = 101; // 1 s of the song since the clamped start
+    // chartTimeMs = audioSourceOffsetMs + (currentTime − sourceStartCtxTime)×1000
+    //             = 0 + (101 − 100)×1000 = 1000 ms — the song position is 1 s in,
+    //               regardless of the 100.6 s buffer offset (the offset is a
+    //               catch-up, not a chart advance).
     expect(c.chartTimeMs()).toBe(1000);
   });
 });

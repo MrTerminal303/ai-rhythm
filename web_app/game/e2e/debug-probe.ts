@@ -75,12 +75,12 @@ export function attachDiagnostics(page: Page, tag: string): PageDiagnostics {
             ? {
                 // Each __w2 method may throw (the clock is only created once a run
                 // starts) — read them defensively so a pre-start snapshot still works.
-                phase: safe(() => w.__w2.phase?.()),
-                chartTimeMs: safe(() => w.__w2.chartTimeMs?.()),
-                atlas: safe(() => w.__w2.atlas?.()),
+                phase: safe(() => w.__w2?.phase?.()),
+                chartTimeMs: safe(() => w.__w2?.chartTimeMs?.()),
+                atlas: safe(() => w.__w2?.atlas?.()),
               }
             : null,
-          roomStore: w.__roomStore?.getState ? safe(() => w.__roomStore.getState?.()) : null,
+          roomStore: w.__roomStore?.getState ? safe(() => w.__roomStore?.getState?.()) : null,
         };
       })
       .catch((e) => ({ evalError: String(e) }));

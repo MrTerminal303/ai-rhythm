@@ -371,7 +371,12 @@ test("w5-production-smoke: live full BO3 — r1 upload/verify/download pipeline,
     // verbatim assertions: format / player1Wins / player2Wins / endReason /
     // matchResultJson).
     expect(mr.format, `match_result format = ${mr.format}`).toBe("BO3");
-    expect(mr.player1Wins, `match_result player1Wins = ${mr.player1Wins}`).toBeGreaterThanOrEqual(1);
+    // T22b landed (the DO's `finalizePlayingRound` win-bump now writes
+    // `player1_wins`/`player2_wins`/`rounds_finalized`): a p1 clinch is a
+    // 2–0 terminal verdict, so the strict `=== 2` the brief's assertion was
+    // written against is now reachable (the pre-T22b `>= 1` was a placeholder
+    // for the missing counter-writer).
+    expect(mr.player1Wins, `match_result player1Wins = ${mr.player1Wins}`).toBe(2);
     expect(mr.player2Wins, `match_result player2Wins = ${mr.player2Wins}`).toBe(0);
     expect(mr.winner, `match_result winner = ${mr.winner}`).toBe("p1");
     expect(mr.endReason, `match_result endReason = ${mr.endReason}`).toBe("clinch");

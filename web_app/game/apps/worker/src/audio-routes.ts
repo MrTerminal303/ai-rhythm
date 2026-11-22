@@ -40,6 +40,17 @@ export interface AudioRouteDeps {
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
+/** The Supabase `path` arg = the object path WITHIN the bucket (NOT including
+ *  the bucket name). The `audioObjectKey` shape (§2.3 step 1) is
+ *  `temp-audio/<roomId>/<matchId>/<roundId>/<uploadId>/audio.<ext>` — the
+ *  first segment is the bucket. The Supabase REST sign/GET/PUT URLs already
+ *  add the bucket (`/object/sign/{bucket}/{path}`), so passing the full
+ *  objectKey doubles the bucket → 400. Strip the `<bucket>/` prefix. */
+export function storagePath(bucket: string, objectKey: string): string {
+  const prefix = `${bucket}/`;
+  return objectKey.startsWith(prefix) ? objectKey.slice(prefix.length) : objectKey;
+}
+
 interface VerifiedBody {
   uploadId: string;
   roomId: string;
@@ -187,7 +198,7 @@ export async function handleAudioRoutes(
   // local e2e stub points it at 127.0.0.1:8795; prod keeps the default).
   const sb = { sbSecret: env.SUPABASE_STORAGE_SECRET, bucket: env.SUPABASE_BUCKET, storageBase: env.SUPABASE_STORAGE_BASE };
   if (path === "/audio/upload-url") {
-    const { signedUrl } = await createSignedUploadUrl({ ...sb, path: body.objectKey });
+    const { signedUrl } = await createSignedUploadUrl({ ...sb, path: storagePath(sb.bucket, body.objectKey) });
     return json({
       uploadId: body.uploadId,
       signedUrl,
@@ -196,7 +207,7 @@ export async function handleAudioRoutes(
     }, 200);
   }
   if (path === "/audio/download-url") {
-    const { signedUrl } = await createSignedDownloadUrl({ ...sb, path: body.objectKey });
+    const { signedUrl } = await createSignedDownloadUrl({ ...sb, path: storagePath(sb.bucket, body.objectKey) });
     return json({ signedUrl, expiresAtMs: deps.nowMs() + 30 * 60 * 1000 }, 200);
   }
   // /audio/verify — P1-4 R21 + P1-5 R19: read the object, re-hash,
@@ -206,7 +217,7 @@ export async function handleAudioRoutes(
   // the orphaning, never this route).
   let bytes: Uint8Array;
   try {
-    bytes = await getObjectBytes({ ...sb, path: body.objectKey });
+    bytes = await getObjectBytes({ ...sb, path: storagePath(sb.bucket, body.objectKey) });
   } catch (err) {
     const status = (err as { status?: number }).status;
     if (status === 404) return json({ error: "object absent" }, 409);

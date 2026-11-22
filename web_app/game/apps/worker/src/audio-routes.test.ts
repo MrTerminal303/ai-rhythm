@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { InMemoryNonceStore } from "./nonce-store.js";
-import { handleAudioRoutes, type AudioRouteEnv } from "./audio-routes.js";
+import { handleAudioRoutes, storagePath, type AudioRouteEnv } from "./audio-routes.js";
 import { deriveRoomHmacKey, signRequest, sha256HexBytes } from "./audio-hmac.js";
 
 const master = "test-master-secret";
@@ -317,5 +317,37 @@ describe("handleAudioRoutes — the security boundary", () => {
     const res = await handleAudioRoutes(req, env(), deps);
     expect(res!.status).toBe(400);
     s.oversized = false;
+  });
+
+  it("upload-url signs WITHOUT the doubled bucket (the T22c storagePath fix)", async () => {
+    const { deps } = makeDeps();
+    const s = storageState();
+    const req = await signedRequest({ path: "/audio/upload-url", roomId: "ROOM_A", body: validVerifyBody("ROOM_A") });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(200);
+    expect(s.calls).toEqual(["upload"]);
+    const uploadSpy = storage.createSignedUploadUrl as unknown as ReturnType<typeof vi.fn>;
+    const [call] = uploadSpy.mock.calls;
+    // The `path` arg is the object path WITHIN the bucket — the
+    // `temp-audio/` prefix is stripped, never doubled.
+    expect((call as { path: string }[])[0]!.path).toBe("ROOM_A/m/r/u1/audio.mp3");
+    // The route reply still carries the FULL objectKey (the §2.3 shape
+    // of record — only the Supabase `path` arg changes).
+    const body = JSON.parse((await res!.text()) as string) as Record<string, unknown>;
+    expect(body.objectKey).toBe("temp-audio/ROOM_A/m/r/u1/audio.mp3");
+  });
+});
+
+describe("storagePath — the bucket-prefix strip (T22c)", () => {
+  it("strips the `<bucket>/` prefix from a full objectKey", () => {
+    expect(storagePath("temp-audio", "temp-audio/R/m/r/u1/audio.mp3")).toBe("R/m/r/u1/audio.mp3");
+  });
+
+  it("is unchanged for a key that already lacks the bucket (idempotent)", () => {
+    expect(storagePath("temp-audio", "R/m/r/u1/audio.mp3")).toBe("R/m/r/u1/audio.mp3");
+  });
+
+  it("strips any matching bucket name", () => {
+    expect(storagePath("other-bucket", "other-bucket/x/y/z")).toBe("x/y/z");
   });
 });

@@ -58,11 +58,14 @@ afterEach(() => {
 describe("createSignedUploadUrl / createSignedDownloadUrl", () => {
   it("POSTs to /object/sign with the apikey header + expiresIn; upsert:false on upload", async () => {
     const calls = stubJson("https://signed/put");
-    const { signedUrl } = await createSignedUploadUrl({ ...common, path: "temp-audio/ROOM/m/r/u1/audio.mp3" });
+    // The `path` arg is the object path WITHIN the bucket (the T22c fix
+    // strips the `<bucket>/` prefix at the call sites in audio-routes.ts);
+    // the bucket appears exactly ONCE in the URL — never doubled.
+    const { signedUrl } = await createSignedUploadUrl({ ...common, path: "ROOM/m/r/u1/audio.mp3" });
     expect(signedUrl).toBe("https://signed/put");
     const [call] = calls;
     expect(call!.url).toBe(
-      "https://airhythm.supabase.co/storage/v1/object/sign/temp-audio/temp-audio%2FROOM%2Fm%2Fr%2Fu1%2Faudio.mp3",
+      "https://airhythm.supabase.co/storage/v1/object/sign/temp-audio/ROOM%2Fm%2Fr%2Fu1%2Faudio.mp3",
     );
     expect(call!.method).toBe("POST");
     expect(call!.headers!.apikey).toBe(SECRET);

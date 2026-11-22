@@ -66,3 +66,7 @@ web_app/game/docs/**
 web_app/game/apps/web/w4-helpers-diag.log
 web_app/game/apps/web/w4-round-diag.log
 
+# Machine-local: the CodeGraph index dir (the SDD/codegraph index) is
+# never committed; the root .gitignore keeps it ignored.
+.codegraph/*
+

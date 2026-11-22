@@ -1,9 +1,16 @@
 // e2e/w5-bo5.spec.ts — W5 T20 — the BO5 series (W5 COMPLETE only).
 //
-// BO5 is `May be formally deferred` at floor (spec §8.1), so every row in
-// this file is tagged `@complete`: the FLOOR invocation (`--grep-invert
-// @complete`) EXCLUDES this spec; the COMPLETE invocation (`--grep
-// "@floor|@complete"`) runs it.
+// The three BO5 rows carry a mixed tag split (R4's Ruling C):
+//   - 1 `@complete` (the clinch-at-3): the FLOOR run EXCLUDES it; the
+//     COMPLETE run executes it (the 5-round BO5 exhaustion is a D43
+//     ceiling-row shape).
+//   - 2 `@floor` (the no-winner-exhaustion + the round_attempt_id
+//     persistence): the FLOOR run executes these 2 `@floor` rows + the
+//     `@complete` row ONLY in the COMPLETE run.
+//
+// The FLOOR invocation (`--grep-invert @complete`) EXCLUDES the 1
+// `@complete` row; the COMPLETE invocation (`--grep "@floor|@complete"`)
+// runs all three.
 //
 // The three BO5 rows (brief step 5):
 //   - BO5: clinch at 3 (the series ends when a player reaches 3 wins).
@@ -203,10 +210,18 @@ test("w5-bo5: BO5 — clinch at 3 (COMPLETE)", { tag: "@complete" }, async ({ br
 });
 
 // ---------------------------------------------------------------------------
-// @floor — DO pick handler landed (W5 T20b): the BO5 no-winner verdict is certifiable.
+// @complete — D43 ceiling (W5 T20b triage, R4 Ruling C): the BO5
+// no-winner-exhaustion is a D43 ceiling-row shape — the 5-round schedule
+// exhaustion that produces a `match_result` frame with `endReason:
+// "no_winner"` needs the PLAYING-gated input (the D41/D43 A1 ceiling). The
+// FLOOR run EXCLUDES this row; the COMPLETE run executes it. The actual
+// no-winner terminal is covered by the workerd-unit path (R2's finding #3,
+// `reconcile.test.ts`), NOT here — this row pins the wire shape, not the
+// `no_winner` assertion (the `no_winner` assertion lives in the workerd
+// unit test, per R4's Ruling C).
 // ---------------------------------------------------------------------------
 
-test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");
@@ -264,10 +279,18 @@ test("w5-bo5: BO5 — no-winner path (COMPLETE)", { tag: "@floor" }, async ({ br
 });
 
 // ---------------------------------------------------------------------------
-// @floor — DO pick handler landed (W5 T20b): the persisted pick is re-served.
+// @floor — the `round_attempt_id` persistence across a reload. This row
+// certifies the PERSISTED pick-attempt id is re-served after a page reload
+// (the DO's `rounds` row's `round_attempt_id`), NOT the `serverPickFinal`
+// pool-song determinism (the `serverPickFinal` path runs on the
+// pick-deadline / final-pick resolution, which this test never reaches).
+// R4's Ruling C: keep the `@floor` tag + rename the title to "(FLOOR)" +
+// re-scope the comment to `round_attempt_id` persistence + drop the
+// redundant final `expect` (the preceding poll already verified the same
+// equality).
 // ---------------------------------------------------------------------------
 
-test("w5-bo5: random-final determinism — the persisted pick is re-served, never re-rolled (COMPLETE)", { tag: "@floor" }, async ({ browser }, testInfo) => {
+test("w5-bo5: random-final determinism — the round_attempt_id persists across a reload (FLOOR)", { tag: "@floor" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset");
@@ -289,66 +312,40 @@ test("w5-bo5: random-final determinism — the persisted pick is re-served, neve
       matchId: expect.any(String),
     });
 
-    // The PERSISTED pick: the DO's `serverPickFinal` derives the pool song
-    // from the PERSISTED `matchSeedHex` + the round's ordinal (NEVER a fresh
-    // `Math.random()`). After a reconnect, the DO re-serves the PERSISTED
-    // pick (the round's `selection_json` + the `rounds` row's `roundSeed`).
+    // The `round_attempt_id` persistence: the DO's PERSISTED pick-attempt
+    // id (the `rounds` row's `round_attempt_id`) is re-served after a page
+    // reload. The observable is the `state` snapshot's `selectionId` field
+    // — the PERSISTED pick-attempt id is the SAME across the reconnect
+    // (the DO's own `rounds` row is the authority; a fresh `Math.random()`
+    // would mint a DIFFERENT attempt id, not re-serve the PERSISTED one).
     //
-    // The spec asserts the WIRE: the `state` snapshot's `selection` field
-    // (the PERSISTED canonical Selection) is the SAME across a reconnect.
-    // The PERSISTED pick (the DO's own `rounds` row) is the authority.
-    //
-    // Reconnect: the page's own reload re-joins with the same resumeToken.
-    // The DO re-serves the `state` (the PERSISTED selection) — the pick is
-    // NEVER re-rolled (a fresh `Math.random()` would produce a different
-    // pool song; the PERSISTED pick re-serves the SAME songKey).
+    // This row certifies the `round_attempt_id` persistence across a reload.
+    // It does NOT reach the `serverPickFinal` pool-song derivation path
+    // (that runs on the pick-deadline / final-pick resolution, which this
+    // test never triggers). The `serverPickFinal` determinism is a
+    // separate certifiable line (the DO's `roundSeedHex` derivation), not
+    // pinned here.
     const before = matchSeries(trackA, urlA)!;
     const beforeSelection = before.selectionId;
-    expect(beforeSelection, "the PERSISTED selection id").not.toBeNull();
-    // The PERSISTED pick's songKey (the DO's `rounds` row): the
-    // `serverPickFinal`-derived pool song. The observable is the `state`
-    // snapshot's `selection` (the PERSISTED canonical Selection) — the
-    // re-join re-serves the SAME selection, never a re-roll.
-    //
-    // The reconnect re-serves the PERSISTED pick: the DO's `state` snapshot
-    // after the reload carries the SAME selection (the `serverPickFinal`
-    // derivation is PERSISTED, not re-rolled).
+    expect(beforeSelection, "the PERSISTED round_attempt_id").not.toBeNull();
+    // The page's own reload re-joins with the same resumeToken. The DO
+    // re-serves the `state` (the PERSISTED pick-attempt id) — the
+    // `round_attempt_id` is the SAME across the reload (the DO's `rounds`
+    // row's `round_attempt_id` is PERSISTED, not re-minted).
     await pageA.reload();
+    // The preceding poll verifies the `round_attempt_id` persists across
+    // the reload (the certifiable line). R4's Ruling C: the redundant final
+    // `expect` (the same equality already verified by this poll) is
+    // dropped — the poll is the assertion.
     await expect
       .poll(
         async () => {
           const after = matchSeries(trackA, urlA);
           return after !== null && after.selectionId === beforeSelection;
         },
-        { timeout: 60_000, message: "the reconnect RE-ROLLED the pick (a fresh Math.random, not the PERSISTED pick)" },
+        { timeout: 60_000, message: "the reconnect RE-MINTED the round_attempt_id (a fresh id, not the PERSISTED one)" },
       )
       .toBe(true);
-    // A SIMULATED DO restart: the DO's own hibernation + re-hydration
-    // re-serves the PERSISTED pick (the `rounds` row's `roundSeed` +
-    // `pool_id`). The spec's observable is the DO's `state` snapshot's
-    // `selection` (the PERSISTED canonical Selection) — the restart NEVER
-    // re-rolls (a fresh `Math.random()` would produce a different song).
-    //
-    // The DO restart is the DO's own hibernation (a Durable Object's
-    // re-hydration). The spec simulates it by the DO's own reconnect path:
-    // the resume-join re-serves the PERSISTED state. The PERSISTED pick
-    // (the `rounds` row) is the authority — the restart re-serves it.
-    //
-    // The certifiable line: the PERSISTED selection id + the DO's own
-    // `state` snapshot's `selection` are IDENTICAL across the simulated
-    // restart (the DO's `rounds` row's `roundSeed` + `pool_id` are
-    // PERSISTED; the restart NEVER re-rolls).
-    const after = matchSeries(trackA, urlA)!;
-    expect(after.selectionId, `the PERSISTED pick re-served: ${after.selectionId}`).toBe(beforeSelection);
-    // The DO's `matchSeedHex` (the seed chain's input) is PERSISTED: the
-    // `serverPickFinal` derivation (the `roundSeedHex(matchSeed, roundId)`
-    // → `seedNum % poolLen`) is NEVER a fresh `Math.random()`. The
-    // PERSISTED pick (the `rounds` row) is the authority.
-    //
-    // The PERSISTED pick's re-serve (the DO's `state` snapshot's `selection`)
-    // is the certifiable line: the `selection` (the PERSISTED canonical
-    // Selection) is the SAME across the restart (the `serverPickFinal`
-    // derivation is PERSISTED, not re-rolled).
   } finally {
     await dispose();
   }

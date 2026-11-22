@@ -78,7 +78,7 @@ type MatchSeries = ReturnType<typeof matchSeries>;
 // leave-lobby nav → round-2 picker (SYNC_START activation). Needs a real
 // GPU / the D8 hardware PC; under SwiftShader the audio clock is unstartable,
 // the round never activates — the D41/D43 A1 ceiling.
-test("w5-match: BO3 match shape — create → join → format → picker → pick-deadline renders (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-match: BO3 match shape — create → join → format → picker → pick-deadline renders (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

@@ -71,7 +71,7 @@ type MatchSeries = ReturnType<typeof matchSeries>;
 // bundle to carry a checkpoint). Needs a real GPU / the D8 hardware PC;
 // under SwiftShader the audio clock is unstartable, the round never
 // activates — the D41/D43 A1 ceiling.
-test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — restore frame + checkpoint shape (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -176,7 +176,7 @@ test("w5-reconnect: refresh-mid-PLAYING re-anchors at the ROUND position — res
 // 30 s forfeit window to be in effect). Needs a real GPU / the D8 hardware
 // PC; under SwiftShader the audio clock is unstartable, the round never
 // activates — the D41/D43 A1 ceiling.
-test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-reconnect: socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

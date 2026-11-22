@@ -133,7 +133,7 @@ async function assertRoomStaysPicking(
 // hardware PC; under SwiftShader the audio clock is unstartable, the round
 // never activates — the D41/D43 A1 ceiling. The trusted pipeline drives
 // bothReady → SYNC_START → PLAYING, which is unstartable on this box.
-test("w5-audio: trusted pipeline — choose_with_expected_inputs (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-audio: trusted pipeline — choose_with_expected_inputs (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

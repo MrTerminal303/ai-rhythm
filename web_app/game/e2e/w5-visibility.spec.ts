@@ -85,7 +85,7 @@ function newEpisode(): string {
 // forfeit window to be in effect). Needs a real GPU / the D8 hardware PC;
 // under SwiftShader the audio clock is unstartable, the round never
 // activates — the D41/D43 A1 ceiling.
-test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline arms; return inside 20 s cancels it (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline arms; return inside 20 s cancels it (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");
@@ -178,7 +178,7 @@ test("w5-visibility: backgrounded tab sends visibility{hidden:true} — deadline
 // forfeit to fire). Needs a real GPU / the D8 hardware PC; under
 // SwiftShader the audio clock is unstartable, the round never activates —
 // the D41/D43 A1 ceiling.
-test("w5-visibility: past 20 s the round is forfeited by the hidden player (server-stamped) (FLOOR)", { tag: "@complete" }, async ({ browser }, testInfo) => {
+test("w5-visibility: past 20 s the round is forfeited by the hidden player (server-stamped) (COMPLETE)", { tag: "@complete" }, async ({ browser }, testInfo) => {
   test.setTimeout(MATCH_TIMEOUT_MS);
   if (!W5_ENABLED) {
     testInfo.skip(true, "NEXT_PUBLIC_WORKER_ORIGIN unset — no Worker origin in this build");

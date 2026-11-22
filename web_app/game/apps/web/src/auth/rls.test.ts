@@ -65,7 +65,14 @@ describe.skipIf(!ENABLED)("RLS + grants against a real Supabase project", () => 
 
   /** sign up a throwaway user through the public auth endpoint and return its access token */
   async function signUpUser(tag: string): Promise<{ token: string; id: string }> {
-    const email = `rls-${tag}-${Date.now()}@example.com`;
+    // `@example.com` is reserved (RFC 2606) and Supabase rejects it
+    // (`email_address_invalid`), so the throwaway address must use a
+    // deliverable-looking domain. The account is a test-project throwaway
+    // (never production user data, same rule as the header). The domain is
+    // overridable via `SUPABASE_TEST_EMAIL_DOMAIN` so the operator can point
+    // the suite at their own catch-all domain if the default is blocked.
+    const domain = process.env.SUPABASE_TEST_EMAIL_DOMAIN ?? "proton.me";
+    const email = `rls-${tag}-${Date.now()}@${domain}`;
     const res = await fetch(`${URL}/auth/v1/signup`, {
       method: "POST",
       headers: { apikey: KEY, "Content-Type": "application/json" },

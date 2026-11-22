@@ -1063,6 +1063,14 @@ export async function finalizePlayingRound(
     });
     if (outcome === "stale") return { persisted: false, result: persistedResult };
     if (outcome === "slipped") {
+      // ponytail: the "slipped" branch is dead code in the serialized DO —
+      // a concurrent finalizer that commits `event_log` in the `await
+      // replayHash` window has ALREADY moved the phase off PLAYING, so the
+      // stale guard above returns "stale", never "slipped". The T21 J6 test
+      // reproduces the guard as a pure function, not the real tx. Upgrade
+      // path: re-read `logOrderBefore` post-`await` to enforce a real
+      // max-2 bound if the slip race ever becomes reachable (W6 may
+      // re-arm this branch — it is NOT deleted).
       // The initial B transaction saw the log already advance under our feet,
       // so a second batch landed in the race window `await replayHash` opened.
       // The retry MUST re-guard the log order before it commits: without it

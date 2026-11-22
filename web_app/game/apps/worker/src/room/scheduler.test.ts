@@ -530,6 +530,62 @@ describe("recordCleanupFailure — centralized failure accounting (P0-5, R8)", (
     expect(r2.due_ms).toBe(T0 + 5_000 + RETRY_BACKOFF_MS[1]);
     h.sql.close();
   });
+
+  // R2's finding (the `recordCleanupFailure` back-to-back double-consume):
+  // the contract is ONE increment per `recordCleanupFailure` call. A
+  // back-to-back SECOND call for the SAME original event (a double `.catch`
+  // from a retried delete) re-increments (the row is already 'failed'; the
+  // second call bumps again 2 → 3). This test PINS that per-call behavior.
+  // R2's Minor notes it is a LOW-PROBABILITY theoretical double-consume
+  // (the `scheduleEvent` `deletion_pending` guard prevents the double
+  // EXECUTION of Stage 1 on the current DO path, so a second `.catch` on
+  // the same logical failure is not reachable today); no code fix — the
+  // per-call invariant is the documented contract.
+  it("a back-to-back second failure for the SAME original row re-increments by exactly 1 per call (the per-call budget contract)", () => {
+    const { h, tx } = db();
+    scheduleEvent(tx, { id: "audio-cleanup-u1", kind: "audio_cleanup", dueMs: T0, payload: { uploadId: "u1" }, nowMs: T0 });
+    // The original failed once (the state a retry's Stage-1 failure leaves):
+    tx.exec(
+      "UPDATE scheduled_events SET status = 'failed', failed_at_ms = ?, last_error = 'e1', attempt_count = 1 WHERE id = 'audio-cleanup-u1'",
+      T0,
+    ).toArray();
+    const childId = cleanupRetryEventId("audio-cleanup-u1", 1);
+    scheduleEvent(tx, { id: childId, kind: "cleanup_retry", dueMs: T0 + 5_000, payload: { eventId: "audio-cleanup-u1" }, nowMs: T0 + 5_000 });
+
+    // FAILURE 1: the real helper against the retry-1 child (the executing
+    // row). This bumps the ORIGINAL 1 → 2 and schedules retry-2.
+    h.state.storage.transactionSync(() => {
+      recordCleanupFailure(tx, {
+        originalEventId: "audio-cleanup-u1",
+        executingEventId: childId,
+        error: "storage delete failed",
+        nowMs: T0 + 5_000,
+        scheduleEvent: (ev) => scheduleEvent(tx, ev),
+      });
+    });
+    const after1 = row(tx, "audio-cleanup-u1")!;
+    expect(after1.attempt_count).toBe(2);
+
+    // FAILURE 2 (the double-consume scenario): a SECOND back-to-back failure
+    // for the SAME original event lands in its own transactionSync. The
+    // original is ALREADY 'failed' (failure 1 marked it). The second call
+    // re-increments 2 → 3: the per-call contract is exactly ONE increment
+    // per `recordCleanupFailure` call — a double `.catch` therefore
+    // consumes the budget ONCE PER CALL.
+    h.state.storage.transactionSync(() => {
+      recordCleanupFailure(tx, {
+        originalEventId: "audio-cleanup-u1",
+        executingEventId: childId,
+        error: "storage delete failed again",
+        nowMs: T0 + 10_000,
+        scheduleEvent: (ev) => scheduleEvent(tx, ev),
+      });
+    });
+    const after2 = row(tx, "audio-cleanup-u1")!;
+    // Pinned: the second call advanced the budget by exactly 1 (2 → 3).
+    expect(after2.attempt_count).toBe(3);
+    h.sql.close();
+  });
 });
 
 describe("restart recovery (P0-2)", () => {

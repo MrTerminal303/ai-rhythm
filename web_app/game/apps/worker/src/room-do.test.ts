@@ -493,6 +493,54 @@ describe("W5 T6 — hash-mismatch detection (I4)", () => {
     expect(guest.closed).toBe(true);
     h.sql.close();
   });
+
+  it("the CASE-1 forfeit commit bumps the WIN counters + rounds_finalized in the SAME tx (T22b; Ruling A pins it)", async () => {
+    const { h, doer, host, guest, sel, slot } = await seedRoomWithSelection();
+    // CASE-1 requires the OPPONENT's `ready = 1` + the mismatcher on their
+    // SECOND hash-mismatch. The seed flow leaves both players' ready = 0
+    // (the T6 seed never activates the round — activation needs BOTH
+    // matches, and the first client_ready was the mismatch). Set the
+    // opponent's ready flag directly (the DB state the forfeit path
+    // requires) BEFORE driving the second mismatch from the guest:
+    h.sql.exec("UPDATE players SET ready = 1 WHERE slot = 1"); // host = slot 1, the opponent
+    // First mismatch from the guest (their FIRST): the authoritative content
+    // is re-sent (the I4 re-send path, no error frame):
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: "00".repeat(32),
+      audioContentHash: slot.contentHash,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // Second mismatch from the SAME guest → the CASE-1 forfeit (the
+    // opponent is ready = 1, so `opponentMatched` holds):
+    await send(doer, guest, {
+      type: "client_ready",
+      selectionId: sel,
+      songKey: slot.songKey,
+      beatmapContentHash: "00".repeat(32),
+      audioContentHash: slot.contentHash,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // R2's finding #1 (Ruling A: the code stays AS WRITTEN — this PINS the
+    // actual CASE-1 bump behavior): in the SAME transactionSync commit that
+    // moves the phase to ROUND_RESULT, the winner (the mismatcher's
+    // opponent = the host's slot 1) bumps `player1_wins` 0→1,
+    // `rounds_finalized` 0→1, and the persisted round_result frame carries
+    // `winner = "p1"` + `forfeitBy = "p2"`.
+    const room = h.sql.exec<{ phase: string; player1_wins: number; player2_wins: number; rounds_finalized: number; last_result_json: string | null }>(
+      "SELECT phase, player1_wins, player2_wins, rounds_finalized, last_result_json FROM room",
+    ).one();
+    expect(room.phase).toBe("ROUND_RESULT");
+    expect(room.player1_wins).toBe(1); // the mismatcher's opponent (host, p1) wins
+    expect(room.player2_wins).toBe(0); // the mismatcher (guest, p2) gets nothing
+    expect(room.rounds_finalized).toBe(1); // a forfeited round is still a finalized round
+    const rr = JSON.parse(room.last_result_json!) as Record<string, unknown>;
+    expect(rr.winner).toBe("p1");
+    expect(rr.forfeitBy).toBe("p2");
+    h.sql.close();
+  });
 });
 
 // W5 T14 — the reconnect restore's DO-side drop/restore surface: the 30 s

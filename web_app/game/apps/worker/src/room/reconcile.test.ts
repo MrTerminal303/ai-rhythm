@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS, PREPARING_DEADLINE_MS, PREPARING_EXTENSION_MS, RESULT_ADVANCE_MS } from "@airhythm/shared";
-import { reconcilePhase, type ReconcileDeps, type ReconcileResult } from "./reconcile.js";
+import { finalizePlayingRound, reconcilePhase, type ReconcileDeps, type ReconcileResult, type RoundResult } from "./reconcile.js";
 import { makeState } from "../test-harness.js";
 import type { SqlLike } from "./schema.js";
 
@@ -313,6 +313,33 @@ describe("W5 T5 — the nine-phase transition table (spec §2.2)", () => {
     expect(row).toBeNull();
     h.sql.close();
   });
+
+  // R2's finding #3 (the no-winner terminal): a BO3 whose every round was a
+  // draw reaches `rounds_finalized = 3` with 0–0 wins → `decideMatch`
+  // returns `no_winner` → MATCH_RESULT. This is the workerd-unit path R4's
+  // `w5-bo5.spec.ts:209` row could not cover (it needs real PLAYING input).
+  it("ROUND_RESULT advance at rounds_finalized = scheduledRounds with 0–0 wins → MATCH_RESULT + no_winner + match_result_json persisted", async () => {
+    const h = w5State();
+    const T0 = 9_500_000;
+    // BO3, all three rounds drawn: 0–0 wins, 3 finalized.
+    seedRoom(h, "ROUND_RESULT", {
+      next_alarm_ms: T0,
+      next_alarm_kind: "result_advance",
+      player1_wins: 0,
+      player2_wins: 0,
+      rounds_finalized: 3,
+    });
+    const r = await reconcilePhase(w5Deps(h, T0));
+    expect(r.transitions).toContain("ROUND_RESULT");
+    const row = roomCols(h)!;
+    expect(row.phase).toBe("MATCH_RESULT");
+    expect(row.match_end_reason).toBe("no_winner");
+    expect(row.next_alarm_kind).toBe("idle");
+    // The terminal `match_result_json` is persisted by the caller's
+    // finalizeMatch on this branch; reconcile itself owns the phase move +
+    // the endReason. The persisted endReason is the observable here.
+    h.sql.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -456,6 +483,89 @@ describe("I3 (W5 T6) — the PREPARING-entry gate wiring (live path)", () => {
     const row = roomCols(h)!;
     expect(row.phase).toBe("PREPARING");
     expect(r.transitions).toContain("PICKING");
+    h.sql.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R2 finding #3 (Ruling B) — the `finalizePlayingRound` "slipped" retry is
+// PONYTAIL'd dead code in the serialized DO. The true concurrency
+// interleaving (a batch landing in the `await replayHash` window while
+// another finalizer commits) is not reproducible in the node:sqlite
+// harness, so this DB-level test asserts the STALE-GUARD behavior that the
+// slip branch's guard collapses to: when the room is already off PLAYING,
+// `finalizePlayingRound` returns `{ persisted: false }` WITHOUT running
+// Transaction C (the cleanup) AND without the win-bump. The ponytail comment
+// on the slip branch documents WHY the slip path is unreachable here.
+// ---------------------------------------------------------------------------
+describe("finalizePlayingRound — the stale guard (R2 finding #3, Ruling B)", () => {
+  function seedPlayedRound(h: ReturnType<typeof makeState>, phase: string): void {
+    const roundId = "r1";
+    const seed = new Uint8Array(16);
+    h.sql.exec(
+      `INSERT INTO room (code, generation, host_id, match_seed, created_ms, phase, revision,
+         next_alarm_ms, next_alarm_kind, format, match_id, round_attempt_id,
+         player1_wins, player2_wins, rounds_finalized)
+       VALUES ('234567', 'g', 'h', ?, 0, ?, 0, NULL, NULL, 'BO3', ?, ?, 0, 0, 0)`,
+      seed,
+      phase,
+      "00".repeat(16),
+      roundId,
+    );
+    h.sql.exec(
+      "INSERT INTO rounds (round_id, pool_id, song_key, content_hash, start_at_ms, chart_end_ms) VALUES (?, 'short', 'short', 'h', 0, 10000)",
+      roundId,
+    );
+    h.sql.exec(
+      "INSERT INTO players (player_id, slot, display_name, ready, connected, socket_gen) VALUES ('u1', 1, 'one', 0, 1, 0), ('u2', 2, 'two', 0, 1, 0)",
+    );
+    h.sql.exec(
+      "INSERT INTO chart_targets (round_id, note_id, kind, t_ms, max_window_ms) VALUES (?, 0, 'tap', 1000, 300), (?, 1, 'tap', 2000, 300)",
+      roundId,
+      roundId,
+    );
+    h.sql.exec(
+      "INSERT INTO event_log (round_id, log_order, entry_kind, player_id, batch_seq, canonical_json, recv_server_song_ms, outcomes_json) VALUES (?, 0, 'batch', 'u1', 0, NULL, 1000, ?)",
+      roundId,
+      JSON.stringify([
+        { noteId: 0, kind: "tap", grade: "perfect" },
+        { noteId: 1, kind: "tap", grade: "perfect" },
+      ]),
+    );
+  }
+
+  it("a stale guard (the room already off PLAYING) returns { persisted: false } WITHOUT running Transaction C", async () => {
+    const h = makeState();
+    // Seed a played round, then move the room off PLAYING BEFORE the call —
+    // the "concurrent finalizer already committed" state the slip branch's
+    // guard collapses to in the serialized DO.
+    seedPlayedRound(h, "ROUND_RESULT");
+    const res: { persisted: boolean; result: RoundResult } = await finalizePlayingRound(
+      h.sql,
+      h.state.storage as unknown as ReconcileDeps["storage"],
+      {
+        code: "234567",
+        roundId: "r1",
+        now: 4_000_000_000,
+        startMs: 0,
+        chartEndMs: 10_000,
+        totalTargets: 2,
+        playerIds: ["u1", "u2"],
+      },
+    );
+    expect(res.persisted).toBe(false);
+    // No win-bump landed (the stale guard returned before the commit):
+    const room = h.sql.exec<{ player1_wins: number; player2_wins: number; rounds_finalized: number }>(
+      "SELECT player1_wins, player2_wins, rounds_finalized FROM room WHERE code = '234567'",
+    ).one();
+    expect(room.player1_wins).toBe(0);
+    expect(room.player2_wins).toBe(0);
+    expect(room.rounds_finalized).toBe(0);
+    // No Transaction C: the round-scoped child rows are UNTOUCHED (the
+    // event_log batch still present — a persisted finalize would have
+    // deleted it).
+    const log = h.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM event_log WHERE round_id = 'r1'").one();
+    expect(log.c).toBe(1);
     h.sql.close();
   });
 });

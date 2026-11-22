@@ -42,23 +42,47 @@ async function mintSignedUrl(
   kind: "upload" | "download",
   storageBase: string,
 ): Promise<{ signedUrl: string }> {
+  const endpoint =
+    kind === "upload" ? "object/upload/sign" : "object/sign";
   const res = await fetch(
-    `${storageBase}/object/sign/${bucket}/${encodeURIComponent(path)}`,
+    `${storageBase}/${endpoint}/${bucket}/${encodeURIComponent(path)}`,
     {
       method: "POST",
-      headers: headers(sbSecret, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ expiresIn: ttlS, ...(kind === "upload" ? { upsert: false } : {}) }),
+      headers: headers(
+        sbSecret,
+        {
+          "Content-Type": "application/json",
+          // `x-upsert: false` — the upload-sign endpoint reads it from the
+          // header (supabase-js sends it as a header, not in the body), so a
+          // fresh path can't silently overwrite an existing object (P1-1 R37).
+          ...(kind === "upload" ? { "x-upsert": "false" } : {}),
+        },
+      ),
+      body: JSON.stringify({ expiresIn: ttlS }),
     },
   );
   if (!res.ok) {
     throw new Error(`supabase-storage: signed ${kind} URL failed (HTTP ${res.status})`);
   }
-  const body = (await res.json()) as { signedURL?: string; token?: string };
-  // Supabase's sign endpoints return { signedURL } (newer) or { token }
-  // (older) — accept both shapes.
-  const url =
-    body.signedURL ?? `${storageBase}/object/authenticated/${bucket}/${encodeURIComponent(path)}?token=${encodeURIComponent(body.token ?? "")}`;
-  return { signedUrl: url };
+  const body = (await res.json()) as {
+    signedURL?: string;
+    url?: string;
+    token?: string;
+  };
+  // `kind === "upload"` hits `/object/upload/sign/`, which returns
+  // `{ url: "/object/upload/sign/<bucket>/<path>?token=...", token }`. The
+  // `url` is RELATIVE to the storage base — the client PUTs to it directly
+  // (`fetch(signedUrl, { method: "PUT" })`), so it MUST be absolute: prefix
+  // the storage base. `kind === "download"` hits `/object/sign/` (requires
+  // the object to exist), returning `{ signedURL }` (newer, already absolute
+  // or base-relative) or `{ token }` (older).
+  const rawUrl =
+    body.signedURL ??
+    body.url ??
+    `${storageBase}/object/authenticated/${bucket}/${encodeURIComponent(path)}?token=${encodeURIComponent(body.token ?? "")}`;
+  // Make a relative upload-sign URL absolute against the storage base.
+  const absoluteUrl = rawUrl.startsWith("/") ? `${storageBase.replace(/\/$/, "")}${rawUrl}` : rawUrl;
+  return { signedUrl: absoluteUrl };
 }
 
 /** PUT target (fresh/interrupted upload). `upsert: false` — a 409 on an

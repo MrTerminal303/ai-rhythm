@@ -46,9 +46,11 @@ function stubFetch(status: number, headers: Record<string, string> = {}, body = 
   return calls;
 }
 
-/** An ok JSON reply stub for the signed-URL endpoints. */
-function stubJson(url: string): FetchCall[] {
-  return stubFetch(200, { "Content-Type": "application/json" }, JSON.stringify({ signedURL: url }));
+/** An ok JSON reply stub for the signed-URL endpoints. `urlField` selects
+ *  which field the body carries: "signedURL" (the download-sign shape) or
+ *  "url" (the upload-sign shape, relative to the storage base). */
+function stubJson(url: string, urlField: "signedURL" | "url" = "signedURL"): FetchCall[] {
+  return stubFetch(200, { "Content-Type": "application/json" }, JSON.stringify({ [urlField]: url }));
 }
 
 afterEach(() => {
@@ -56,31 +58,42 @@ afterEach(() => {
 });
 
 describe("createSignedUploadUrl / createSignedDownloadUrl", () => {
-  it("POSTs to /object/sign with the apikey header + expiresIn; upsert:false on upload", async () => {
-    const calls = stubJson("https://signed/put");
-    // The `path` arg is the object path WITHIN the bucket (the T22c fix
-    // strips the `<bucket>/` prefix at the call sites in audio-routes.ts);
-    // the bucket appears exactly ONCE in the URL — never doubled.
+  it("upload sign POSTs to /object/upload/sign/ (works on a fresh path) + x-upsert:false header", async () => {
+    // The Supabase upload-sign response carries a RELATIVE `url`
+    // (`/object/upload/sign/<bucket>/<path>?token=…`); the module returns it
+    // ABSOLUTED against the storage base (the client PUTs to it directly).
+    const calls = stubJson("/object/upload/sign/temp-audio/ROOM%2Fm%2Fr%2Fu1%2Faudio.mp3?token=tok", "url");
     const { signedUrl } = await createSignedUploadUrl({ ...common, path: "ROOM/m/r/u1/audio.mp3" });
-    expect(signedUrl).toBe("https://signed/put");
+    expect(signedUrl).toBe(
+      "https://airhythm.supabase.co/storage/v1/object/upload/sign/temp-audio/ROOM%2Fm%2Fr%2Fu1%2Faudio.mp3?token=tok",
+    );
     const [call] = calls;
+    // T22d: the UPLOAD sign endpoint is /object/upload/sign/ — NOT
+    // /object/sign/ (the download endpoint, which requires the object to
+    // already exist and 404s on a fresh upload path).
     expect(call!.url).toBe(
-      "https://airhythm.supabase.co/storage/v1/object/sign/temp-audio/ROOM%2Fm%2Fr%2Fu1%2Faudio.mp3",
+      "https://airhythm.supabase.co/storage/v1/object/upload/sign/temp-audio/ROOM%2Fm%2Fr%2Fu1%2Faudio.mp3",
     );
     expect(call!.method).toBe("POST");
     expect(call!.headers!.apikey).toBe(SECRET);
-    // P1-1 R37 — upsert:false is explicit: a 409 on a fresh-path PUT is the
-    // caller's error state, never a silent overwrite of a verified object.
-    expect(JSON.parse(String(call!.body))).toMatchObject({ upsert: false });
+    // P1-1 R37 — upsert:false is explicit (a 409 on a fresh-path PUT is the
+    // caller's error state, never a silent overwrite of a verified object).
+    // Supabase's upload-sign endpoint reads it from the `x-upsert` HEADER
+    // (supabase-js sends it as a header), not the body.
+    expect(call!.headers!["x-upsert"]).toBe("false");
   });
 
-  it("POSTs without upsert for a download URL", async () => {
-    const calls = stubJson("https://signed/get");
+  it("download sign POSTs to /object/sign/ (requires the object to exist) without upsert", async () => {
+    const calls = stubJson("https://signed/get", "signedURL");
     const { signedUrl } = await createSignedDownloadUrl({ ...common, path: "k" });
     expect(signedUrl).toBe("https://signed/get");
     const [call] = calls;
+    expect(call!.url).toBe(
+      "https://airhythm.supabase.co/storage/v1/object/sign/temp-audio/k",
+    );
     expect(call!.method).toBe("POST");
     expect(call!.headers!.apikey).toBe(SECRET);
+    expect(call!.headers!["x-upsert"]).toBeUndefined();
   });
 
   it("a non-2xx sign response throws (the DO reports audio_url_error server_error)", async () => {

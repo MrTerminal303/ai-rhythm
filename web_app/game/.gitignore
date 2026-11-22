@@ -13,7 +13,13 @@ coverage/
 .wrangler/
 playwright-report/
 test-results/
-evidence/
+evidence/*
+# W5 T22 Step 4: the live RLS + grants evidence pack is COMMITTED (the B6
+# gate record the plan stages via `git add evidence/b6-rls.md`); the rest of
+# `evidence/` (e.g. `a14-keepalive.md`) stays gitignored. `evidence/*`
+# (not `evidence/`) so the negation below can re-include the single file —
+# git will not re-include a path whose parent DIRECTORY is excluded.
+!evidence/b6-rls.md
 # W5 supersedes W3's `e2e/screenshots/` entry: the W5 viewport screenshots
 # are COMMITTED evidence (the named-matrix PNGs), not local artifacts.
 apps/web/public/audio/click-track.wav

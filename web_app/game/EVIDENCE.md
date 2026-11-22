@@ -62,13 +62,15 @@ Line numbers in the table are Playwright reporter line numbers (from the FLOOR l
 | Perf hardware gate (p95 ≤ 16.7 ms) | **measurement pending** (C7/D43 — NOT a ceiling row; D43's ceiling bucket is A1/w4-round/C10 only) — `## W5 — T8 Pixi port perf` + `## W5 — T8 low-graphics tier perf` both record `measurement pending on qualifying hardware`; unblocks-on: the D8 hardware-qualified PC / any GPU machine | **measurement pending** — the qualifying measurement on a D8 PC / GPU is the COMPLETE gate (the floor row is explicitly "measurement pending", never "ceiling recorded" — D43 forbids that phrasing) |
 | Storage integrity (5-step + split + one retention + one scheduler) | ✓ — 5-step pipeline + `bytes_verified`/`client_ready` split: `apps/worker/src/audio-routes.test.ts` (HMAC 401, shape-check 400, SHA-256 mismatch, 409 object-path, cross-room 403, 429 rate limit, replay 401, forged signature 401, 409 missing object, 400 oversize) + `audio-lifecycle.test.ts` (DO→Worker `audio_acked` round-trip, replay 401, HMAC tamper) + `audio-intent.test.ts` (picker-slot auth); one retention policy: `room/audio-cleanup.test.ts` (two-stage `deletion_pending`, live-round reschedule, ACK-both-rows, restart re-queue) + `constants.ts` retention constants; one scheduler: `room/scheduler.test.ts` (DDL idempotency, insert-or-replace, late-alarm no-op, savepoint atomicity, R5 retry-budget chain). Worker suite **478/478** (46 files, 2026-11-21) | ✓ — same evidence; the F1 local stub (commit `34e5e45`) makes the 5-step pipeline exercisable locally end-to-end (the `w5-audio:202` FLOOR row is the e2e proof) |
 | Live RLS (`evidence/b6-rls.md`) | **pending the operator checkpoint** (T22 Step 1 → Step 4) — BLOCKED on the operator setting `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on Vercel and redeploying, then `SUPABASE_TEST=1 pnpm test` (10 RLS cases) + `w3-journey-auth.spec.ts` journey 4 → `evidence/b6-rls.md` (committed). NOT ✓, NOT a failure. `evidence/b6-rls.md` does not exist yet | **pending the operator checkpoint** — same gate (spec: a mocked-Supabase unit test does NOT satisfy this row) |
-| Production Worker reachable (smoke test) | **pending the operator checkpoint** (T22 Steps 1→2→3) — BLOCKED on the operator's CF account + `wrangler login` + the 3-stage production deploy + `NEXT_PUBLIC_WORKER_ORIGIN` on Vercel. `e2e/w5-production-smoke.spec.ts` (`:95`, `@complete`) is committed (commit `5ac375c`) but needs the live origin. NOT ✓, NOT a failure | **pending the operator checkpoint** — the live `POST /room` → code → socket → `state_self` smoke + the full audio-lifecycle smoke (Step 3b) are operator-gated |
+| Production Worker reachable (smoke test) | **✓ PASS** (the operator checkpoint landed 2026-11-22) — `POST /room` → 201 `{"code":"ADZZRP"}` + the full audio-lifecycle smoke (`e2e/w5-production-smoke.spec.ts:95`, `@complete`) against the live Worker (deploy `57445b9c`): r1 upload→verify→download round-trip + r2 pool clinch + persisted `MATCH_RESULT` re-offer + strict `player1Wins === 2` / `endReason === "clinch"` verdict. `1 passed (11.1s)`, exit 0. The two W5-side Supabase defects that blocked the sign are fixed: T22c (bucket-doubling, commit `c084b4d`) + T22d (the upload-sign endpoint `/object/upload/sign/`, commit `b0cdac9`). See §T22.3b | **✓ PASS** — same run (the Step 3b audio-lifecycle smoke + the Step 3 room/socket smoke both certified against the live Worker + the live `temp-audio` bucket on `https://crxlxefkfylmsyaprgzj.supabase.co`) |
 
-**Row tally:** 12 rows — 4 green (PICKING/PREPARING/deadline, PixiJS port code,
-Storage integrity, + the unit half of DO reconnect), 3 ceiling-recorded (BO3 full
-flow, BO5 full e2e, Browser reconnect matrix — D41/D43 A1), 2 deferred (BO5
-floor, Full design polish floor), 1 measurement-pending (Perf hardware gate —
-both columns), 2 operator-pending (Live RLS, Production Worker reachable).
+**Row tally:** 12 rows — 5 green (PICKING/PREPARING/deadline, PixiJS port code,
+Storage integrity, + the unit half of DO reconnect, + Production Worker reachable —
+the live audio-lifecycle smoke PASSed 2026-11-22, deploy `57445b9c`), 3
+ceiling-recorded (BO3 full flow, BO5 full e2e, Browser reconnect matrix —
+D41/D43 A1), 2 deferred (BO5 floor, Full design polish floor), 1
+measurement-pending (Perf hardware gate — both columns), 1 operator-pending
+(Live RLS).
 **No blanket claim.** The dual status declaration (T22 Step 10) is a separate
 task.
 
@@ -528,3 +530,70 @@ row `w5-design.spec.ts:266` (the §8.1 "Critical W2 UX fixes" row records it gre
 audit half is recorded ✓ (static), the six-screen 0/0 design re-run half is `open` (the
 deferred operator action), and the menù-bg polish audit is `deferred` (D42). No blanket ✓
 is claimed for the full polish row.
+
+## W5 — T22.3b production audio-lifecycle smoke (live run, 2026-11-22)
+
+**Run:** `w5-production-smoke.spec.ts` (`@complete`) against the live Worker
+(`https://airhythm-worker.trung-nt235444.workers.dev`) + the local web build
+(`http://localhost:3000`, baked with the live Worker origin + the `temp-audio`
+Supabase bucket). Operator-gated Steps 1–2 landed: the Vercel deploy + the
+`wrangler deploy` (SELF-proven topology, single Worker) + the three secrets
+(`HMAC_MASTER_SECRET`, `SUPABASE_STORAGE_SECRET`, `ALLOWED_ORIGINS` carrying
+`https://dualbeat-303.vercel.app,http://127.0.0.1:3000,http://localhost:3000`).
+
+**Room/socket smoke (Step 3): PASS.** `POST /room` → 201 `{"code":"ADZZRP"}`
+(the live Worker is reachable + the room-create path works — the
+`NEXT_PUBLIC_WORKER_ORIGIN` unblock is confirmed).
+
+**Audio-lifecycle smoke (Step 3b): PASS.** Re-run 2026-11-22 against the
+deployed Worker (version `57445b9c`), `NEXT_PUBLIC_WORKER_ORIGIN` baked at
+`http://localhost:3000` + the live Worker origin. `1 passed (11.1s)`, exit 0.
+The full pipeline certified: r1 upload→verify→download round-trip, r2 pool
+clinch, the persisted `MATCH_RESULT` re-offer (P1-02), and — now that T22b
+(win-bump) + T22d (upload-sign endpoint) are deployed — the strict
+`player1Wins === 2` / `endReason === "clinch"` terminal verdict (the brief's
+original assertion, tightened from the pre-T22b `>= 1` placeholder in
+`w5-production-smoke.spec.ts:374`, commit `9913d51`).
+
+**Supabase Storage root causes (the two W5-side defects that kept the
+sign from minting):**
+1. **Bucket-doubling (T22c, commit `c084b4d`):** the `audioObjectKey` shape
+   (§2.3 step 1) is `temp-audio/<roomId>/<matchId>/<roundId>/<uploadId>/audio.<ext>`
+   — the first segment is the bucket name. The Supabase REST sign/GET/PUT URLs
+   *already* add the bucket (`/object/sign/{bucket}/{path}`), so passing the
+   full objectKey doubled it → `POST /object/sign/temp-audio/temp-audio%2F…` →
+   HTTP 400. Fix: `storagePath()` in `audio-routes.ts` strips the `<bucket>/`
+   prefix before the call.
+2. **Wrong sign endpoint (T22d, commit `b0cdac9`):** `createSignedUploadUrl`
+   minted the **download-sign** endpoint (`/object/sign/`), which Supabase
+   requires the object to *already exist* → `404 NoSuchKey` on every fresh
+   upload path. The Supabase upload-sign endpoint is `/object/upload/sign/`
+   (what `supabase-js`'s `createSignedUploadUrl` calls): it signs a fresh path,
+   reads `upsert` from the `x-upsert` **header** (supabase-js sends it as a
+   header, not the body), and returns a RELATIVE `url` the client PUTs to.
+   Fix: `mintSignedUrl` now branches on `kind` — upload →
+   `/object/upload/sign/` + `x-upsert: false`; download → `/object/sign/`
+   (unchanged — correct, since the object exists by download time). The
+   returned upload `signedUrl` is absolutized against the storage base
+   (the response's `url` is relative; the browser's `fetch(signedUrl, {
+   method:"PUT" })` needs an absolute URL).
+
+**Operator-verified prerequisites that landed (the original deferral's three
+checklist items):**
+1. The `temp-audio` Storage bucket EXISTS on the live Supabase project
+   (`https://crxlxefkfylmsyaprgzj.supabase.co`), `public: false`,
+   `created_at` 2026-11-22T03:43:24Z.
+2. The service-role key (`SUPABASE_STORAGE_SECRET`) can mint a signed URL
+   against it — confirmed by a direct `POST /object/upload/sign/temp-audio/…`
+   probe (HTTP 200, a valid `url` + `token` returned) using the
+   `sb_secret_…` key set as the Worker's `SUPABASE_STORAGE_SECRET` secret.
+3. The `SUPABASE_STORAGE_BASE` secret was set to the live project's storage
+   host (`https://crxlxefkfylmsyaprgzj.supabase.co/storage/v1`) — the
+   Worker's code default (`https://airhythm.supabase.co/storage/v1`) is the
+   wrong host. The bucket + secrets + both fixes (T22c/T22d) are now in the
+   deployed version `57445b9c`.
+
+Re-run command (the `@complete` invocation):
+`cd web_app/game/apps/web && NEXT_PUBLIC_WORKER_ORIGIN=https://airhythm-worker.trung-nt235444.workers.dev npx playwright test w5-production-smoke.spec.ts --project=chromium --workers=1`
+The test's disposable-object cleanup + the room expiry (`IDLE_EXPIRY_MS`) are
+recorded in the test's `testInfo.attach`.

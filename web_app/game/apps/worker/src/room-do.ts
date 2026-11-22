@@ -1230,6 +1230,24 @@ export class RoomDO extends DurableObject<unknown> {
           now + RESULT_ADVANCE_MS,
           this.code(),
         );
+        // T22b — the win-bump for the hash-mismatch forfeit path (the §5.9a
+        // CASE 1 round-result: the opponent's content matches, the mismatcher
+        // forfeits, the opponent WINS the round). Same transaction as the
+        // ROUND_RESULT phase move so the bump is atomic with the forfeit.
+        // The mismatcher's `att.slot` is the forfeiter; the winner is the
+        // opponent slot. `playerX_wins` bumps for the winner; the mismatcher
+        // gets nothing. `rounds_finalized` always bumps (a forfeited round is
+        // still a finalized round; `decideMatch`'s `allScheduledRoundsConsumed`
+        // counts rounds, not wins). The `WHERE phase = 'ROUND_RESULT'` guard
+        // matches the existing guarded-UPDATE shape.
+        const winnerSlot: 1 | 2 = att.slot === 1 ? 2 : 1;
+        sql.exec(
+          "UPDATE room SET player1_wins = player1_wins + ?, player2_wins = player2_wins + ?, " +
+            "rounds_finalized = rounds_finalized + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
+          winnerSlot === 1 ? 1 : 0,
+          winnerSlot === 2 ? 1 : 0,
+          this.code(),
+        );
         sql.exec("UPDATE players SET ready = 0");
         this.state.storage.setAlarm(now + RESULT_ADVANCE_MS);
       });

@@ -1046,6 +1046,19 @@ export async function finalizePlayingRound(
         code,
         roundId,
       );
+      // T22b — the win-bump, in the SAME transaction as the phase move so the
+      // bump is atomic with the finalize and GATED on this commit (stale/
+      // slipped return above without reaching here, so a concurrent
+      // finalizer's round never double-bumps). A draw bumps neither win
+      // counter (spec §2.2: a no-winner round never auto-awards) but always
+      // finalizes a round; decideMatch's allScheduledRoundsConsumed counts
+      // rounds, not wins.
+      db.exec(
+        "UPDATE room SET player1_wins = player1_wins + ?, player2_wins = player2_wins + ?, rounds_finalized = rounds_finalized + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
+        persistedResult.winner === "p1" ? 1 : 0,
+        persistedResult.winner === "p2" ? 1 : 0,
+        code,
+      );
       return "ok" as const;
     });
     if (outcome === "stale") return { persisted: false, result: persistedResult };
@@ -1071,6 +1084,14 @@ export async function finalizePlayingRound(
           resultCreatedMs + RESULT_ADVANCE_MS,
           code,
           roundId,
+        );
+        // T22b — the win-bump (same tx, same gating as the first attempt):
+        // see the note above the first attempt.
+        db.exec(
+          "UPDATE room SET player1_wins = player1_wins + ?, player2_wins = player2_wins + ?, rounds_finalized = rounds_finalized + 1 WHERE code = ? AND phase = 'ROUND_RESULT'",
+          persistedResult.winner === "p1" ? 1 : 0,
+          persistedResult.winner === "p2" ? 1 : 0,
+          code,
         );
         return "ok" as const;
       });

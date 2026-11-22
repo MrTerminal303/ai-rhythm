@@ -622,7 +622,10 @@ NOT all green:
 
 Every **Required floor** row is satisfied on this box:
 - ✓ green: PICKING/PREPARING/deadline, Storage integrity (5-step pipeline +
-  retention + scheduler, worker 488/488), the unit half of DO reconnect
+  retention + scheduler, worker 488/488 — the post-T22b/T22d count: 47
+  files, exit 0; the §8.1 floor table's `478/478` is the 2026-11-21
+  recorded run, 46 files, before T22b's 6 win-bump tests + T22c/T22d's
+  sign tests landed), the unit half of DO reconnect
   (`reconnect.test.ts` + `close-repair.test.ts`), Production Worker reachable
   (the live audio-lifecycle smoke PASS — deploy `57445b9c`, `1 passed (11.1s)`),
   Live RLS (`evidence/b6-rls.md`, 6/6 live cases PASS against

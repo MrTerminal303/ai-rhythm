@@ -598,3 +598,50 @@ Re-run command (the `@complete` invocation):
 `cd web_app/game/apps/web && NEXT_PUBLIC_WORKER_ORIGIN=https://airhythm-worker.trung-nt235444.workers.dev npx playwright test w5-production-smoke.spec.ts --project=chromium --workers=1`
 The test's disposable-object cleanup + the room expiry (`IDLE_EXPIRY_MS`) are
 recorded in the test's `testInfo.attach`.
+
+## W5 — status declaration (T22 Step 10, 2026-11-22)
+
+**Declared: `W5 floor complete`** (NOT `W5 complete`).
+
+The dual status rule (plan §8, R36): `W5 floor complete` = every Required
+**floor** row green-or-ceiling-recorded (ceilings recorded under §9, never
+parked as failures); `W5 complete` additionally requires every **Complete**-column
+row green. This box is `W5 floor complete` because the Complete-column rows are
+NOT all green:
+
+- **Perf hardware gate (C7, both columns):** `measurement pending` on this box
+  (P1-8 R11 — NOT a D43 ceiling; D43's ceiling bucket is A1/w4-round/C10 only).
+  The qualifying p95 ≤ 16.7 ms measurement re-runs on D8 hardware before
+  `W5 complete` can be claimed.
+- **Full design polish (menù bg, effects, tokens, 0 Critical/0 Important):**
+  the `design-uiux-review` re-run (0 Critical / 0 Important on the six named
+  screens) is **open** (recorded `deferred (§9 item 4)` / `⚠️ open` in the
+  §8.1 floor table).
+- **BO5 full e2e + the FULL reconnect matrix (incl. terminal-state rows):**
+  `@complete` + D41/D43 A1 ceiling on this box (unblocks-on D8 hardware PC).
+
+Every **Required floor** row is satisfied on this box:
+- ✓ green: PICKING/PREPARING/deadline, Storage integrity (5-step pipeline +
+  retention + scheduler, worker 488/488), the unit half of DO reconnect
+  (`reconnect.test.ts` + `close-repair.test.ts`), Production Worker reachable
+  (the live audio-lifecycle smoke PASS — deploy `57445b9c`, `1 passed (11.1s)`),
+  Live RLS (`evidence/b6-rls.md`, 6/6 live cases PASS against
+  `crxlxefkfylmsyaprgzj`).
+- ⚠️ ceiling-recorded (D41/D43 A1, recorded NOT failed): the FULL BO3 flow
+  (`w5-match.spec.ts:206`), BO5 clinch-at-3 (`w5-bo5.spec.ts:120`), the browser
+  reconnect matrix floor rows (`w5-reconnect.spec.ts:73/165/237`), journey 4's
+  guest-play playback timing, the F-04/M-03 `/play` GPU-gated rows.
+
+**Operator-gated steps that landed this run:** the Vercel deploy +
+`wrangler deploy` (SELF-proven topology, deploy `57445b9c`) + the three Worker
+secrets (`HMAC_MASTER_SECRET`, `SUPABASE_STORAGE_SECRET`, `ALLOWED_ORIGINS`) +
+the `SUPABASE_STORAGE_BASE` secret (the live project's storage host) + the
+live `temp-audio` bucket + the project's Email provider set to signups ON /
+confirmation OFF (the RLS suite's throwaway signups). The two W5-side Supabase
+sign defects (T22c bucket-doubling + T22d upload-sign endpoint) are fixed +
+deployed.
+
+**Still open for `W5 complete`:** the C7 perf measurement on D8 + the
+`design-uiux-review` re-run (0 Critical / 0 Important) + the full-matrix rows
+unblock on D8. The DECISIONS D46 entry + the `e2e/screenshots` commit are
+T22 Step 11.

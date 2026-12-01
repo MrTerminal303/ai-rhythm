@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// W2 visual upgrade (Task 2) — the global PixiAmbientStage + the shared-pixi
+// registry. The contract under test:
+//   1. the component renders the single WebGL canvas
+//      `data-testid="ambient-stage"` with the e2e-observable surface
+//      (`data-active-scene` / `data-ambient-paused` on the ambient-only
+//      routes),
+//   2. §8.5 static-equivalent: a stubbed `prefers-reduced-motion: reduce`
+//      (or the rule's own `motion: false`) leaves the module-exposed
+//      `driftActive` flag false — the 48 s orbit is not started,
+//   3. the app registers via `getSharedPixi() !== null` while mounted and is
+//      null after unmount; `whenSharedPixiReady()` resolves to the live
+//      instance and rejects on unmount while pending.
+//
+// jsdom has no WebGL: the fake `Application` mirrors the sibling
+// renderer-pixi.test.ts pattern (a stubbed `init` that settles instantly, an
+// inert `stage` / `renderer.render`), so the test exercises the MOUNT /
+// REGISTRY / DESTRUCTION shape, not the GPU.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { getSharedPixi, setSharedPixi as setSpy, whenSharedPixiReady } from "../engine/shared-pixi.js";
+
+vi.mock("pixi.js", () => ({
+  ...(() => {
+    class FakeContainer {
+      children: unknown[] = [];
+      visible = true;
+      anchor = { x: 0, y: 0, set(_x: number, _y: number) {} };
+      position = { x: 0, y: 0, set(_x: number, _y: number) {} };
+      addChild(...c: unknown[]) {
+        this.children.push(...c);
+      }
+      removeChildren() {
+        this.children = [];
+      }
+      destroy() {}
+    }
+    class FakeTilingSprite extends FakeContainer {
+      tilePosition = { x: 0, y: 0 };
+      width = 0;
+      height = 0;
+      constructor(tex: unknown, w: number, h: number) {
+        super();
+        this.width = w;
+        this.height = h;
+        void tex;
+      }
+    }
+    class FakeSprite extends FakeContainer {
+      alpha = 1;
+      tint = 0xffffff;
+      width = 0;
+      height = 0;
+      constructor(tex: unknown, opts?: unknown) {
+        super();
+        this.width = (tex as { width?: number })?.width ?? 0;
+        void opts;
+      }
+    }
+    class FakeGraphics extends FakeContainer {
+      clear() {
+        return this;
+      }
+      rect(): this {
+        return this;
+      }
+      fill(): this {
+        return this;
+      }
+      moveTo(): this {
+        return this;
+      }
+      lineTo(): this {
+        return this;
+      }
+      stroke(): this {
+        return this;
+      }
+    }
+    class FakeApplication {
+      stage = new FakeContainer();
+      renderer = { render: (_o?: unknown) => {}, resize: () => {} };
+      ticker = { running: false };
+      constructor() {
+        // jsdom: no WebGL. The fake `init` settles instantly; a real app
+        // would create one GL context here.
+      }
+      async init(_opts: unknown) {}
+      destroy(_o?: unknown) {}
+    }
+    return {
+      Application: FakeApplication,
+      Container: FakeContainer,
+      TilingSprite: FakeTilingSprite,
+      Sprite: FakeSprite,
+      Graphics: FakeGraphics,
+    };
+  })(),
+}));
+
+import { PixiAmbientStage, __ambientTestHooks } from "./pixi-ambient-stage.js";
+
+/** jsdom has no matchMedia — stub the reduce verdict the component reads
+ *  (the background.test.tsx `matchMediaMock` pattern). */
+function matchMediaMock(reduce: boolean): void {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: reduce && query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as unknown as MediaQueryList,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("PixiAmbientStage — the global one-canvas WebGL field", () => {
+  // The stubbed `app.init` resolves on a microtask; flush before reading
+  // the registry (the component's `.then` — which flips `inited` — is what
+  // runs on that tick).
+  const flush = (): Promise<void> => Promise.resolve().then(() => {});
+
+  it("renders data-testid=\"ambient-stage\" + registers/clears the shared app", async () => {
+    matchMediaMock(false);
+    const { getByTestId, unmount } = render(<PixiAmbientStage />);
+    const canvas = getByTestId("ambient-stage");
+    // The e2e-observable surface on the ambient-only routes:
+    expect(canvas.getAttribute("data-active-scene")).toBe("none");
+    expect(canvas.getAttribute("data-ambient-paused")).toBe("false");
+    // The mount's `app.init` settled (the stub resolves instantly) and
+    // registered the stage — `getSharedPixi()` sees it now.
+    expect(getSharedPixi(), "the mounted stage registered the shared app").not.toBeNull();
+    await flush();
+    unmount();
+    expect(getSharedPixi(), "the unmounted stage cleared the shared app").toBeNull();
+  });
+
+  it("reduced-motion leaves driftActive false — the 48 s orbit never starts (§8.5)", () => {
+    matchMediaMock(true);
+    const { unmount } = render(<PixiAmbientStage />);
+    // The module-exposed flag: a t=0 static-equivalent — the drift / orbit
+    // loop is NOT running.
+    expect(__ambientTestHooks.driftActive(), "the reduced-motion field must not drift").toBe(false);
+    unmount();
+  });
+
+  it("whenSharedPixiReady() resolves to the live stage, and rejects after unmount", async () => {
+    matchMediaMock(false);
+    const { unmount } = render(<PixiAmbientStage />);
+    // While mounted, sharedPixi is non-null — resolves immediately.
+    const p = await whenSharedPixiReady();
+    expect(p.app, "the readiness promise resolved to the live application").toBeTruthy();
+    expect(p.sceneRoot).toBeTruthy();
+    expect(p.ambientRoot).toBeTruthy();
+    // pause/resume toggle the ambient root's visibility (Task 7 handoff).
+    p.pause();
+    expect(p.ambientRoot.visible).toBe(false);
+    p.resume();
+    expect(p.ambientRoot.visible).toBe(true);
+    // Unmount → setSharedPixi(null) ran via the effect cleanup. A NEW
+    // whenSharedPixiReady() call now creates a pending promise; pushing
+    // setSharedPixi(null) again triggers its rejection (the "reject on
+    // unmount while pending" contract for mid-flight consumers).
+    unmount();
+    const pending = whenSharedPixiReady();
+    setSpy(null); // re-trigger the null-set so the new pending waiter rejects
+    await expect(pending, "a pending readiness promise rejects on unmount").rejects.toThrow("unmounted");
+  });
+});

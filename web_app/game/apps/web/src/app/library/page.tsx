@@ -19,7 +19,7 @@ import { useRouter } from "next/navigation";
 import { Container } from "pixi.js";
 import { bakeSpriteAtlas } from "../../engine/atlas.js";
 import { buildSongSelectScreen, type ImportedEntry, type Screen1Dependencies } from "../../engine/screens-songselect.js";
-import { getSharedPixi, whenSharedPixiReady } from "../../engine/shared-pixi.js";
+import { getSharedPixi, whenSharedPixiReady, type SharedPixi } from "../../engine/shared-pixi.js";
 import { importChartWithAudio, listCharts, getAudioForChart, type ChartRecord, type AudioMeta } from "../../library/db.js";
 import { parseBeatmap, type Beatmap } from "@airhythm/shared";
 
@@ -101,7 +101,15 @@ export default function LibraryPage() {
     let sharedRef: { detach: () => void } | null = null;
 
     void (async () => {
-      const shared = await whenSharedPixiReady();
+      let shared: SharedPixi;
+      try {
+        shared = await whenSharedPixiReady();
+      } catch {
+        // Mid-flight unmount: the ambient stage's init settled into a
+        // rejection while we were awaiting — cancel the attach cleanly
+        // instead of an unhandled rejection.
+        return;
+      }
       if (disposed) return;
       sharedRef = shared;
 
@@ -145,8 +153,8 @@ export default function LibraryPage() {
 
     return () => {
       disposed = true;
-      screen?.destroy();
       scene?.destroy();
+      screen?.destroy();
       (getSharedPixi() ?? sharedRef)?.detach();
     };
   }, [router]);

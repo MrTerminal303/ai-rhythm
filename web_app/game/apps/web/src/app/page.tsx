@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { Container } from "pixi.js";
 import { bakeSpriteAtlas } from "../engine/atlas.js";
 import { buildMainMenuScreen, type Screen0Dependencies } from "../engine/screens.js";
-import { getSharedPixi, whenSharedPixiReady } from "../engine/shared-pixi.js";
+import { getSharedPixi, whenSharedPixiReady, type SharedPixi } from "../engine/shared-pixi.js";
 
 export default function LandingPage() {
   const router = useRouter();
@@ -30,8 +30,16 @@ export default function LandingPage() {
       // Task 6: await the SHARED stage's readiness (NOT a synchronous
       // getSharedPixi() — a cold-load child effect fires before the
       // layout's app.init() settles, so the sync read would be null).
-      const shared = await whenSharedPixiReady();
-      if (disposed) return;
+      let shared: SharedPixi | null = null;
+      try {
+        shared = await whenSharedPixiReady();
+      } catch {
+        // Mid-flight unmount: the ambient stage's init settled into a
+        // rejection while we were awaiting — cancel the attach cleanly
+        // instead of an unhandled rejection.
+        return;
+      }
+      if (disposed || !shared) return;
       sharedRef = shared;
 
       const atlas = bakeSpriteAtlas();
@@ -65,8 +73,8 @@ export default function LandingPage() {
       // for ambient-only routes). `detach()` also flips data-active-scene
       // to "none" — the stage owns that surface.
       disposed = true;
-      screen?.destroy();
       scene?.destroy();
+      screen?.destroy();
       (getSharedPixi() ?? sharedRef)?.detach();
     };
   }, [router]);

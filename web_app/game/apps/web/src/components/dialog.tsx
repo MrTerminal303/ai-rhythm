@@ -179,6 +179,35 @@ export function Dialog(p: DialogProps): React.JSX.Element {
 
   if (!p.open) return <></>;
 
+  // The panel's content — the chamfered `.db-hud-panel` card. The focus
+  // element (the `ref`/`tabIndex`/`role="dialog"` div) stays the OUTER shell
+  // (the P1-5 contract: focus-in/trap/restore/inert live on it, UNCHANGED);
+  // the chamfered card is a NESTED div so the clip-path cuts the card's
+  // corners without touching the focus element's identity.
+  const content = (
+    <div
+      className="db-hud-panel db-chamfer flex w-full max-w-md flex-col items-center gap-4 p-6"
+      style={{
+        // The card's own surface: the spec's opaque `--bg` (M-07) — the
+        // card sits over the ambient field and must not let it bleed through.
+        background: "var(--bg)",
+        color: "var(--text)",
+        // T3 — tabular-nums: the score breakdowns' digits align in columns
+        // (the RoundResult / MatchResult judgements + scores).
+        fontVariantNumeric: "tabular-nums",
+        // Color-coded judgement bars (PERFECT white/cyan, GREAT cyan, GOOD
+        // indigo, MISS crimson) — the card sets the tokens its descendants
+        // read; a descendant can override per-bar.
+        ["--judge-perfect" as string]: "var(--you)",
+        ["--judge-great" as string]: "var(--you)",
+        ["--judge-good" as string]: "var(--energy)",
+        ["--judge-miss" as string]: "#dc2626",
+      }}
+    >
+      {p.children}
+    </div>
+  );
+
   return (
     <div
       ref={panelRef}
@@ -191,7 +220,7 @@ export function Dialog(p: DialogProps): React.JSX.Element {
       className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 outline-none"
       style={{ background: "var(--bg)", color: "var(--text)", ...(p.style ?? {}) }}
     >
-      {p.children}
+      {content}
     </div>
   );
 }

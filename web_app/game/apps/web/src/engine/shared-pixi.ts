@@ -16,6 +16,12 @@
 
 import type { Application, Container } from "pixi.js";
 
+/** Task 6: the per-scene frame hook the shared rAF loop drives — S0/S1
+ *  (and Task 7's /play renderer) register `update(dt)` so the stage's ONE
+ *  loop advances the attached scene + repaints (no second rAF, no second
+ *  GL context). `dt` is the clamped frame delta in seconds (≤ 0.05 s). */
+export type SceneOnUpdate = (dt: number) => void;
+
 export type SharedPixi = {
   app: Application;
   /** Interactive scenes attach here (Tasks 3/6/7). */
@@ -23,7 +29,13 @@ export type SharedPixi = {
   /** Ambient-only decor. `pause()` sets `.visible = false` (the frozen
    *  sprites must not sit behind gameplay); `resume()` restores it. */
   ambientRoot: Container;
-  attach(scene: Container): void;
+  /** Add `scene` to `sceneRoot` + hand the canvas's input back (the stage
+   *  owns pointer-events/aria). OPTIONAL `onUpdate` — Task 6's additive
+   *  extension: the shared rAF loop calls it every frame (the S0/S1
+   *  screens' `update(dt)`), so the scene-side owns its own timing while
+   *  the stage keeps the single GL context. Task 7's consumers can pass
+   *  `undefined` (ambient-driven) or their own hook. */
+  attach(scene: Container, onUpdate?: SceneOnUpdate, sceneName?: "s0" | "s1" | "play"): void;
   detach(): void;
   pause(): void;
   resume(): void;

@@ -1,21 +1,25 @@
-// S1: Song select — the bundled-track picker, now the visible /library UI.
-// A thin Next shell that mounts the PixiJS song-select screen the same way
-// `page.tsx` mounts S0: a fixed 1920×1080 backing buffer pinned before
-// app.init, CSS 16:9 letterbox, rAF loop calling screen.update(dt) +
-// renderer.render, cleanup via screen.destroy().
+// S1: Song select — the user-imported chart library, now the visible
+// /library UI via the S1 Pixi screen.
+// Task 6: the S1 interactive scene rides the GLOBAL PixiAmbientStage
+// (layout.tsx) — one shared PixiJS Application, one 1920×1080 canvas, one
+// WebGL context app-wide. This page no longer owns a local `new
+// Application()`: it awaits `whenSharedPixiReady()`, builds the S1 screen
+// into the shared `sceneRoot` via `attach(scene, onUpdate)`, and the
+// stage's shared rAF loop drives S1's `update(dt)` + `renderer.render`.
+// The 1920×1080 letterbox is owned by the stage.
 //
 // Data layer (W3 T19 store + E2E seam) is preserved as NON-visible: the
 // __lib.importForTest seam is still registered under NEXT_PUBLIC_E2E and the
-// listCharts/deleteChart reads below keep the T18 store live, but there is no
+// listCharts reads below keep the T18 store live, but there is no
 // DOM list/delete UI — the Pixi S1 screen is the visible surface.
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Application } from "pixi.js";
+import { Container } from "pixi.js";
 import { bakeSpriteAtlas } from "../../engine/atlas.js";
 import { buildSongSelectScreen, type ImportedEntry, type Screen1Dependencies } from "../../engine/screens-songselect.js";
-import { COLORS } from "../../engine/widgets.js";
+import { getSharedPixi, whenSharedPixiReady } from "../../engine/shared-pixi.js";
 import { importChartWithAudio, listCharts, getAudioForChart, type ChartRecord, type AudioMeta } from "../../library/db.js";
 import { parseBeatmap, type Beatmap } from "@airhythm/shared";
 
@@ -48,9 +52,6 @@ function toImportedEntry(rec: ChartRecord): ImportedEntry | null {
   }
 }
 
-const DESIGN_W = 1920;
-const DESIGN_H = 1080;
-
 // W3 T19 (B2) E2E seam — same NEXT_PUBLIC_E2E gate as the calibrate page's
 // __calibrateTest and the play page's __w2 hook (inlined at build; the Playwright
 // webServer sets it, prod builds leave it unset → seam absent). The seam is
@@ -69,7 +70,6 @@ declare global {
 }
 
 export default function LibraryPage() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const router = useRouter();
 
   // Data layer (non-visible), registered in its own effect so it works even when
@@ -92,37 +92,18 @@ export default function LibraryPage() {
     }
   }, []);
 
+  // Task 6: the S1 interactive scene rides the shared stage. No local
+  // `new Application()`, no local canvas, no local rAF loop.
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const app = new Application();
     let disposed = false;
-    let rafId = 0;
-    let inited = false;
+    let scene: Container | null = null;
     let screen: ReturnType<typeof buildSongSelectScreen> | null = null;
+    let sharedRef: { detach: () => void } | null = null;
 
     void (async () => {
-      try {
-        canvas.width = DESIGN_W;
-        canvas.height = DESIGN_H;
-        await app.init({
-          canvas,
-          width: DESIGN_W,
-          height: DESIGN_H,
-          background: COLORS.BG,
-          autoStart: false,
-          antialias: true,
-          resolution: 1,
-          autoDensity: false,
-        });
-        inited = true;
-      } catch {
-        // Headless / no-WebGL env (e.g. the RTL data-layer test): the Pixi shell
-        // can't init, but the data layer (seam + store) is independent and still
-        // works. Contain the failure so it is not an unhandled rejection.
-        return;
-      }
+      const shared = await whenSharedPixiReady();
+      if (disposed) return;
+      sharedRef = shared;
 
       const atlas = bakeSpriteAtlas();
 
@@ -150,50 +131,33 @@ export default function LibraryPage() {
         onDuelWithTrack: (id) => router.push(`/room?preselect=${encodeURIComponent(id)}`),
       };
 
-      screen = buildSongSelectScreen(app.stage, deps, atlas, imported);
-      let last = performance.now();
-
-      const loop = (): void => {
-        if (disposed) return;
-        const now = performance.now();
-        const dt = Math.min(0.05, (now - last) / 1000);
-        last = now;
-        screen!.update(dt);
-        app.renderer.render({ container: app.stage });
-        rafId = requestAnimationFrame(loop);
-      };
-      rafId = requestAnimationFrame(loop);
+      // The S1 screen builds into the shared sceneRoot: `scene` is the
+      // Container the stage's rAF loop renders; `screen` is the controller
+      // whose update(dt) the shared loop drives + whose destroy() cleans
+      // up on unmount.
+      scene = new Container();
+      screen = buildSongSelectScreen(scene, deps, atlas, imported);
+      shared.attach(scene, (dt) => screen!.update(dt), "s1");
+      // Task 6 e2e surface: the stage's attach() flipped `data-active-scene`
+      // to "s1" (the w5-ambient spec polls for this + asserts the session's
+      // ONE WebGL context — no second GL context from a second `Application`).
     })();
 
     return () => {
       disposed = true;
-      if (inited) {
-        cancelAnimationFrame(rafId);
-        screen?.destroy();
-        app.destroy({ removeView: false });
-      }
+      screen?.destroy();
+      scene?.destroy();
+      (getSharedPixi() ?? sharedRef)?.detach();
     };
   }, [router]);
 
+  // No local canvas: the stage's 1920×1080 canvas (zIndex -1, behind the
+  // route shell) is the shared WebGL surface. The page body is an empty
+  // transparent letterbox box so the route shell's layout is unchanged.
   return (
     <main
       className="fixed inset-0 flex items-center justify-center"
-      style={{ background: "var(--bg)" }}
-    >
-      <canvas
-        ref={canvasRef}
-        data-testid="library-canvas"
-        style={{
-          display: "block",
-          maxWidth: "100%",
-          maxHeight: "100%",
-          aspectRatio: "16 / 9",
-          width: "auto",
-          height: "auto",
-          background: "#0a0c10",
-          boxShadow: "0 0 0 1px rgba(255,255,255,0.08)",
-        }}
-      />
-    </main>
+      style={{ background: "transparent" }}
+    />
   );
 }

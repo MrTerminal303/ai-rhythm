@@ -39,7 +39,7 @@ import { useEffect, useRef } from "react";
 import { Application, Container, Graphics, Sprite, TilingSprite } from "pixi.js";
 import { bakeSpriteAtlas } from "../engine/atlas.js";
 import { COLORS } from "../engine/widgets.js";
-import { setSharedPixi, type SharedPixi } from "../engine/shared-pixi.js";
+import { setSharedPixi, type SceneOnUpdate, type SharedPixi } from "../engine/shared-pixi.js";
 import { getSetting } from "../settings/settings.js";
 import { normalizeBackgroundRule } from "../settings/background-rule.js";
 
@@ -116,16 +116,28 @@ export function PixiAmbientStage(): React.JSX.Element {
     };
 
     // The SharedPixi surface the later tasks (3/6/7) consume verbatim.
+    // Task 6: `attach(scene, onUpdate?)` — optional per-scene frame hook.
+    // The stage's rAF loop calls `sceneOnUpdate` every frame (the S0/S1
+    // screens' `update(dt)`), so the attached scene rides the shared loop
+    // instead of owning a second rAF / a second GL context.
+    let sceneOnUpdate: SceneOnUpdate | undefined;
     const shared: SharedPixi = {
       app,
       sceneRoot,
       ambientRoot,
-      attach: (scene: Container) => {
+      attach: (scene: Container, onUpdate?: SceneOnUpdate, sceneName?: "s0" | "s1" | "play") => {
         sceneRoot.addChild(scene);
+        sceneOnUpdate = onUpdate;
+        // Task 6: flip the e2e surface to the attached scene's name — the
+        // stage owns the `data-active-scene` attribute; the caller does NOT
+        // reach through `shared.app.canvas` (headless Chromium has no live
+        // canvas, so a page-side setAttribute would be a silent no-op).
+        if (sceneName) setActiveScene(sceneName);
         setInteractive(true);
       },
       detach: () => {
         sceneRoot.removeChildren();
+        sceneOnUpdate = undefined;
         setActiveScene("none");
         setInteractive(false);
       },
@@ -246,6 +258,10 @@ export function PixiAmbientStage(): React.JSX.Element {
             updateCookies();
             paintRails();
           }
+          // Task 6: drive the attached interactive scene (S0/S1 update(dt))
+          // in the SAME shared loop — one rAF, one GL context. The scene
+          // owns its timing; the stage owns the frame + the repaint.
+          if (sceneOnUpdate) sceneOnUpdate(dt);
           app.renderer.render({ container: app.stage });
         }
         rafId = requestAnimationFrame(loop);

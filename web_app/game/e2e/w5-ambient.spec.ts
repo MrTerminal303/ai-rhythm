@@ -1,11 +1,15 @@
-// e2e/w5-ambient.spec.ts — W2 visual upgrade (Task 2) — the global
-// PixiAmbientStage smoke row: the ONE 1920×1080 WebGL canvas behind every
+// e2e/w5-ambient.spec.ts — W2 visual upgrade (Task 2 + Task 6) — the global
+// PixiAmbientStage smoke rows: the ONE 1920×1080 WebGL canvas behind every
 // route.
 //
 //   - exactly one `[data-testid="ambient-stage"]` canvas on a form route
 //     (`/settings`), `data-active-scene="none"`, `data-ambient-paused="false"`
 //     (ambient-only routes: no interactive scene attached, the rAF loop is
 //     running).
+//   - Task 6: the interactive S0/S1 routes (`/`, `/library`) ride the SAME
+//     canvas: `data-active-scene="s0"` / `"s1"` on `[data-testid="ambient-stage"]`
+//     and the WebGL-context counter from Task 2 still reads exactly ONE for
+//     the whole session (no second GL context from a second `Application`).
 //   - the shared app is the single instance: `whenSharedPixiReady()` in the
 //     page resolves to the SAME `Application` that owns the one WebGL
 //     context. `page.addInitScript()` intercepts `HTMLCanvasElement
@@ -21,22 +25,44 @@
 
 import { expect, test } from "@playwright/test";
 
-test("w5-ambient: exactly one ambient-stage canvas, one WebGL context, data-active-scene=none (FLOOR)", { tag: "@floor" }, async ({ page }) => {
-  // Count WebGL context creations for the whole page session — the
-  // Review Focus #1/#2 proof that the global PixiAmbientStage is the ONE
-  // Application (no second GL context from a later `app.init`).
-  await page.addInitScript(() => {
+/** Count WebGL2 context creations for the whole page session — the
+ *  Review Focus #1/#2 proof that the global PixiAmbientStage is the ONE
+ *  Application (no second GL context from a later `app.init`). Counts only
+ *  `webgl2`: Chromium fires a legacy `webgl` probe + the same handle's
+ *  `webgl2` upgrade as two `getContext` calls for one logical context, so
+ *  counting every `*webgl*` id yields 2–3 for a single context. A second
+ *  `Application` (the retired S0/S1 local ones) pushes the webgl2 count to
+ *  2 — that is the regression this assertion catches. */
+function addWebglContextCounter(page: import("@playwright/test").Page): void {
+  void page.addInitScript(() => {
     const proto = HTMLCanvasElement.prototype;
-    const orig = proto.getContext.bind(proto);
-    let webglCount = 0;
-    (window as unknown as { __webglContextCount?: () => number }).__webglContextCount = () => webglCount;
-    // Replace getContext with a counting wrapper. The original is captured
-    // via `.bind` (stable reference) so the override does not recurse.
+    const desc = Object.getOwnPropertyDescriptor(proto, "getContext");
+    if (!desc || typeof desc.value !== "function") return;
+    const orig = desc.value;
+    let webgl2Count = 0;
+    (window as unknown as { __webgl2ContextCount?: () => number }).__webgl2ContextCount = () => webgl2Count;
+    // Wrap via `.call(this, …)` (NOT `.bind`): Pixi's `app.init` probes
+    // `getContext` across several context ids + null-checks the returned
+    // handle; a `.bind`-ed prototype override (the pre-Task-6 shape) breaks
+    // the `this`-dependent WebGL context-creation path so the stage's
+    // `app.init()` rejects and `inited` never flips. The `.call` shape keeps
+    // the per-element receiver + exact arguments intact.
     proto.getContext = function (this: HTMLCanvasElement, contextId: string, options?: unknown) {
-      if (contextId.startsWith("webgl")) webglCount++;
-      return orig(contextId, options as never);
+      if (contextId === "webgl2") webgl2Count++;
+      return orig.call(this, contextId, options);
     } as typeof proto.getContext;
   });
+}
+
+/** Read back the session's WebGL2-context count (0 if the counter never ran). */
+async function readWebglContextCount(page: import("@playwright/test").Page): Promise<number> {
+  return page.evaluate(
+    () => (window as unknown as { __webgl2ContextCount?: () => number }).__webgl2ContextCount?.() ?? 0,
+  );
+}
+
+test("w5-ambient: exactly one ambient-stage canvas, one WebGL context, data-active-scene=none (FLOOR)", { tag: "@floor" }, async ({ page }) => {
+  addWebglContextCounter(page);
 
   await page.goto("/settings");
   // Wait for the ambient stage's canvas to mount (a layout.tsx mount, so
@@ -53,6 +79,64 @@ test("w5-ambient: exactly one ambient-stage canvas, one WebGL context, data-acti
   // The ONE WebGL context proof: count the getContext("webgl*") calls.
   // The shared app created exactly one; no later task's `app.init` added
   // a second.
-  const count = await page.evaluate(() => (window as unknown as { __webglContextCount?: () => number }).__webglContextCount?.() ?? 0);
+  const count = await readWebglContextCount(page);
   expect(count, `exactly one WebGL context created (got ${count})`).toBe(1);
 });
+
+// Task 6: S0 (`/`) and S1 (`/library`) ride the shared stage's ONE WebGL
+// context — no second `Application` per route. The stage's `attach()`
+// drops `pointer-events:none` + `aria-hidden` and the shared rAF loop
+// drives the screen's `update(dt)`. The session counter still reads
+// exactly one (the S0/S1 routes add NO second context).
+test("w5-ambient: S0 + S1 share the ONE WebGL context (Task 6, FLOOR)", { tag: "@floor" }, async ({ page }) => {
+  addWebglContextCounter(page);
+
+  // S0 — the main menu attaches to the shared stage's sceneRoot. The S0
+  // mount is async (awaits `whenSharedPixiReady` + `listCharts`), so the
+  // `data-active-scene` attribute flips a few ms after the canvas mounts —
+  // poll it instead of a hard-wait `expect`.
+  await page.goto("/");
+  // The canvas mounts in layout.tsx BEFORE the S0 page's async effect
+  // resolves (the effect awaits `whenSharedPixiReady` which only resolves
+  // after the stage's `app.init()` settles). On a cold-load the canvas is
+  // present but the S0 scene is not yet attached — poll for the attribute
+  // flip (which happens a few ms after the page's effect resolves).
+  const canvas = page.getByTestId("ambient-stage");
+  // Wait for the canvas to be in the DOM (it mounts synchronously in the
+  // layout, before the page's async effect runs).
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  // Poll for the S0 scene to attach (the attribute flips when the page's
+  // async effect resolves — a few ms after the canvas mounts).
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, {
+      timeout: 15_000,
+      message: 'S0 scene attached — canvas data-active-scene="s0"',
+    })
+    .toBe("s0");
+  // The shared app is the only WebGL context (no second one from the
+  // S0 route's own `Application` mount — retired in Task 6).
+  expect(await readWebglContextCount(page), "S0 adds no second WebGL context").toBe(1);
+
+  // S1 — the song-select route swaps the attached scene (same canvas,
+  // same context). The S0 unmount's `detach()` ran; the S1 attach
+  // re-hands the canvas back to interactive. S1's mount is also async —
+  // poll the attribute (the S1 effect awaits `whenSharedPixiReady` +
+  // `listCharts`, which resolves a few ms after navigation completes).
+  await page.goto("/library");
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, {
+      timeout: 15_000,
+      message: 'S1 scene attached — canvas data-active-scene="s1"',
+    })
+    .toBe("s1");
+  // Still exactly ONE WebGL context for the whole session — S1 did not
+  // spin up a second `Application`.
+  expect(await readWebglContextCount(page), "S1 adds no second WebGL context").toBe(1);
+});
+

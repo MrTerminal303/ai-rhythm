@@ -9,7 +9,7 @@
 // page renders <UnsupportedDevice/>); "low" skips the atlas and renders at
 // LOW_GRAPHICS.resolutionScale; "full" loads the atlas at native resolution.
 
-import { Assets, type Spritesheet } from "pixi.js";
+import { Application, Assets, type Spritesheet } from "pixi.js";
 import type { Beatmap } from "@airhythm/shared";
 import { probeGraphicsTier, resolutionScaleForTier, type TierDecision } from "./graphics-tier.js";
 import { PixiRenderer, type PixiRendererOptions } from "./renderer-pixi.js";
@@ -33,11 +33,27 @@ export interface PixiInitArgs {
   /** Presentation opts forwarded to the renderer (the page reads settings at run start). */
   presentation?: PixiRendererOptions;
   /**
+   * Task 7 (Phase 2): the global shared Pixi `Application` (PixiAmbientStage).
+   * When supplied, `initPixiRenderer` hands it straight through to
+   * `PixiRendererOptions.sharedApp` so `/play` rides the ambient stage's ONE
+   * GL context instead of building its own `new Application()`; the ambient
+   * stage pauses its rAF + hides `ambientRoot` first, and resumes + re-paints
+   * the ambient root when the page unmounts.
+   */
+  sharedApp?: Application;
+  /**
    * The tier probe. Defaults to the real `probeGraphicsTier` cascade (T8);
    * a caller may inject a decision (tests, an operator override) — the cascade
    * is the production path, not a seam nobody wires.
    */
   probe?: (a: { canvas: HTMLCanvasElement }) => Promise<TierDecision>;
+  /**
+   * T11 (PLAN-4week): real preload progress callback. Fires with a 0–100
+   * percentage as the atlas load settles (the only measurable asset step in
+   * the play-page init — fonts/SFX are small and load in parallel). The page
+   * wires this to the "Preparing…" overlay's progress bar. Omitted → no callback.
+   */
+  onProgress?: (pct: number) => void;
 }
 
 /** W5 T13 (A9): the "full" tier's atlas fetch bound — a route that outlasts
@@ -58,6 +74,7 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
   // `Promise.race` against a 5 s timer, so a slow atlas no longer stalls init.
   let initialAtlasState: "loaded" | "fallback" = "fallback";
   if (tier === "full") {
+    a.onProgress?.(10); // atlas fetch started
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const sheet: Spritesheet = await Promise.race([
@@ -71,15 +88,20 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
       ]);
       void sheet; // frames are cached; the renderer's textured path picks them up
       initialAtlasState = "loaded";
+      a.onProgress?.(80); // atlas settled
     } catch {
       /* atlas failed / aborted — the code-drawn fallback renders (the W2 permanent-fallback rule) */
       initialAtlasState = "fallback";
+      a.onProgress?.(80); // fallback committed
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
   }
   const renderer = new PixiRenderer(a.canvas, a.chart, {
     ...a.presentation,
+    // Task 7: forward the shared ambient app (the /play exclusive handoff) so the
+    // renderer builds its scene graph into the stage's ONE Application.
+    sharedApp: a.sharedApp,
     tier,
     // T8: the low tier's DRAWING-BUFFER reduction (not a CSS upscale).
     resolutionScale: resolutionScaleForTier(tier),
@@ -90,5 +112,6 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
   // GL backend is actually up before the page draws (B6: webglReady is set
   // by the caller right after this resolves — NOT by the renderer itself).
   await renderer.whenReady();
+  a.onProgress?.(100); // renderer ready
   return renderer;
 }

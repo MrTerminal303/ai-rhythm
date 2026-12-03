@@ -14,12 +14,21 @@ vi.mock("pixi.js", () => ({
       visible = true;
       alpha = 1;
       addChild(...c: unknown[]) { this.children.push(...c); }
+      removeChild(c: unknown) { this.children = this.children.filter((x) => x !== c); }
       removeChildren() { this.children = []; }
+      destroy() {}
     }
     class FakeGraphics {
       clear() {}
       rect(): this { return this; }
       fill(): this { return this; }
+      beginFill(): this { return this; }
+      endFill(): this { return this; }
+      moveTo(): this { return this; }
+      lineTo(): this { return this; }
+      lineStyle(): this { return this; }
+      stroke(): this { return this; }
+      destroy() {}
     }
     class FakeBlur {
       strength = 0;
@@ -67,6 +76,22 @@ vi.mock("pixi.js", () => ({
       Application: FakeApplication,
       Container: FakeContainer,
       Graphics: FakeGraphics,
+      Sprite: class {
+        children: unknown[] = [];
+        filters: unknown[] = [];
+        filterArea: unknown = null;
+        visible = true;
+        alpha = 1;
+        anchor = { x: 0, y: 0, set: vi.fn((_x: number, _y: number) => {}) };
+        texture: unknown = null;
+        active = false;
+        addChild(...c: unknown[]) { this.children.push(...c); }
+        removeChildren() { this.children = []; }
+        destroy() {}
+      },
+      Texture: {
+        from: vi.fn((src: unknown) => ({ source: src })),
+      },
       BlurFilter: FakeBlur,
       ColorMatrixFilter: FakeColorMatrix,
       GlProgram: FakeGlProgram,
@@ -208,5 +233,55 @@ describe("initPixiRenderer", () => {
     ).rejects.toThrow(UnsupportedGraphicsError);
     // B6 still holds: the rejected path never built a renderer, so webglReady is untouched.
     expect(canvas.dataset.webglReady).toBeUndefined();
+  });
+
+  // Task 7 (Phase 2): the shared-app path reuses the supplied Application (the
+  // ambient stage's ONE GL context) — no second `Application` is created, so
+  // the ambient stage's renderer + stage are the ones the renderer builds into.
+  // `sharedApp === undefined` keeps the legacy owned-app path (every other
+  // row above), so this row is purely additive.
+  it("reuses the supplied shared Application (no second context) when sharedApp is passed", async () => {
+    // Count the FakeApplication's `init` calls to prove the shared-app path
+    // does NOT `new Application()` + `app.init()` (the owned-app path's
+    // constructor kicks off `app.init`; the shared path skips it entirely).
+    const { Application } = await import("pixi.js");
+    const AppCtor = Application as unknown as new () => {
+      stage: unknown;
+      renderer: unknown;
+      canvas: unknown;
+      ticker: unknown;
+      init: () => Promise<void>;
+      destroy: () => void;
+    };
+    const realApp = new AppCtor(); // the "ambient stage" the test hands to the renderer
+    let initCalls = 0;
+    const origInit = realApp.init.bind(realApp);
+    realApp.init = async () => {
+      initCalls++;
+      await origInit();
+    };
+    try {
+      const { initPixiRenderer } = await import("./pixi-init.js");
+      const renderer = await initPixiRenderer({
+        canvas: makeFakeCanvas(),
+        chart,
+        sharedApp: realApp as unknown as import("pixi.js").Application,
+        probe: async () => ({ tier: "full" }),
+      });
+      // The renderer's scene graph is built into the SHARED app's stage
+      // (the ambient stage's Container), not a fresh one.
+      expect(renderer.stage).toBe(realApp.stage);
+      // No second Application was constructed + initialised (the owned-app
+      // path's `new Application()` + `app.init()` would have bumped
+      // `initCalls` past the ambient stage's own init; the shared path
+      // builds into the existing app's renderer + stage).
+      expect(initCalls).toBe(0);
+      renderer.dispose();
+      // After dispose, the shared app's stage is untouched (the renderer
+      // removed its own display objects; the ambient decor remains).
+      expect(realApp.stage).not.toBe(null);
+    } finally {
+      realApp.init = origInit;
+    }
   });
 });

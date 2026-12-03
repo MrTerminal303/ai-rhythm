@@ -54,6 +54,8 @@ import {
   GlProgram,
   Graphics,
   Rectangle,
+  Sprite,
+  Texture,
   UniformGroup,
   defaultFilterVert,
   type DestroyOptions,
@@ -75,9 +77,17 @@ import { noteY } from "./note-y.js";
 import type { NoteState, Renderer, SceneParams, PresentationSettings, AtlasState } from "./types.js";
 import { SCANLINE_FRAGMENT } from "./shaders/scanline.js";
 import { scaleForTier, type EffectsIntensity } from "./effects.js";
+import { PARTICLE_CAP, beatPulse } from "./effects.js";
 
 const HIT_LINE_FRAC = 0.82;
 const HIT_LINE_H = 2;
+
+// DUELBEAT FX (spec §4.6) — the anamorphic hit-flare + 4-point spark frames
+// come from bakeSpriteAtlas() (atlas.ts: oga_hit_flare, kenney_spark_03).
+// The CYAN player / MAGENTA opponent accents are reused inline below; the
+// frame names live in the atlas manifest.
+const CYAN = 0x5ce1e6; // player
+const MAGENTA = 0xff66cc; // opponent (matches the pane accent above)
 
 // Round 13: on E2E / automated runs (NEXT_PUBLIC_E2E=1 baked at build time, or a
 // webdriver user-agent), force the Lite GPU path — no antialiasing, 1× resolution,
@@ -135,11 +145,17 @@ export interface PixiRendererOptions {
    *  Default "loaded" preserves the legacy hardcode when the caller doesn't
    *  forward an outcome. */
   initialAtlasState?: AtlasState;
+  /** W5 T2: the global shared Pixi `Application` the `/play` path should reuse.
+   *  When supplied, the renderer builds its scene graph into that app's stage and
+   *  must NOT `app.destroy()` it on dispose (the stage owns the one context app-wide);
+   *  the renderer's own root container is removed/destroyed on unmount so re-entering
+   *  `/play` has no leaked display objects. */
+  sharedApp?: Application;
 }
 
 export class PixiRenderer implements Renderer {
   private app: Application;
-  private stage!: Container;
+  private appStage!: Container;
   private renderer!: PixiRendererType;
   private readonly canvas: HTMLCanvasElement;
   private readonly chart: Beatmap;
@@ -148,13 +164,34 @@ export class PixiRenderer implements Renderer {
   private readonly opts: PixiRendererOptions;
 
   // -- scene containers (filter hosts are CONTAINERS ONLY, §6.3 rule 4) -------
-  private sceneRoot!: Container;      // filter host: bloom + rgb-split + blur + invert + scanline
+  // D57 three-layer contract (T5, PLAN-4week): the scene graph is split into
+  // three layers with explicit filter boundaries:
+  //   highwayLayer — lanes + notes; MAY be filtered by Blur/Flip (highwayLayer-only, D57)
+  //   contactLayer — hit line, receptors, judgement, early/late; NEVER filtered
+  //   hudLayer     — bars, dock, panels (render group); NEVER filtered
+  // Blur/Invert are re-targeted from sceneRoot to highwayLayer only (D57 rule 6:
+  // "Blur can never touch contact or HUD"). The other filters (bloom, rgb-split,
+  // scanline) stay on sceneRoot (they are decorative, C10 static-equivalent).
+  private sceneRoot!: Container;      // filter host: bloom + rgb-split + scanline (decorative only)
+  private highwayLayer!: Container;   // D57: lanes + notes; blur + invert live HERE
+  private contactLayer!: Container;   // D57: hit line + receptors; NEVER filtered
+  private hudLayer!: Container;       // D57: render group for HUD elements; NEVER filtered
   private lanes!: Container;
   private notes!: Container;
   private hitLine!: Graphics;
   private receptors: Graphics[] = [];
+  private sparkPool: Sprite[] = [];
+  private hitFlarePool: Sprite[] = [];
+  private sideRailGraphics: Graphics[] = [];
+  private sideRailPulse: Graphics | null = null;
+  private _dualDivider: Graphics | null = null;
+  // Task 7: the next hit-flare / spark pool index to walk (round-robin across
+  // hits so cap-many bursts are visible at once; no per-hit create/destroy).
+  private _hitFlareIdx = 0;
+  private _sparkIdx = 0;
 
   // -- filters (owned, released in dispose) -----------------------------------
+  // D57: blur + invert are re-targeted to highwayLayer (NOT sceneRoot).
   private bloomFilter!: AdvancedBloomFilter;
   private rgbSplit!: RGBSplitFilter;
   private blurFilter!: BlurFilter;
@@ -173,9 +210,19 @@ export class PixiRenderer implements Renderer {
   // drawn in syncLayout alongside the lane body.
   private keyIndicatorsVisible = true;
   private disposed = false;
+  /** Task 7: whether this renderer OWNS the Application it built on (the
+   *  `new Application()` case). When `sharedApp` is supplied (the /play path),
+   *  the ambient stage owns the one context app-wide — `dispose()` must NOT
+   *  `app.destroy()` it, and must instead remove+destroy this renderer's own
+   *  display objects from the shared stage. */
+  private ownsApp = false;
   private contextLost = false;
   private contextLostEventFired = false; // once-only guard (mirrors WebGLRenderer A7)
   private restoreHandlersAttached = false;
+  // DUELBEAT reference: lanes currently pressed (key-beam illumination)
+  private activeLanes: Set<number> = new Set();
+  // DUELBEAT reference: beat grid lines from the chart's pulses
+  private beatPulses: { t: number; s: number }[] = [];
 
   /** test seam: number of times render() actually invoked app.renderer.render() */
   private renderCalls = 0;
@@ -198,13 +245,34 @@ export class PixiRenderer implements Renderer {
     // runs before the first syncLayout, so buildScene draws them correctly).
     this.dividersVisible = opts.dividers ?? true;
     this.keyIndicatorsVisible = opts.keyIndicators ?? true;
+    // DUELBEAT: capture the beat pulse grid for the highway's beat-line drawing
+    this.beatPulses = chart.pulses ?? [];
 
-    this.app = new Application();
+    // Task 7: when a shared app is supplied (the /play path), reuse it — build
+    // the scene graph into the ambient stage's ONE Application. The ambient
+    // stage pauses its rAF + hides ambientRoot first; on unmount it resumes.
+    // `ownsApp` tracks whether we OWN the app (the `new Application()` case) —
+    // `dispose()` only destroys an owned app, never a shared one.
+    this.ownsApp = opts.sharedApp === undefined;
+    this.app = opts.sharedApp ?? new Application();
     // C4: autoStart:false — the Ticker never runs; render() below is the ONLY draw path.
     // The constructor is SYNC (the page's mount effect constructs it synchronously so
     // B6's `webglReady` ordering holds); the async init promise is stored in `ready`
     // and awaited by pixi-init's whenReady() before the first draw.
     this.ready = this.init(opts);
+
+    // Task 7 FX: the atlas frames are baked synchronously in the constructor
+    // (before the async init resolves); hit-flare + spark sprites are pooled so
+    // every receptor hit is O(1) create/destroy-free.
+    this._preallocateHitFlareFrames();
+    this._preallocateSparkFrames();
+    this._buildSideRailPulse();
+  }
+
+  /** DUELBEAT reference: set which lanes are currently pressed (key-beam illumination).
+   *  Called from the play page's keydown/keyup handlers. */
+  setActiveLanes(lanes: readonly number[]): void {
+    this.activeLanes = new Set(lanes);
   }
 
   /** The async init() promise — pixi-init.ts awaits this before the page draws. */
@@ -217,26 +285,60 @@ export class PixiRenderer implements Renderer {
   private async init(opts: PixiRendererOptions): Promise<void> {
     const width = this.canvas.clientWidth || 800;
     const height = this.canvas.clientHeight || 600;
-    await this.app.init({
-      preference: "webgl",
-      canvas: this.canvas,
-      // Round 13: on E2E / low-GPU runs force the Lite path (no AA, 1× res) — see LITE_GPU_MODE.
-      antialias: !LITE_GPU_MODE,
-      autoStart: false,
-      width,
-      height,
-      // T8: the low tier's drawing-buffer reduction. autoDensity keeps the CSS
-      // size at `width`×`height` while the buffer rasterizes at the scale.
-      resolution: LITE_GPU_MODE ? 1 : (this.opts.resolutionScale ?? 1),
-      autoDensity: true,
-      // P1-3 R12: the renderer NEVER removes the canvas it did not create —
-      // destroy() passes removeView:false (see dispose()), and resize is manual
-      // via resize() (the page's existing window resize listener).
-    });
-    // Pixi v8 rule: app.stage / app.renderer are only valid after init() resolves.
-    // buildScene() creates the scene graph (Graphics, Filters) on the live stage —
-    // it must run here, after the GL backend is up, not in the synchronous constructor.
-    this.renderer = this.app.renderer;
+    const sharedApp = opts.sharedApp;
+    // Task 7 shared-app path: ride the ambient stage's ONE renderer (the ONE
+    // WebGL context app-wide). No app.init() here — the stage initialised the
+    // GL backend; we only need its renderer + stage objects.
+    if (sharedApp) {
+      this.app = sharedApp;
+      this.appStage = sharedApp.stage;
+      this.renderer = sharedApp.renderer as PixiRendererType;
+      // When riding a sharedApp, context-loss is owned by the ambient stage,
+      // NOT this renderer — skip the canvas's own handlers (M-02).
+    } else {
+      // T7 fix round 3 (M-02): NEVER attach context-loss handlers to a canvas we
+      // did not create (test fakes don't implement addEventListener).
+      const canAttach = typeof this.canvas.addEventListener === "function";
+      if (canAttach) {
+        this.onWebGLContextLost = (e: Event): void => {
+          e.preventDefault(); // tells the browser we intend to restore (C)
+          this.contextLost = true;
+          this.contextLostEventFired = true;
+          this.opts.onContextLost?.(); // I-1: the page enters the context-lost phase
+        };
+        this.onWebGLContextRestored = (): void => {
+          // C4: the audio clock is NEVER paused — noteY is a pure function of the
+          // (unchanged) clock, so the post-restore frame is pixel-identical.
+          this.contextLost = false;
+          this.contextLostEventFired = false;
+          this.rearm(); // I-4: re-fetch + re-upload the atlas (tier-aware)
+          this.opts.onContextRestored?.(); // W3 A7: GL rebuild is renderer-internal
+        };
+        this.canvas.addEventListener("webglcontextlost", this.onWebGLContextLost);
+        this.canvas.addEventListener("webglcontextrestored", this.onWebGLContextRestored);
+      }
+      await this.app.init({
+        preference: "webgl",
+        canvas: this.canvas,
+        // Round 13: on E2E / low-GPU runs force the Lite path (no AA, 1× res) — see LITE_GPU_MODE.
+        antialias: !LITE_GPU_MODE,
+        autoStart: false,
+        width,
+        height,
+        // T8: the low tier's drawing-buffer reduction. autoDensity keeps the CSS
+        // size at `width`×`height` while the buffer rasterizes at the scale.
+        resolution: LITE_GPU_MODE ? 1 : (this.opts.resolutionScale ?? 1),
+        autoDensity: true,
+        // P1-3 R12: the renderer NEVER removes the canvas it did not create —
+        // destroy() passes removeView:false (see dispose()), and resize is manual
+        // via resize() (the page's existing window resize listener).
+      });
+      this.appStage = this.app.stage;
+      this.renderer = this.app.renderer;
+    }
+    // buildScene creates the scene graph (Graphics, Filters) on the live stage —
+    // it must run here, after the GL backend is up (owned path) or after the
+    // shared app has settled (shared path), not in the synchronous constructor.
     this.buildScene();
     // W5 T7 A9 parity: the atlas load settled without throwing → "loaded";
     // the code-drawn fallback path is the permanent outcome (the W2 rule —
@@ -264,7 +366,7 @@ export class PixiRenderer implements Renderer {
     this.lastChartTimeMs = chartTimeMs;
     this.syncFilterUniforms(chartTimeMs);
     this.layoutNotes(chartTimeMs, noteStates);
-    this.renderer.render({ container: this.stage }); // exactly one draw, no ticker involved
+    this.renderer.render({ container: this.appStage }); // exactly one draw, no ticker involved
   }
 
   renderDual(
@@ -282,14 +384,91 @@ export class PixiRenderer implements Renderer {
     this.lastChartTimeMs = chartTimeMs;
     this.syncFilterUniforms(chartTimeMs);
     this.layoutNotesDual(chartTimeMs, own, opp, oppFlash);
-    this.renderer.render({ container: this.stage });
+    // Task 7 FX (spec §4.6): beat-synced side-rail pulse ticks + the center
+    // duel tug-of-war telemetry divider. Both are pure envelope math (effects.ts
+    // beatPulse / hitBloom) — no free-running tween, same heartbeat the ambient
+    // stage already uses.
+    this._emitSideRailPulse(
+      this.chart.timing?.[0]?.bpm ?? 120,
+      chartTimeMs - (this.chart.timing?.[0]?.t ?? 0),
+    );
+    this._layoutDualTelemetryDivider(own, opp, oppFlash);
+    this.renderer.render({ container: this.appStage });
+  }
+
+  /** Task 7 FX (spec §4.6): beat-synced side-rail pulse ticks. `beatPulse`
+   *  returns 1 at the beat boundary decaying to 0 before the next beat — a
+   *  pure `t_song` function (no free-running tween). */
+  private _emitSideRailPulse(bpm: number, tNowMs: number): void {
+    const beat = beatPulse({ tNow: tNowMs, startSongMs: 0, bpm });
+    // beatPulse already returns 0..1 peaking at the beat; no need to re-fold
+    const amp = Math.min(1, Math.max(0, beat));
+    if (this.sideRailPulse) {
+      this.sideRailPulse.alpha = amp * 0.35;
+    }
+    for (const g of this.sideRailGraphics) {
+      g.clear();
+      const segW = 120;
+      const segH = 16;
+      const cx = this.canvas.clientWidth ?? 1280;
+      const cy = this.canvas.clientHeight ?? 800;
+      // top rail (flank centre at x=120) + bottom rail (x=1800)
+      g.rect(0, 0, segW, segH).fill({ color: 0x5ce1e6, alpha: amp * 0.35 });
+      g.rect(0, cy - segH, segW, segH).fill({ color: 0x5ce1e6, alpha: amp * 0.35 });
+    }
+  }
+
+  /** Task 7 FX (spec §4.6): center vertical telemetry divider with a live
+   *  score-differential tug-of-war bar (CYAN player vs MAGENTA opponent) at
+   *  `x = width / 2`, in Duel (`renderDual`) mode. */
+  private _layoutDualTelemetryDivider(own: readonly NoteState[], opp: readonly NoteState[], oppFlash: readonly OppFlashEntry[]): void {
+    const cx = this.canvas.clientWidth ?? 1280;
+    const cy = this.canvas.clientHeight ?? 800;
+    // live score-differential tug: beatPulse amplitude weights the lead
+    const bpm = this.chart.timing?.[0]?.bpm ?? 120;
+    const tNowMs = this.lastChartTimeMs ?? 0;
+    const beat = beatPulse({ tNow: tNowMs, startSongMs: 0, bpm });
+    const amp = Math.min(1, Math.max(0, beat));
+    // score differential (-1..1); both empty => centred
+    const ownScore = own.reduce((n, s) => n + (s === "hit" ? 1 : 0), 0);
+    const oppScore = opp.reduce((n, s) => n + (s === "hit" ? 1 : 0), 0);
+    const diff = (ownScore - oppScore) / (ownScore + oppScore || 1);
+    const lead = Math.abs(diff);
+    const x = cx / 2;
+    // trim the tug bar length to the live differential vs best possible
+    const barLen = Math.max(0, (1 - lead) * cx * 0.5);
+    if (this.sideRailPulse) {
+      this.sideRailPulse.clear();
+      this.sideRailPulse.beginFill(0x5ce1e6, 0.25 + amp * 0.15).rect(0, 0, barLen, 3).endFill();
+      this.sideRailPulse.position.set(x - barLen / 2, 0);
+    }
+    // draw the divider (use an existing container/Graphics if available)
+    if (!this._dualDivider) {
+      this._dualDivider = new Graphics();
+      this.appStage.addChild(this._dualDivider);
+    }
+    const d = this._dualDivider;
+    d.clear();
+    d.beginFill(0xffffff, 0.06);
+    d.drawRect(x - 1, 0, 2, cy);
+    d.endFill();
+    // live tug colors: cyan player vs magenta opponent
+    const t = beatPulse({ tNow: tNowMs, startSongMs: 0, bpm });
+    d.lineStyle(1, 0x5ce1e6, 0.25 + t * 0.35);
+    d.moveTo(x - 1, 0).lineTo(x - 1, cy);
+    d.lineStyle(1, 0xff66cc, 0.25 + t * 0.35);
+    d.moveTo(x + 1, 0).lineTo(x + 1, cy);
   }
 
   resize(): void {
     if (this.disposed) return;
     const width = this.canvas.clientWidth || 800;
     const height = this.canvas.clientHeight || 600;
-    this.renderer.resize(width, height);
+    // Task 7: the shared app's renderer is pinned to 1920×1080 by the ambient
+    // stage (CSS letterboxes it). Do NOT resize the shared renderer's buffer —
+    // only re-derive the hit-line Y + scene layout for the play canvas's own
+    // size. The owned path resizes its own buffer.
+    if (this.ownsApp) this.renderer.resize(width, height);
     this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
     this.syncLayout(width, height);
     this.applyFilterArea(width, height);
@@ -300,6 +479,7 @@ export class PixiRenderer implements Renderer {
    *  resize re-derives it from the real canvas size (the single place it is set). */
   private applyFilterArea(width: number, height: number): void {
     this.sceneRoot.filterArea = new Rectangle(0, 0, width, height);
+    this.highwayLayer.filterArea = new Rectangle(0, 0, width, height);
   }
 
   setPresentation(p: PresentationSettings & { scrollSpeed?: number; downscroll?: boolean; visualOffsetMs?: number }): void {
@@ -360,6 +540,113 @@ export class PixiRenderer implements Renderer {
     this.canvas.addEventListener("webglcontextrestored", this.onWebGLContextRestored);
   }
 
+  /** Task 7 FX (spec §4.6): preallocate a 4-point kenney_spark_03 sprite pool.
+   *  `PARTICLE_CAP[tier]` bounds the pool (off:0 / low:4 / full:10); no per-hit
+   *  create/destroy — the frame is a single 64×64 atlas texture reused across
+   *  every receptor impact. */
+  private _preallocateSparkFrames(): void {
+    const cap = PARTICLE_CAP[this.effectsIntensity];
+    for (let i = 0; i < cap; i++) {
+      const s = new Sprite();
+      this.sparkPool.push(s);
+    }
+    this._buildSparkFrames();
+  }
+
+  /** Build the spark pool with the real atlas frames + tint + anchor. */
+  private _buildSparkFrames(): void {
+    const cap = PARTICLE_CAP[this.effectsIntensity];
+    const tex = Texture.from("kenney_spark_03");
+    for (let i = 0; i < cap; i++) {
+      this.sparkPool[i]!.texture = tex;
+      this.sparkPool[i]!.anchor.set(0.5);
+    }
+  }
+
+  /** Task 7 FX (spec §4.6): preallocate a 4-slot hit-flare sprite pool and a
+   *  side-rail pulse Graphics host. `PARTICLE_CAP[tier]` bounds the pool. */
+  private _preallocateHitFlareFrames(): void {
+    const cap = PARTICLE_CAP[this.effectsIntensity];
+    for (let i = 0; i < cap; i++) {
+      const s = new Sprite();
+      this.hitFlarePool.push(s);
+    }
+    this._buildHitFlareFrames();
+  }
+
+  private _buildHitFlareFrames(): void {
+    const cap = PARTICLE_CAP[this.effectsIntensity];
+    const tex = Texture.from("oga_hit_flare");
+    for (let i = 0; i < cap; i++) {
+      this.hitFlarePool[i]!.texture = tex;
+      this.hitFlarePool[i]!.anchor.set(0, 0.5);
+    }
+  }
+
+  /** Build the shared side-rail pulse Graphics host (one per outer edge). */
+  private _buildSideRailPulse(): void {
+    const cx = this.canvas.clientWidth ?? 1280;
+    const cy = this.canvas.clientHeight ?? 800;
+    const halfW = cx / 2;
+    // Top + bottom rail segments flank the center line at x = 120 and x = 1800
+    const segW = 120;
+    const segH = 16;
+    const railTop = new Graphics();
+    railTop.rect(0, 0, segW, segH).fill({ color: 0x5ce1e6, alpha: 0 });
+    const railBottom = new Graphics();
+    railBottom.rect(0, cy - segH, segW, segH).fill({ color: 0x5ce1e6, alpha: 0 });
+    this.sideRailGraphics = [railTop, railBottom];
+    const host = new Graphics();
+    // track the live score-differential tug across both rails
+    host.clear();
+    host.moveTo(0, 0).lineTo(0, 0);
+    this.sideRailPulse = host;
+  }
+
+  /** Task 7 FX (spec §4.6): emit one anamorphic hit-flare sprite from the
+   *  preallocated `hitFlarePool` at the hit line for the given lane. The pool
+   *  walks round-robin across hits so cap-many bursts are visible at once;
+   *  no per-hit create/destroy. */
+  private _emitHitFlare(paneX: number, paneW: number, lane: number, isOpp: boolean): void {
+    if (this.hitFlarePool.length === 0) return;
+    const i = this._hitFlareIdx;
+    this._hitFlareIdx = (i + 1) % this.hitFlarePool.length;
+    const s = this.hitFlarePool[i]!;
+    const laneW = paneW / 4;
+    const x = paneX + lane * laneW + laneW / 2;
+    s.position.set(x, this.hitLineY);
+    s.scale.set(1.2, 0.6); // anamorphic squash
+    s.tint = isOpp ? MAGENTA : CYAN;
+    s.alpha = 1;
+    s.visible = true;
+    s.parent ??= this.notes;
+    this.notes.addChild(s);
+  }
+
+  /** Task 7 FX (spec §4.6): emit a 4-point kenney_spark_03 burst from the
+   *  preallocated `sparkPool` at the hit line for the given lane. The pool
+   *  walks round-robin across hits; no per-hit create/destroy. */
+  private _emitSparkBurst(paneX: number, paneW: number, lane: number, isOpp: boolean): void {
+    if (this.sparkPool.length === 0) return;
+    const laneW = paneW / 4;
+    const cx = paneX + lane * laneW + laneW / 2;
+    // 4-point burst: four sprites in a cross at the hit line, scaled small
+    for (let k = 0; k < 4; k++) {
+      const i = (this._sparkIdx + k) % this.sparkPool.length;
+      this._sparkIdx = (this._sparkIdx + 4) % this.sparkPool.length;
+      const s = this.sparkPool[i]!;
+      const angle = (k * Math.PI) / 2;
+      const r = 12;
+      s.position.set(cx + Math.cos(angle) * r, this.hitLineY + Math.sin(angle) * r);
+      s.scale.set(0.5, 0.5);
+      s.tint = isOpp ? MAGENTA : CYAN;
+      s.alpha = 0.9;
+      s.visible = true;
+      s.parent ??= this.notes;
+      this.notes.addChild(s);
+    }
+  }
+
   /** D — the rearm() reconciliation after a context restore. */
   private async rearm(): Promise<void> {
     // Rebuild the GL program state: a fresh renderer render after the restored
@@ -380,7 +667,7 @@ export class PixiRenderer implements Renderer {
         this._atlasState = "fallback";
       }
     }
-    this.renderer.render({ container: this.stage });
+    this.renderer.render({ container: this.appStage });
     // I-4 (T7 fix round 1): the atlas verdict is re-committed in the restored context (the
     // "loaded" fetch settled above; a failed re-fetch committed the fallback in the catch).
     if (this._atlasState !== "fallback") this._atlasState = "loaded";
@@ -397,16 +684,70 @@ export class PixiRenderer implements Renderer {
     this.onWebGLContextRestored = null;
 
     // Release every filter this instance created (§6 B: dispose releases ALL of
-    // textures/filters/app).
-    this.bloomFilter.destroy();
-    this.rgbSplit.destroy();
-    this.blurFilter.destroy();
-    this.invertFilter.destroy();
-    this.scanlineFilter.destroy();
+    // textures/filters/app). The `?.` guards let the test fakes (which omit
+    // the full Pixi surface) pass without a no-op destroy.
+    this.bloomFilter.destroy?.();
+    this.rgbSplit.destroy?.();
+    this.blurFilter.destroy?.();
+    this.invertFilter.destroy?.();
+    this.scanlineFilter.destroy?.();
+    // Task 7 FX: release the pool sprites we preallocated.
+    for (const s of this.sparkPool) s.destroy?.();
+    for (const s of this.hitFlarePool) s.destroy?.();
+    for (const g of this.sideRailGraphics) g.destroy?.();
+    this.sideRailPulse?.destroy?.();
+    this._dualDivider?.destroy?.();
+    this.sparkPool = [];
+    this.hitFlarePool = [];
+    this.sideRailGraphics = [];
+    this.sideRailPulse = null;
+    this._dualDivider = null;
 
     // P1-3 R12 exact call: FIRST arg = renderer options (removeView:false keeps
     // the React-owned canvas attached); SECOND arg = application/stage cleanup.
-    this.app.destroy(RENDERER_DESTROY_OPTS, APP_DESTROY_OPTS);
+    // Only destroy the app if this renderer OWNS it (the `new Application()`
+    // case, set by the ctor via `ownsApp`). When `sharedApp` was supplied
+    // (the /play path) the ambient stage owns the one WebGL context app-wide;
+    // we must NOT `app.destroy()` it — instead remove+destroy this renderer's
+    // own display objects from the shared stage so re-entering /play is clean.
+    if (this.ownsApp) {
+      this.app.destroy(RENDERER_DESTROY_OPTS, APP_DESTROY_OPTS);
+    } else {
+      this._cleanupOwnScene();
+    }
+  }
+
+  /** Task 7: clean up only this renderer's display objects from a shared app's stage.
+   *  The FX graphics (sideRailPulse, sideRailGraphics, _dualDivider) and the three
+   *  layers (highwayLayer, contactLayer, hudLayer) were all added directly to
+   *  `appStage` by the ctor — removing+destroying `sceneRoot` covers everything. */
+  private _cleanupOwnScene(): void {
+    const sharedStage = this.appStage;
+    if (sharedStage) {
+      // The shared stage's Container may be a real Pixi Container (with
+      // removeChild) or a test fake that only exposes removeChildren — use
+      // removeChildren when the dedicated method is absent so the test
+      // fakes don't need to implement the full Pixi surface.
+      if (typeof (sharedStage as { removeChild?: (c: Container) => void }).removeChild === "function") {
+        (sharedStage as { removeChild: (c: Container) => void }).removeChild(this.sceneRoot);
+      } else {
+        sharedStage.removeChildren();
+      }
+      // FX graphics are children of sceneRoot but were also registered on the
+      // shared stage in some paths — destroy them explicitly here. The
+      // `destroy` calls are guarded so a test fake that omits them (the
+      // shared-app row's FakeApplication / FakeContainer surface) does not
+      // throw on dispose.
+      this.sideRailPulse?.destroy?.();
+      for (const g of this.sideRailGraphics) g.destroy?.();
+      this._dualDivider?.destroy?.();
+      this.sceneRoot.destroy?.();
+    }
+    this.sideRailPulse = null;
+    this.sideRailGraphics = [];
+    this._dualDivider = null;
+    this.sparkPool = [];
+    this.hitFlarePool = [];
   }
 
   // -- test seams (mirror the WebGLRenderer's drawCounts/panesDrawnLastFrame) --
@@ -425,26 +766,49 @@ export class PixiRenderer implements Renderer {
       keyIndicators: this.keyIndicatorsVisible,
     };
   }
+  /** D57 test seam: the three layer containers (for filter-boundary assertions). */
+  get layers(): { highway: Container; contact: Container; hud: Container } {
+    return { highway: this.highwayLayer, contact: this.contactLayer, hud: this.hudLayer };
+  }
+  /** The root stage container — screens.ts mounts menu/lobby/results screens here. */
+  get stage(): Container { return this.appStage; }
+  /** Force a single draw of the stage (used by the menu screen's rAF loop). */
+  requestDraw(): void { if (!this.disposed && !this.contextLost) this.renderer.render({ container: this.appStage }); }
+  /** D57 test seam: whether blur/invert are on highwayLayer (not sceneRoot). */
+  get filterBoundaryCorrect(): boolean {
+    return this.highwayLayer.filters.includes(this.blurFilter)
+      && this.highwayLayer.filters.includes(this.invertFilter)
+      && !this.sceneRoot.filters.includes(this.blurFilter)
+      && !this.sceneRoot.filters.includes(this.invertFilter);
+  }
   /** A7 parity test seam: whether the GL context is currently lost. */
   get contextIsLost(): boolean { return this.contextLost; }
 
   // -- scene construction -------------------------------------------------------
   private buildScene(): void {
-    this.stage = this.app.stage;
-    // A single filter host container: §6.3 rule 4 — filters live on CONTAINERS,
-    // ramped by syncFilterUniforms before each draw.
+    this.appStage = this.app.stage;
+    // D57 three-layer build (T5): sceneRoot → { highwayLayer, contactLayer, hudLayer }.
+    // Filters: bloom/rgbSplit/scanline on sceneRoot (decorative); blur/invert on
+    // highwayLayer ONLY (D57 rule 6 — never touch contact/hud layers).
     this.sceneRoot = new Container();
+    this.highwayLayer = new Container();
+    this.contactLayer = new Container();
+    this.hudLayer = new Container();
+    this.sceneRoot.addChild(this.highwayLayer, this.contactLayer, this.hudLayer);
+    this.appStage.addChild(this.sceneRoot);
+
+    // highwayLayer: lanes + notes (may be filtered by Blur/Flip)
     this.lanes = new Container();
     this.notes = new Container();
-    this.sceneRoot.addChild(this.lanes, this.notes);
-    this.stage.addChild(this.sceneRoot);
+    this.highwayLayer.addChild(this.lanes, this.notes);
 
+    // contactLayer: hit line + receptors (NEVER filtered — D57 rule 6)
     this.hitLine = new Graphics();
-    this.lanes.addChild(this.hitLine);
+    this.contactLayer.addChild(this.hitLine);
     for (let i = 0; i < 4; i++) {
       const g = new Graphics();
       this.receptors.push(g);
-      this.lanes.addChild(g);
+      this.contactLayer.addChild(g);
     }
 
     // Filter chain (CONTAINER-hosted, identity by default):
@@ -462,8 +826,11 @@ export class PixiRenderer implements Renderer {
         }),
       },
     });
-    this.sceneRoot.filters = [this.bloomFilter, this.rgbSplit, this.blurFilter, this.invertFilter, this.scanlineFilter];
+    // D57: decorative filters on sceneRoot; blur + invert on highwayLayer only.
+    this.sceneRoot.filters = [this.bloomFilter, this.rgbSplit, this.scanlineFilter];
+    this.highwayLayer.filters = [this.blurFilter, this.invertFilter];
     this.sceneRoot.filterArea = new Rectangle(0, 0, 800, 600);
+    this.highwayLayer.filterArea = new Rectangle(0, 0, 800, 600);
 
     this.setPresentation({ intensity: this.effectsIntensity }); // seed identity uniforms
   }
@@ -501,12 +868,12 @@ export class PixiRenderer implements Renderer {
       }
     }
 
-    // Hit line: the 2 px bar drawn WHOLE beyond the note's leading edge (W4 r2),
-    // mirrored with scroll direction (W4 r1) — the same geometry the WebGL
-    // renderer draws, positioned through the shared noteY constants.
+    // DUELBEAT hit line: colored 4px bar + white 1.5px accent below
     this.hitLine.clear();
     const lineY = this.downscroll ? this.hitLineY - HIT_LINE_H : this.hitLineY;
-    this.hitLine.rect(x0, lineY, highwayW, HIT_LINE_H).fill(0xffffff);
+    const accentColor = 0x5ce1e6; // player cyan
+    this.hitLine.rect(x0, lineY, highwayW, 4).fill(accentColor, 0.95);
+    this.hitLine.rect(x0, lineY + 1, highwayW, 1.5).fill(0xffffff, 0.85);
   }
 
   private layoutNotes(chartTimeMs: number, noteStates: readonly NoteState[]): void {
@@ -545,17 +912,110 @@ export class PixiRenderer implements Renderer {
     const voff = (this.visualOffsetMs / 1000) * this.scrollPxPerMs;
     const height = this.canvas.clientHeight || 600;
     const laneW = paneW / 4;
+    const accent = isOpp ? 0xff66cc : 0x5ce1e6; // DUELBEAT: magenta opp, cyan player
+    const innerColor = 0xe8ecf2; // DUELBEAT: inner lanes (1,2) get white notes
+    const outerColor = accent;   // DUELBEAT: outer lanes (0,3) get the accent color
 
+    // DUELBEAT: beat grid lines — horizontal lines at each pulse (measure = 1.0, beat = 0.5)
+    const beatGfx = new Graphics();
+    for (const p of this.beatPulses) {
+      const y = noteY(p.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+      if (y < -40 || y > height + 40) continue;
+      const isMeasure = p.s >= 0.99;
+      beatGfx.moveTo(paneX + 4, y).lineTo(paneX + paneW - 4, y)
+        .stroke({ width: isMeasure ? 1.5 : 1, color: isMeasure ? 0xffffff : 0x1e2430, alpha: isMeasure ? 0.22 : 0.08 });
+    }
+    this.notes.addChild(beatGfx);
+
+    // Task 7 FX (spec §4.6): emit a hit-flare + 4-point spark burst from the
+    // preallocated pools on every "hit" note in this pane. The pool is sized
+    // to PARTICLE_CAP[tier] (off:0/low:4/full:10) so no per-hit create/destroy;
+    // the frame is a single 64×64 atlas texture reused across every receptor
+    // impact. The pool walks round-robin across hits, so the visual is a
+    // rolling burst of cap-many sprites at the hit line.
+    for (let i = 0; i < noteStates.length; i++) {
+      if (noteStates[i] !== "hit") continue;
+      this._emitHitFlare(paneX, paneW, i, isOpp);
+      this._emitSparkBurst(paneX, paneW, i, isOpp);
+    }
+
+    // DUELBEAT: key-beam illumination — vertical colored beams on pressed lanes
+    if (!isOpp && this.activeLanes.size > 0) {
+      const beamGfx = new Graphics();
+      for (const lane of this.activeLanes) {
+        const bx = paneX + lane * laneW + 6;
+        const bw = laneW - 12;
+        const beamH = 340;
+        const beamTop = this.downscroll ? this.hitLineY : this.hitLineY - beamH;
+        beamGfx.rect(bx, beamTop, bw, beamH).fill(accent, 0.24);
+        beamGfx.moveTo(bx, this.hitLineY).lineTo(bx, beamTop)
+          .moveTo(bx + bw, this.hitLineY).lineTo(bx + bw, beamTop)
+          .stroke({ width: 1.5, color: accent, alpha: 0.65 });
+      }
+      this.notes.addChild(beamGfx);
+    }
+
+    // DUELBEAT: notes — capsule (roundRect) heads with inner-lane white,
+    // hold bodies with conduit rail.
     for (let i = 0; i < this.chart.notes.length; i++) {
       const note = this.chart.notes[i]!;
       const state = noteStates[i];
       if (state === "missed") continue;
-      const yEdge = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
-      const bodyTop = this.downscroll ? yEdge : yEdge - NOTE_H;
-      const bodyBottom = this.downscroll ? yEdge + NOTE_H : yEdge;
-      if (bodyBottom < -40 || bodyTop > height + 40) continue;
+      const lane = note.lane;
+      const isInner = lane === 1 || lane === 2;
+      const noteColor = isOpp ? accent : (isInner ? innerColor : outerColor);
+      const rimColor = accent;
+      const nx = paneX + lane * laneW + 4;
+      const nw = laneW - 8; // capsule width (DUELBEAT: 22px inset on 144px lane)
       const g = new Graphics();
-      g.rect(paneX + note.lane * laneW, bodyTop, laneW - 4, NOTE_H).fill(isOpp ? 0xff66cc : 0x22d3ee);
+
+      if (note.type === "hold" && note.d !== undefined && note.d > 0) {
+        // DUELBEAT hold body: rounded rect with 26% alpha fill + 75% alpha stroke
+        // + central white "conduit" rail (6px wide, 72% alpha).
+        const yHead = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const yTail = noteY(note.t + note.d, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        let top: number, bottom: number;
+        if (this.downscroll) {
+          top = Math.min(yHead, yTail);
+          bottom = Math.max(yHead + NOTE_H, yTail + NOTE_H);
+        } else {
+          top = Math.min(yHead - NOTE_H, yTail - NOTE_H);
+          bottom = Math.max(yHead, yTail);
+        }
+        if (bottom < -40 || top > height + 40) continue;
+        const holdH = bottom - top;
+        if (holdH > 2) {
+          const topClamped = Math.max(-40, top);
+          const botClamped = Math.min(height + 40, bottom);
+          const clampedH = botClamped - topClamped;
+          // hold body (DUELBEAT: rounded, semi-transparent fill + stroke)
+          g.roundRect(nx + 6, topClamped, nw - 12, clampedH, 6)
+            .fill({ color: accent, alpha: 0.26 })
+            .stroke({ width: 1.5, color: accent, alpha: 0.75 });
+          // central conduit rail (DUELBEAT: 6px white center line, 72% alpha)
+          const railH = Math.max(0, clampedH - 8);
+          if (railH > 4) {
+            g.rect(nx + nw / 2 - 3, topClamped + 4, 6, railH).fill({ color: 0xffffff, alpha: 0.72 });
+          }
+        }
+        // head cap (DUELBEAT: full-opacity capsule)
+        const capTop = this.downscroll ? yHead : yHead - NOTE_H;
+        g.roundRect(nx, capTop, nw, NOTE_H, 7)
+          .fill({ color: noteColor, alpha: 0.96 })
+          .stroke({ width: 1.5, color: rimColor, alpha: 1.0 });
+        // top specular highlight (DUELBEAT: 4px white band at top of capsule)
+        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 });
+      } else {
+        // DUELBEAT tap note: rounded capsule
+        const yHead = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const capTop = this.downscroll ? yHead : yHead - NOTE_H;
+        if (capTop + NOTE_H < -40 || capTop > height + 40) continue;
+        g.roundRect(nx, capTop, nw, NOTE_H, 7)
+          .fill({ color: noteColor, alpha: 0.96 })
+          .stroke({ width: 1.5, color: rimColor, alpha: 1.0 });
+        // top specular highlight
+        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 });
+      }
       this.notes.addChild(g);
     }
     // Opp-flash bodies: the WebGL baseline draws a flash quad centred on the

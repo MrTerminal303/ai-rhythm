@@ -140,3 +140,44 @@ test("w5-ambient: S0 + S1 share the ONE WebGL context (Task 6, FLOOR)", { tag: "
   expect(await readWebglContextCount(page), "S1 adds no second WebGL context").toBe(1);
 });
 
+// Task 7 (Phase 2): the /play page rides the shared stage's ONE WebGL context
+// — the ambient stage's `pause()` flips `data-ambient-paused="true"` + hides
+// `ambientRoot` for the exclusive handoff; the page's cleanup `resume()`s the
+// stage (restoring `ambientRoot.visible` + the rAF loop) and `dispose()`s the
+// renderer (which removes the page's display objects from the shared stage).
+// The session WebGL counter still reads exactly one (no second context).
+// `@complete` — needs a real GPU to reach "playing" (the SwiftShader ceiling
+// row is `@floor`; this row waits for the B6 `data-webgl-ready` gate which
+// only flips after the GL backend settles on a real device).
+test("w5-ambient: /play ambient paused + ONE WebGL context (Task 7, COMPLETE)", { tag: "@complete" }, async ({ page }) => {
+  addWebglContextCounter(page);
+
+  await page.goto("/play");
+  const canvas = page.getByTestId("ambient-stage");
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  // The /play mount's `whenSharedPixiReady()` + `pause()` flips the ambient
+  // stage to "play" + paused — poll for the attribute flip (a few ms after
+  // the canvas mounts, when the page's async effect settles).
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-ambient-paused") ?? null;
+    }, {
+      timeout: 15_000,
+      message: 'ambient stage paused for /play exclusive handoff — canvas data-ambient-paused="true"',
+    })
+    .toBe("true");
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, {
+      timeout: 15_000,
+      message: 'play scene active — canvas data-active-scene="play"',
+    })
+    .toBe("play");
+  // The shared app is the only WebGL context (no second one from the /play
+  // path's own `Application` mount — retired in Task 7).
+  expect(await readWebglContextCount(page), "/play adds no second WebGL context").toBe(1);
+});
+

@@ -18,9 +18,9 @@ import { ResyncController } from "../../engine/resync.js";
 import { PlayPhaseMachine, PLAY_TRANSITIONS, type PlayPhase } from "../../engine/play-phase.js";
 import { loadCalibration } from "../../calibration-store.js";
 import { getSetting } from "../../settings/settings.js";
-import { SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-pixi.js";
+import { whenSharedPixiReady, type SharedPixi } from "../../engine/shared-pixi.js";
 import { initPixiRenderer, UnsupportedGraphicsError } from "../../engine/pixi-init.js";
-import { PixiRenderer } from "../../engine/renderer-pixi.js";
+import { PixiRenderer, SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-pixi.js";
 import { UnsupportedDevice } from "../../components/unsupported-device.js";
 import { OppFlash } from "../../engine/opp-flash.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
@@ -169,6 +169,7 @@ function SoloPlayPage() {
   const [libraryError, setLibraryError] = useState(false); // W3 T19 (B2): ?libraryChartId unresolvable/corrupt
   const [startError, setStartError] = useState<string | null>(null); // startGame failure surfaced in the start overlay
   const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
+  const [preloadPct, setPreloadPct] = useState(0); // T11: real preload progress (atlas + renderer init)
   // W3 T23 (B6): the run-sync failure notice is driven from the auth store, so it appears the
   // moment the bounded retry gives up — not on the next render for some other reason.
   const authSnap = useSyncExternalStore(subscribeAuth, getAuthSnapshot, getServerAuthSnapshot);
@@ -308,6 +309,9 @@ function SoloPlayPage() {
       },
       pause: () => {
         pairKeeperRef.current?.invalidate(); // D21 round 5 P0-1: BEFORE clock.pause() — no stale pair survives suspend
+        // DUELBEAT: clear all key-beam illumination on pause
+        const r = rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
+        r?.setActiveLanes([]);
         if (!isContextLost) {
           clock.pause(); // T7: freezes chartTime/playbackPosition — never throws
           const pausedAt = clock.chartTimeMs(); // frozen value, not a live reading
@@ -356,6 +360,16 @@ function SoloPlayPage() {
     const params = new URLSearchParams(window.location.search);
     const benchmark = params.get("chart") === "benchmark";
     const fixtureAudio = params.get("fixtureAudio");
+    // DUELBEAT S0: ?song=<poolId> selects a bundled pool chart (the /play entry from
+    // the S0 main menu). It is the HIGHEST chart precedence — a S0 pick beats
+    // benchmark/default. The audio is the pool slot's own .webm, NOT the click track.
+    const songId = params.get("song");
+    const songSlot = songId !== null ? poolSlot(songId) : undefined;
+    if (songId !== null && songSlot === undefined) {
+      console.error(`[play] unknown ?song= pool id: ${songId}`);
+      setStartError(`Unknown song: ${songId}`);
+      return; // no renderer / __w2 / listeners on the bad-song branch
+    }
     // W3 T2 (T15)/T20 source precedence (chart-source.ts) — one resolver, not two param reads:
     //   chart: benchmark > default w1 (the W2 ?import sessionStorage path was removed in T20 —
     //          /import now stores via the T18 library store and links ?libraryChartId below)
@@ -379,12 +393,38 @@ function SoloPlayPage() {
     // state the record is marked damaged (review P0) and the inline error renders — no
     // renderer, __w2, or listeners attach on that path.
     const libraryChartId = params.get("libraryChartId");
-    const runMount = (resolvedLibraryChart: Beatmap | null, libraryAudio: ArrayBuffer | null): void => {
-    // W3 T20: the W2 ?import sessionStorage branch is gone — library beats benchmark beats default
+    // Task 7 (shared-app handoff): ride the global ambient stage's ONE WebGL
+    // context instead of building a second `Application`. Await the shared app
+    // BEFORE initPixiRenderer so the renderer builds its scene graph into the
+    // stage's one renderer; on rejection (ambient stage unmounted mid-`await`)
+    // fall back to the owned-app path (still one context, still works). The
+    // cleanup below `resume()`s the ambient stage + `dispose()`s the renderer
+    // (which removes this page's display objects from the shared stage when
+    // `sharedApp` was used).
+    let sharedRef: SharedPixi | null = null;
+    let sharedApp: import("pixi.js").Application | undefined;
+    const runMount = async (resolvedLibraryChart: Beatmap | null, libraryAudio: ArrayBuffer | null): Promise<void> => {
+    try {
+      sharedRef = await whenSharedPixiReady();
+      if (!mountedRef.current) return; // unmounted mid-`await` — no attach; cleanup resumes ambient
+      sharedRef.pause(); // stops the ambient rAF + hides ambientRoot (Blocker 4)
+      sharedApp = sharedRef.app;
+    } catch {
+      // Ambient stage unmounted while we were awaiting — the owned-app fallback
+      // is the default; `sharedApp` stays undefined.
+      sharedRef = null;
+    }
+    // DUELBEAT S0 precedence: library > ?song pool slot > benchmark > default.
+    // ?song's audio is the slot's own .webm (not the click track), so mark the
+    // audio source "fixture" with the pool slot's audioName when ?song won.
     let chart: Beatmap;
     if (resolvedLibraryChart !== null) {
       chart = resolvedLibraryChart; // W3 T19 (B2): the ?libraryChartId branch won — highest precedence
       libraryAudioBytesRef.current = libraryAudio; // startGame decodes THESE bytes, not the click track
+    } else if (songSlot !== undefined) {
+      chart = songSlot.chart; // DUELBEAT S0: the ?song pool slot won — its bundled .osu chart
+      // Route the audio to /songs/<audioName>.webm (the pool slot's own track).
+      audioSourceRef.current = { kind: "fixture", name: songSlot.audioName };
     } else {
       chart = parseBeatmap(chartSource.kind === "benchmark" ? benchChart : w1Chart);
     }
@@ -408,6 +448,8 @@ function SoloPlayPage() {
     const rendererInit = initPixiRenderer({
       canvas,
       chart,
+      sharedApp, // Task 7: the ambient stage's ONE Application (or undefined → owned path)
+      onProgress: setPreloadPct, // T11: real preload progress → "Preparing…" overlay
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),
@@ -433,9 +475,6 @@ function SoloPlayPage() {
       rendererRefLocal.current = r;
       rendererRef.current = r; // the shared ref the rest of the page reads through
       canvas.dataset.webglReady = "true"; // the B6 e2e gate — set ONLY after init resolves
-      if (r instanceof PixiRenderer) {
-        // the __w2.atlas seam + appliedPresentation readback now come from the Pixi renderer
-      }
     }).catch((err: unknown) => {
       // Mark the canvas failed so e2e races ready/failed (fails in 20 s, not 3 min).
       canvas.dataset.webglFailed = "true";
@@ -640,7 +679,10 @@ function SoloPlayPage() {
           return;
         }
         if (!mountedRef.current) return; // unmounted mid-parse
-        runMount(resolved, loaded.bytes);
+        await runMount(resolved, loaded.bytes);
+        // Task 7: the async library path may finish after this effect's cleanup
+        // already ran; the mountedRef guard right before the runMount call (no
+        // await between them) prevents that late mount, so no listener leak.
       })();
       // The run-scoped listeners attached inside runMount are detached by the effect cleanup
       // below (it runs regardless of which source resolved the chart).
@@ -648,7 +690,7 @@ function SoloPlayPage() {
       // already ran; the mountedRef guard right before the runMount call (no await between
       // them) prevents that late mount, so no listener leak on the async path.
     } else {
-      runMount(null, null);
+      void runMount(null, null);
     }
     return () => {
       mountedRef.current = false; // abort startGame's in-flight awaits before tearing down
@@ -666,7 +708,12 @@ function SoloPlayPage() {
       const audioCtx = audioCtxRef.current;
       audioCtxRef.current = null;
       if (audioCtx && audioCtx.state !== "closed") void audioCtx.close();
-      // null the init-chain refs so a continuation that slips past mountedRef fails the init guard
+      // Task 7: resume the ambient stage BEFORE disposing the renderer so the
+      // ambient root's `visible` is restored + the rAF loop restarted. Then
+      // dispose the renderer (which removes this page's display objects from
+      // the shared stage when `sharedApp` was used; owned-app path destroys
+      // its own app as before).
+      if (sharedRef !== null) sharedRef.resume();
       rendererRef.current?.dispose(); // release GL program/buffer before nulling the ref
       clockRef.current = null;
       rendererRef.current = null;
@@ -859,10 +906,27 @@ function SoloPlayPage() {
           },
           onAccepted: (lane) => {
             heldLanesRef.current.add(lane); // W2 T17: track held lanes for blur flush
-            setActiveLanes((cur) => (cur.includes(lane) ? cur : [...cur, lane]));
+            setActiveLanes((cur) => {
+              const next = cur.includes(lane) ? cur : [...cur, lane];
+              // DUELBEAT: feed pressed lanes to the renderer for key-beam illumination
+              const r = rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
+              r?.setActiveLanes(next);
+              return next;
+            });
+            // DUELBEAT: key-beam illumination. A tap (key released within FLASH_MS) clears
+            // the lane after the flash. A HOLD (key still physically down past FLASH_MS)
+            // keeps the beam lit until onKeyUp clears it — otherwise a held note's lane
+            // visually "disappears like a tap" ~120ms in. The timer therefore only removes
+            // the lane if it is no longer in heldLanesRef (i.e. the key already came up).
             const flashId = window.setTimeout(() => {
               activeTimers.current.delete(flashId); // fired timers leave the set — only pending ids accumulate (cleanup only needs those)
-              setActiveLanes((cur) => cur.filter((l) => l !== lane)); // per-lane expiry — chords never overwrite each other
+              if (heldLanesRef.current.has(lane)) return; // still held → keep the beam; keyup will clear
+              setActiveLanes((cur) => {
+                const next = cur.filter((l) => l !== lane);
+                const r = rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
+                r?.setActiveLanes(next);
+                return next; // per-lane expiry — chords never overwrite each other
+              });
             }, FLASH_MS);
             activeTimers.current.add(flashId);
           },
@@ -919,7 +983,18 @@ function SoloPlayPage() {
         const onKeyUp = (e: KeyboardEvent): void => {
           if (phaseRef.current !== "playing" && phaseRef.current !== "context-lost") return;
           const lane = laneMap[e.key.toLowerCase()];
-          if (lane !== undefined) heldLanesRef.current.delete(lane);
+          if (lane !== undefined) {
+            heldLanesRef.current.delete(lane);
+            // DUELBEAT: turn off the key-beam now that the key is released (a held
+            // note's lane was kept lit past FLASH_MS; keyup is what finally clears it).
+            setActiveLanes((cur) => {
+              if (!cur.includes(lane)) return cur;
+              const next = cur.filter((l) => l !== lane);
+              const r = rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
+              r?.setActiveLanes(next);
+              return next;
+            });
+          }
           rawRelease(e);
         };
         onKeyRef.current = onKey;
@@ -1161,7 +1236,13 @@ function SoloPlayPage() {
           onClose={phase === "paused" ? resumeGame : undefined}
         >
           {phase === "loading" && (
-            <h2 id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</h2>
+            <>
+              <h2 id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Preparing…</h2>
+              <div data-testid="preload-progress" role="progressbar" aria-valuenow={preloadPct} aria-valuemin={0} aria-valuemax={100}
+                style={{ width: 200, height: 4, background: "var(--surface)", borderRadius: 2 }}>
+                <div style={{ width: `${preloadPct}%`, height: "100%", background: "var(--you)", borderRadius: 2, transition: "width 200ms cubic-bezier(0.22,1,0.36,1)" }} />
+              </div>
+            </>
           )}
           {(phase === "idle" || (phase === "countdown" && !resuming)) && (
             <h2 id="start-title" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Ready</h2>
@@ -1299,6 +1380,7 @@ function RoomPlayPage({ code }: { code: string }) {
   // and no begin poll / activation can follow (the DO closed the socket).
   const [fatal, setFatal] = useState<ErrorCode | null>(null);
   const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
+  const [preloadPct, setPreloadPct] = useState(0); // T11: real preload progress
 
   // W5 T15 — the results overlays. The `round_result` frame opens the round
   // overlay; the `match_result` frame replaces it on the terminal phase. A
@@ -1499,6 +1581,7 @@ function RoomPlayPage({ code }: { code: string }) {
     initPromise = initPixiRenderer({
       canvas,
       chart: slot.chart,
+      onProgress: setPreloadPct, // T11: real preload progress
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
         downscroll: getSetting("downscroll"),

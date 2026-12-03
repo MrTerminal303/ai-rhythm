@@ -141,14 +141,23 @@ test("w5-ambient: S0 + S1 share the ONE WebGL context (Task 6, FLOOR)", { tag: "
 });
 
 // Task 7 (Phase 2): the /play page rides the shared stage's ONE WebGL context
-// — the ambient stage's `pause()` flips `data-ambient-paused="true"` + hides
-// `ambientRoot` for the exclusive handoff; the page's cleanup `resume()`s the
-// stage (restoring `ambientRoot.visible` + the rAF loop) and `dispose()`s the
+// — the ambient stage's `pause()` flips `data-ambient-paused="true"` for the
+// exclusive handoff; the page's cleanup `detach()`s the renderer's scene-root
+// (resetting `data-active-scene` to "none") + `resume()`s the stage
+// (restoring `ambientRoot.visible` + the rAF loop) and `dispose()`s the
 // renderer (which removes the page's display objects from the shared stage).
 // The session WebGL counter still reads exactly one (no second context).
 // `@complete` — needs a real GPU to reach "playing" (the SwiftShader ceiling
 // row is `@floor`; this row waits for the B6 `data-webgl-ready` gate which
 // only flips after the GL backend settles on a real device).
+//
+// T7 fixup (C-1): the `data-active-scene="play"` gate is now set by the
+// renderer's `attach()` on the shared stage's interactive scene-root — the
+// ambient stage's `pause()` alone no longer flips it (the renderer's
+// `buildScene()` parents `sceneRoot` under `sharedSceneRoot`, and the page's
+// `rendererInit.then(...)` calls `sharedRef.attach(...)` when `sharedPixi`
+// was supplied). The e2e poll below still waits for the attribute flip
+// (a few ms after the canvas mounts, when the renderer's init resolves).
 test("w5-ambient: /play ambient paused + ONE WebGL context (Task 7, COMPLETE)", { tag: "@complete" }, async ({ page }) => {
   addWebglContextCounter(page);
 

@@ -409,6 +409,10 @@ function SoloPlayPage() {
       if (!mountedRef.current) return; // unmounted mid-`await` — no attach; cleanup resumes ambient
       sharedRef.pause(); // stops the ambient rAF + hides ambientRoot (Blocker 4)
       sharedApp = sharedRef.app;
+      // T7 fixup (C-1): the ambient stage's `pause()` already flips
+      // `data-active-scene` to "play" (the e2e @complete row's gate).
+      // No extra `attach()` needed — the renderer's `buildScene()` parents
+      // `sceneRoot` under `sharedSceneRoot` when `sharedPixi` is supplied.
     } catch {
       // Ambient stage unmounted while we were awaiting — the owned-app fallback
       // is the default; `sharedApp` stays undefined.
@@ -449,6 +453,7 @@ function SoloPlayPage() {
       canvas,
       chart,
       sharedApp, // Task 7: the ambient stage's ONE Application (or undefined → owned path)
+      sharedPixi: sharedRef ?? undefined, // T7 fixup (C-1): the attach/detach seam — sceneRoot hosts under the stage's interactive scene-root so `data-active-scene` flips to "play"
       onProgress: setPreloadPct, // T11: real preload progress → "Preparing…" overlay
       presentation: {
         scrollSpeed: getSetting("scrollSpeed"),
@@ -713,7 +718,15 @@ function SoloPlayPage() {
       // dispose the renderer (which removes this page's display objects from
       // the shared stage when `sharedApp` was used; owned-app path destroys
       // its own app as before).
-      if (sharedRef !== null) sharedRef.resume();
+      if (sharedRef !== null) {
+        // T7 fixup (C-1): detach the interactive scene-root from the ambient
+        // stage BEFORE disposing the renderer — `detach()` empties
+        // `sharedSceneRoot.children` + flips `data-active-scene` back to "none".
+        // The renderer's `dispose()` then removes `sceneRoot` from
+        // `sharedHost` (which is `sharedSceneRoot` when `sharedPixi` was supplied).
+        sharedRef.detach();
+        sharedRef.resume();
+      }
       rendererRef.current?.dispose(); // release GL program/buffer before nulling the ref
       clockRef.current = null;
       rendererRef.current = null;

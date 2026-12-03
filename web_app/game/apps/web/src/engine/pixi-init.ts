@@ -13,6 +13,7 @@ import { Application, Assets, type Spritesheet } from "pixi.js";
 import type { Beatmap } from "@airhythm/shared";
 import { probeGraphicsTier, resolutionScaleForTier, type TierDecision } from "./graphics-tier.js";
 import { PixiRenderer, type PixiRendererOptions } from "./renderer-pixi.js";
+import type { SharedPixi } from "./shared-pixi.js";
 
 export type GraphicsTier = "full" | "low" | "unsupported";
 
@@ -41,6 +42,15 @@ export interface PixiInitArgs {
    * the ambient root when the page unmounts.
    */
   sharedApp?: Application;
+  /**
+   * Task 7 fixup (C-1): the ambient stage's live `SharedPixi` surface. When
+   * supplied, the renderer's `sceneRoot` attaches to the stage's interactive
+   * scene-root (`sharedSceneRoot`) — the container `attach()` adds to and
+   * `detach()` empties — so `data-active-scene` flips to "play" (the e2e
+   * @complete row's gate). `sharedApp` still carries the app for the
+   * renderer's ctor; `sharedPixi` carries the attach/detach seam.
+   */
+  sharedPixi?: SharedPixi;
   /**
    * The tier probe. Defaults to the real `probeGraphicsTier` cascade (T8);
    * a caller may inject a decision (tests, an operator override) — the cascade
@@ -102,6 +112,10 @@ export async function initPixiRenderer(a: PixiInitArgs): Promise<PixiRenderer> {
     // Task 7: forward the shared ambient app (the /play exclusive handoff) so the
     // renderer builds its scene graph into the stage's ONE Application.
     sharedApp: a.sharedApp,
+    // Task 7 fixup (C-1): the stage's interactive scene-root — the container
+    // `attach()` adds to / `detach()` empties — so the renderer's `sceneRoot`
+    // hosts under it (not `appStage` directly) and `data-active-scene` flips.
+    sharedSceneRoot: a.sharedPixi?.sceneRoot,
     tier,
     // T8: the low tier's DRAWING-BUFFER reduction (not a CSS upscale).
     resolutionScale: resolutionScaleForTier(tier),

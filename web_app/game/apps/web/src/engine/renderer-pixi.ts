@@ -151,6 +151,11 @@ export interface PixiRendererOptions {
    *  the renderer's own root container is removed/destroyed on unmount so re-entering
    *  `/play` has no leaked display objects. */
   sharedApp?: Application;
+  /** T7 fixup (C-1): the shared stage's interactive scene-root Container — the
+   *  `/play` renderer's `sceneRoot` attaches HERE (not directly to the stage)
+   *  so the ambient stage's `data-active-scene` flips to "play" via
+   *  `SharedPixi.attach`. Optional; the owned path ignores it. */
+  sharedSceneRoot?: Container;
 }
 
 export class PixiRenderer implements Renderer {
@@ -215,7 +220,14 @@ export class PixiRenderer implements Renderer {
    *  the ambient stage owns the one context app-wide — `dispose()` must NOT
    *  `app.destroy()` it, and must instead remove+destroy this renderer's own
    *  display objects from the shared stage. */
-  private ownsApp = false;
+  get ownsApp(): boolean { return this._ownsApp; }
+  private _ownsApp = false;
+  /** T7 fixup (C-1): the shared stage's interactive scene-root Container the
+   *  `sceneRoot` attaches into when a `sharedApp` is supplied (the renderer's
+   *  own `sceneRoot` is a child of THIS, not of `appStage` directly — that is
+   *  what makes the stage's `attach(..., "play")` flip `data-active-scene`).
+   *  `null` on the owned path. */
+  private sharedHost: Container | null = null;
   private contextLost = false;
   private contextLostEventFired = false; // once-only guard (mirrors WebGLRenderer A7)
   private restoreHandlersAttached = false;
@@ -253,7 +265,8 @@ export class PixiRenderer implements Renderer {
     // stage pauses its rAF + hides ambientRoot first; on unmount it resumes.
     // `ownsApp` tracks whether we OWN the app (the `new Application()` case) —
     // `dispose()` only destroys an owned app, never a shared one.
-    this.ownsApp = opts.sharedApp === undefined;
+    this._ownsApp = opts.sharedApp === undefined;
+    this.sharedHost = opts.sharedSceneRoot ?? null;
     this.app = opts.sharedApp ?? new Application();
     // C4: autoStart:false — the Ticker never runs; render() below is the ONLY draw path.
     // The constructor is SYNC (the page's mount effect constructs it synchronously so
@@ -293,6 +306,10 @@ export class PixiRenderer implements Renderer {
       this.app = sharedApp;
       this.appStage = sharedApp.stage;
       this.renderer = sharedApp.renderer as PixiRendererType;
+      // T7 fixup (C-1): the shared path hosts `sceneRoot` under the stage's
+      // interactive `sharedSceneRoot` (set in the ctor) so the ambient stage's
+      // `attach()` / `detach()` own `data-active-scene`.
+      if (this.sharedHost === null) this.sharedHost = sharedApp.stage;
       // When riding a sharedApp, context-loss is owned by the ambient stage,
       // NOT this renderer — skip the canvas's own handlers (M-02).
     } else {
@@ -405,6 +422,7 @@ export class PixiRenderer implements Renderer {
     const amp = Math.min(1, Math.max(0, beat));
     if (this.sideRailPulse) {
       this.sideRailPulse.alpha = amp * 0.35;
+      this.sideRailPulse.position.set(0, 0);
     }
     for (const g of this.sideRailGraphics) {
       g.clear();
@@ -439,36 +457,29 @@ export class PixiRenderer implements Renderer {
     const barLen = Math.max(0, (1 - lead) * cx * 0.5);
     if (this.sideRailPulse) {
       this.sideRailPulse.clear();
-      this.sideRailPulse.beginFill(0x5ce1e6, 0.25 + amp * 0.15).rect(0, 0, barLen, 3).endFill();
+      this.sideRailPulse.rect(0, 0, barLen, 3).fill(0x5ce1e6, 0.25 + amp * 0.15);
       this.sideRailPulse.position.set(x - barLen / 2, 0);
     }
-    // draw the divider (use an existing container/Graphics if available)
-    if (!this._dualDivider) {
-      this._dualDivider = new Graphics();
-      this.appStage.addChild(this._dualDivider);
-    }
-    const d = this._dualDivider;
+    const d = this._dualDivider!; // created + parented in buildScene() (I-3)
     d.clear();
-    d.beginFill(0xffffff, 0.06);
-    d.drawRect(x - 1, 0, 2, cy);
-    d.endFill();
+    d.rect(x - 1, 0, 2, cy).fill(0xffffff, 0.06); // I-2: v8 fill (drawRect is a no-op)
     // live tug colors: cyan player vs magenta opponent
     const t = beatPulse({ tNow: tNowMs, startSongMs: 0, bpm });
     d.lineStyle(1, 0x5ce1e6, 0.25 + t * 0.35);
-    d.moveTo(x - 1, 0).lineTo(x - 1, cy);
+    d.moveTo(x - 1, 0).lineTo(x - 1, cy).stroke(); // I-4: v8 needs .stroke()
     d.lineStyle(1, 0xff66cc, 0.25 + t * 0.35);
-    d.moveTo(x + 1, 0).lineTo(x + 1, cy);
+    d.moveTo(x + 1, 0).lineTo(x + 1, cy).stroke(); // I-4
   }
 
   resize(): void {
     if (this.disposed) return;
     const width = this.canvas.clientWidth || 800;
     const height = this.canvas.clientHeight || 600;
-    // Task 7: the shared app's renderer is pinned to 1920×1080 by the ambient
-    // stage (CSS letterboxes it). Do NOT resize the shared renderer's buffer —
-    // only re-derive the hit-line Y + scene layout for the play canvas's own
-    // size. The owned path resizes its own buffer.
-    if (this.ownsApp) this.renderer.resize(width, height);
+    // Task 7 fixup (I-1): resize the shared renderer's buffer on BOTH paths —
+    // the shared buffer tracks the play canvas's CSS size (the ambient stage's
+    // CSS letterbox handles the visual fit); a fixed 1920×1080 buffer left the
+    // play-canvas-space geometry mispositioned/clipped after a window resize.
+    this.renderer.resize(width, height);
     this.hitLineY = this.downscroll ? height * (1 - HIT_LINE_FRAC) : height * HIT_LINE_FRAC;
     this.syncLayout(width, height);
     this.applyFilterArea(width, height);
@@ -583,12 +594,10 @@ export class PixiRenderer implements Renderer {
     }
   }
 
-  /** Build the shared side-rail pulse Graphics host (one per outer edge). */
+  /** Build the side-rail pulse Graphics + the eager FX hosts the scene graph
+   *  parents (I-3: buildScene() adds them — the ctor only preallocates). */
   private _buildSideRailPulse(): void {
-    const cx = this.canvas.clientWidth ?? 1280;
     const cy = this.canvas.clientHeight ?? 800;
-    const halfW = cx / 2;
-    // Top + bottom rail segments flank the center line at x = 120 and x = 1800
     const segW = 120;
     const segH = 16;
     const railTop = new Graphics();
@@ -596,11 +605,7 @@ export class PixiRenderer implements Renderer {
     const railBottom = new Graphics();
     railBottom.rect(0, cy - segH, segW, segH).fill({ color: 0x5ce1e6, alpha: 0 });
     this.sideRailGraphics = [railTop, railBottom];
-    const host = new Graphics();
-    // track the live score-differential tug across both rails
-    host.clear();
-    host.moveTo(0, 0).lineTo(0, 0);
-    this.sideRailPulse = host;
+    this.sideRailPulse = new Graphics();
   }
 
   /** Task 7 FX (spec §4.6): emit one anamorphic hit-flare sprite from the
@@ -718,20 +723,20 @@ export class PixiRenderer implements Renderer {
   }
 
   /** Task 7: clean up only this renderer's display objects from a shared app's stage.
-   *  The FX graphics (sideRailPulse, sideRailGraphics, _dualDivider) and the three
-   *  layers (highwayLayer, contactLayer, hudLayer) were all added directly to
-   *  `appStage` by the ctor — removing+destroying `sceneRoot` covers everything. */
+   *  T7 fixup (C-1): on the shared path `sceneRoot` is hosted under the stage's
+   *  interactive `sharedHost` (the container `SharedPixi.detach()` empties),
+   *  not directly on `appStage` — remove it from `sharedHost` here. */
   private _cleanupOwnScene(): void {
-    const sharedStage = this.appStage;
-    if (sharedStage) {
+    const host = this.sharedHost ?? this.appStage;
+    if (host) {
       // The shared stage's Container may be a real Pixi Container (with
       // removeChild) or a test fake that only exposes removeChildren — use
       // removeChildren when the dedicated method is absent so the test
       // fakes don't need to implement the full Pixi surface.
-      if (typeof (sharedStage as { removeChild?: (c: Container) => void }).removeChild === "function") {
-        (sharedStage as { removeChild: (c: Container) => void }).removeChild(this.sceneRoot);
+      if (typeof (host as { removeChild?: (c: Container) => void }).removeChild === "function") {
+        (host as { removeChild: (c: Container) => void }).removeChild(this.sceneRoot);
       } else {
-        sharedStage.removeChildren();
+        host.removeChildren();
       }
       // FX graphics are children of sceneRoot but were also registered on the
       // shared stage in some paths — destroy them explicitly here. The
@@ -743,6 +748,7 @@ export class PixiRenderer implements Renderer {
       this._dualDivider?.destroy?.();
       this.sceneRoot.destroy?.();
     }
+    this.sharedHost = null;
     this.sideRailPulse = null;
     this.sideRailGraphics = [];
     this._dualDivider = null;
@@ -766,6 +772,12 @@ export class PixiRenderer implements Renderer {
       keyIndicators: this.keyIndicatorsVisible,
     };
   }
+  /** Task 7 fixup (C-1): on the shared path the renderer's `sceneRoot` hosts
+   *  UNDER the ambient stage's interactive scene-root — the container
+   *  `SharedPixi.attach()` adds it to + `detach()` empties — so the stage's
+   *  `data-active-scene` flips to "play" (the e2e @complete row's gate).
+   *  The owned path's `appStage` is its own stage root. */
+  get sceneRootHost(): Container { return this.sharedHost ?? this.appStage; }
   /** D57 test seam: the three layer containers (for filter-boundary assertions). */
   get layers(): { highway: Container; contact: Container; hud: Container } {
     return { highway: this.highwayLayer, contact: this.contactLayer, hud: this.hudLayer };
@@ -795,7 +807,26 @@ export class PixiRenderer implements Renderer {
     this.contactLayer = new Container();
     this.hudLayer = new Container();
     this.sceneRoot.addChild(this.highwayLayer, this.contactLayer, this.hudLayer);
-    this.appStage.addChild(this.sceneRoot);
+    // T7 fixup (C-1): on the shared path the renderer's `sceneRoot` attaches
+    // under the stage's interactive scene-root (`sharedHost`) — the container
+    // the ambient stage's `attach()` / `detach()` own (`data-active-scene`) —
+    // not directly under `appStage`. The owned path still attaches to the stage.
+    const host = this.sharedHost ?? this.appStage;
+    host.addChild(this.sceneRoot);
+
+    // T7 fixup (I-3): parent the FX graphics into the scene graph — they were
+    // created (in the ctor) but never added, so the side-rail ticks + duel
+    // divider were invisible. The divider is created eagerly here (was lazy in
+    // _layoutDualTelemetryDivider) and lives under `host` (HUD overlay, outside
+    // the filtered layers); the side-rail ticks host into `hudLayer`.
+    const railHost = new Container();
+    this.hudLayer.addChild(railHost);
+    railHost.addChild(this.sideRailGraphics[0]!, this.sideRailGraphics[1]!);
+    this._dualDivider = new Graphics();
+    host.addChild(this._dualDivider);
+    if (this.sideRailPulse !== null && this.sideRailPulse.parent === null) {
+      host.addChild(this.sideRailPulse);
+    }
 
     // highwayLayer: lanes + notes (may be filtered by Blur/Flip)
     this.lanes = new Container();

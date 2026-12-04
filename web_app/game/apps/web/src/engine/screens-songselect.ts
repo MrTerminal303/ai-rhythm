@@ -754,12 +754,16 @@ export function buildSongSelectScreen(
     else playPreview();
   };
 
-  // ── Play / start (both route to the selected imported chart) ───────────────
+  // ── Play / start (route by row kind: BUNDLED → onPlaySolo, LOCAL → onPlayLibraryChart) ───────────────
   const playEntry = (): void => {
     if (entries.length === 0) return;
     stopPreview();
     const entry = entries[sel]!;
-    if (deps.onPlayLibraryChart) deps.onPlayLibraryChart(entry.id);
+    if (entry.kind === "BUNDLED" && deps.onPlaySolo) {
+      deps.onPlaySolo(entry.poolId!);
+    } else if (entry.kind === "LOCAL" && deps.onPlayLibraryChart) {
+      deps.onPlayLibraryChart(entry.id);
+    }
   };
   const start = (): void => playEntry();
   const playSolo = (): void => playEntry();

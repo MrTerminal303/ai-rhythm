@@ -724,6 +724,10 @@ export class PixiRenderer implements Renderer {
       this.app.destroy(RENDERER_DESTROY_OPTS, APP_DESTROY_OPTS);
     } else {
       this._cleanupOwnScene();
+      // I4: restore the ambient buffer size so the menu background renders
+      // correctly after leaving /play (the shared app's renderer was resized
+      // to the play canvas dimensions).
+      this.app.renderer.resize(1920, 1080);
     }
   }
 

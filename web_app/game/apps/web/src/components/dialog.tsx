@@ -201,7 +201,7 @@ export function Dialog(p: DialogProps): React.JSX.Element {
         ["--judge-perfect" as string]: "var(--you)",
         ["--judge-great" as string]: "var(--you)",
         ["--judge-good" as string]: "var(--energy)",
-        ["--judge-miss" as string]: "#dc2626",
+        ["--judge-miss" as string]: "var(--warn)",
       }}
     >
       {p.children}

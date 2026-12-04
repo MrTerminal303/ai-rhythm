@@ -133,7 +133,14 @@ export default function LibraryPage() {
       const deps: Screen1Dependencies = {
         onLaunchDuel: (poolId) => router.push(`/play?song=${poolId}`),
         onPlaySolo: (poolId) => router.push(`/play?song=${poolId}`),
-        onPlayLibraryChart: (chartId) => router.push(`/play?libraryChartId=${chartId}`),
+        onPlayLibraryChart: (chartId) => {
+          // BUNDLED rows carry PoolId prefix (e.g., "pool-..."); route /play?song= for them.
+          if (chartId.startsWith("pool-")) {
+            router.push(`/play?song=${chartId}`);
+          } else {
+            router.push(`/play?libraryChartId=${chartId}`);
+          }
+        },
         onBack: () => router.push("/"),
         onImport: () => router.push("/import"),
         onDuelWithTrack: (id) => router.push(`/room?preselect=${encodeURIComponent(id)}`),

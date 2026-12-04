@@ -164,15 +164,17 @@ body {
   }
 }
 
-/* Task 9a G6 — WAITING FOR CHALLENGER radar sweep on an empty slot card. */
+/* Task 9a G6 — WAITING FOR CHALLENGER radar sweep on an empty slot card.
+   Smooth loop: 0%/100% opacity 0.15, 50% opacity 1 — no wrap pop. */
 @keyframes db-radar-sweep {
-  0% {
-    transform: rotate(0deg);
-    opacity: 0.6;
-  }
+  0%,
   100% {
-    transform: rotate(360deg);
-    opacity: 0.1;
+    transform: rotate(0deg);
+    opacity: 0.15;
+  }
+  50% {
+    transform: rotate(180deg);
+    opacity: 1;
   }
 }
 
@@ -281,6 +283,27 @@ body {
   animation: db-wave 1.2s ease-in-out infinite;
 }
 
+/* Visual-upgrade T3 — the four-bar animated equalizer mark (route shell header).
+   Each bar uses the db-pulse-rail keyframe at distinct periods + delays via
+   nth-child so the mark reads as a spectrum, not a blink. */
+.db-eq-bar {
+  width: 3px;
+  background: currentColor;
+  animation: db-pulse-rail 1100ms ease-in-out infinite;
+}
+.db-eq-bar:nth-child(2) {
+  animation-duration: 1280ms;
+  animation-delay: 140ms;
+}
+.db-eq-bar:nth-child(3) {
+  animation-duration: 1460ms;
+  animation-delay: 280ms;
+}
+.db-eq-bar:nth-child(4) {
+  animation-duration: 1640ms;
+  animation-delay: 420ms;
+}
+
 /* Task 9a G6 — animation utilities. The freeze is OWNED HERE (the ledger's
    "reduced-motion freezes loops"): the app has NO global prefers-reduced-motion
    handling — background.css's is scoped to .db-bg--motion and the JS matchMedia
@@ -295,11 +318,15 @@ body {
 .db-shockwave {
   animation: db-shockwave 1.6s ease-out infinite;
 }
+.db-eq-bar {
+  animation: db-pulse-rail 1100ms ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
   .db-ready-pulse,
   .db-radar-sweep,
   .db-shockwave,
   .db-ping,
+  .db-eq-bar,
   /* Task 9b — the restyle loops join the freeze; their static frames are the
      plain element (no ring contraction, flat waveform bars). */
   .db-pulse-ring,

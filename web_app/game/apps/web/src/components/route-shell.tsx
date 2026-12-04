@@ -38,9 +38,10 @@ const ENTER: Transition = { duration: 0.18, ease: [0.22, 1, 0.36, 1] };
 /** The four-bar animated equalizer mark — the Duelbeat's living sigil. The
  *  bars' idle pulse rides the `db-pulse-rail` keyframe (Task 1) at slightly
  *  distinct periods + delays so the mark reads as a spectrum, not a blink.
+ *  Per-bar timing is driven by nth-child CSS rules in globals.css (.db-eq-bar).
  *  `aria-hidden` — it is decoration, the title names the screen. */
 function EqualizerMark(): React.JSX.Element {
-  // Distinct bar heights (px) + per-bar period offsets — the 4-bar spectrum.
+  // Distinct bar heights (px) — the 4-bar spectrum.
   const bars = [9, 16, 12, 18];
   return (
     <span
@@ -49,15 +50,7 @@ function EqualizerMark(): React.JSX.Element {
       style={{ height: 18, color: "var(--you)" }}
     >
       {bars.map((h, i) => (
-        <span
-          key={i}
-          style={{
-            width: 3,
-            height: h,
-            background: "currentColor",
-            animation: `db-pulse-rail ${1100 + i * 180}ms ease-in-out ${i * 140}ms infinite`,
-          }}
-        />
+        <span key={i} className="db-eq-bar" style={{ height: h }} />
       ))}
     </span>
   );

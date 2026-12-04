@@ -1591,21 +1591,50 @@ function RoomPlayPage({ code }: { code: string }) {
       dispose: () => { renderer?.dispose(); },
     };
 
-    initPromise = initPixiRenderer({
-      canvas,
-      chart: slot.chart,
-      onProgress: setPreloadPct, // T11: real preload progress
-      presentation: {
-        scrollSpeed: getSetting("scrollSpeed"),
-        downscroll: getSetting("downscroll"),
-        // W5 T17 fix round 1 (I-2): the room path was the ONLY init that did
-        // not carry the M-04 toggles — the 2-player playfield ignored the
-        // /settings lane dividers + key indicators entirely.
-        dividers: getSetting("dividers"),
-        keyIndicators: getSetting("keyIndicators"),
-      },
+    // Task 7 (shared-app handoff): ride the global ambient stage's ONE WebGL
+    // context instead of building a second `Application`. Await the shared app
+    // BEFORE initPixiRenderer so the renderer builds its scene graph into the
+    // stage's one renderer; on rejection (ambient stage unmounted mid-`await`)
+    // fall back to the owned-app path (still one context, still works). The
+    // cleanup below `resume()`s the ambient stage + `dispose()`s the renderer
+    // (which removes this page's display objects from the shared stage when
+    // `sharedApp` was used).
+    let sharedRef: SharedPixi | null = null;
+    let sharedApp: import("pixi.js").Application | undefined;
+    initPromise = whenSharedPixiReady().then((ref) => {
+      if (cancelled) return;
+      sharedRef = ref;
+      sharedRef.pause(); // stops the ambient rAF + hides ambientRoot
+      sharedApp = sharedRef.app;
+      // T7 fixup (C-1): the ambient stage's `pause()` already flips
+      // `data-active-scene` to "play" (the e2e @complete row's gate).
+      // No extra `attach()` needed — the renderer's `buildScene()` parents
+      // `sceneRoot` under `sharedSceneRoot` when `sharedPixi` is supplied.
+    }).catch(() => {
+      // Ambient stage unmounted while we were awaiting — the owned-app fallback
+      // is the default; `sharedApp` stays undefined.
+      sharedRef = null;
+    }).then(() => {
+      if (cancelled) return;
+      return initPixiRenderer({
+        canvas,
+        chart: slot.chart,
+        sharedApp,
+        sharedPixi: sharedRef ?? undefined,
+        onProgress: setPreloadPct, // T11: real preload progress
+        presentation: {
+          scrollSpeed: getSetting("scrollSpeed"),
+          downscroll: getSetting("downscroll"),
+          // W5 T17 fix round 1 (I-2): the room path was the ONLY init that did
+          // not carry the M-04 toggles — the 2-player playfield ignored the
+          // /settings lane dividers + key indicators entirely.
+          dividers: getSetting("dividers"),
+          keyIndicators: getSetting("keyIndicators"),
+        },
+      });
     }).then((r) => {
-      if (cancelled) { r.dispose(); return; }
+      if (cancelled) { r?.dispose(); return; }
+      if (!r) return;
       renderer = r;
       canvas.dataset.webglReady = "true";
       // If the run already started while init was in flight, kick it now.
@@ -1942,6 +1971,14 @@ function RoomPlayPage({ code }: { code: string }) {
         clock.stop();
       } catch {
         /* the clock never started (start_at never arrived) */
+      }
+      // Task 7: mirror solo cleanup (lines 406-419 / 721-730) — detach
+      // the interactive scene from the shared stage, resume the ambient
+      // rAF loop, then dispose the renderer (which removes this page's
+      // display objects from the shared stage when `sharedApp` was used).
+      if (sharedRef !== null) {
+        sharedRef.detach();
+        sharedRef.resume();
       }
       renderer?.dispose();
       flashRef.current = null;

@@ -156,7 +156,7 @@ export function buildMainMenuScreen(
   featureRule.moveTo(474, 150).lineTo(1266, 150).stroke({ width: 1, color: COLORS.LINE, alpha: 0.16 });
   rail.addChild(featureRule);
 
-  // Orbit rings around cover art.
+  // Orbit rings around cover art (spec §4.3: dual counter-rotating rings).
   const orbit = new Container();
   orbit.position.set(660, 427);
   const orbitGfx = new Graphics();
@@ -179,6 +179,29 @@ export function buildMainMenuScreen(
   }
   orbit.addChild(orbitGfx);
   container.addChild(orbit);
+
+  // orbitOuter: dashed arc rotating at −0.025 rad/s (counter-rotating outer ring).
+  const orbitOuter = new Container();
+  orbitOuter.position.set(660, 427);
+  const orbitOuterGfx = new Graphics();
+  orbitOuterGfx.circle(0, 0, 228).stroke({
+    width: 1,
+    color: COLORS.CYAN,
+    alpha: 0.18,
+  });
+  // Draw dashed segments manually since Pixi doesn't have native dash for circles.
+  const DASH_COUNT = 48;
+  for (let i = 0; i < DASH_COUNT; i++) {
+    const a1 = (i / DASH_COUNT) * Math.PI * 2;
+    const a2 = a1 + (Math.PI * 2) / DASH_COUNT * 0.5; // 50% dash, 50% gap
+    orbitOuterGfx.moveTo(Math.cos(a1) * 228, Math.sin(a1) * 228).lineTo(Math.cos(a2) * 228, Math.sin(a2) * 228).stroke({
+      width: 1.5,
+      color: COLORS.CYAN,
+      alpha: 0.28,
+    });
+  }
+  orbitOuter.addChild(orbitOuterGfx);
+  container.addChild(orbitOuter);
 
   const coverFrame = new Graphics();
   coverFrame
@@ -564,6 +587,7 @@ export function buildMainMenuScreen(
       menuTime += dt;
       const beatPulse = 0.5 + 0.5 * Math.sin(menuTime * 1.8);
       orbit.rotation = menuTime * 0.035;
+      orbitOuter.rotation = menuTime * -0.025; // counter-rotating outer ring (spec §4.3)
       orbit.alpha = 0.72 + beatPulse * 0.18;
       coverSprite.scale.set(1 + beatPulse * 0.012);
       coverSprite.rotation = Math.sin(menuTime * 0.22) * 0.006;
@@ -596,6 +620,7 @@ export function buildMainMenuScreen(
       // Task 4: tear down every menu button (cancels in-flight press tweens).
       menuButtons.forEach((b) => b.destroy());
       switchPills.forEach((b) => b.destroy());
+      orbitOuter.destroy?.();
     },
   };
 }

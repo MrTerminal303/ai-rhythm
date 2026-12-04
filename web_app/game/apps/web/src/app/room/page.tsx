@@ -440,6 +440,7 @@ export default function RoomPage() {
           <button
             type="button"
             aria-label={copied ? "Copied" : "Copy room code"}
+            data-testid="room-copy-code"
             onClick={() => {
               void navigator.clipboard?.writeText(roomCode).then(() => {
                 setCopied(true);

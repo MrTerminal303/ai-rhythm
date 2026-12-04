@@ -270,29 +270,6 @@ export default function ImportPage() {
         const { entries } = extractOsz(new Uint8Array(await file.arrayBuffer()));
         const diffs = listOsuDifficulties(entries);
         if (diffs.length === 0) throw new Error("osz: no .osu difficulty inside archive");
-        // Auto-fill audio from the .osz's embedded audio so the Import button appears
-        // without a separate audio upload. The .osz's audio entry is keyed by the
-        // osu! AudioFilename (e.g. "audio.bin"); find the non-.osu, non-receipt entry.
-        const audioKey = Array.from(entries.keys()).find((k) => !k.toLowerCase().endsWith(".osu") && k !== "receipt.json");
-        if (audioKey) {
-          const audioBytes = entries.get(audioKey)!;
-          const audioFile = new File([audioBytes as unknown as BlobPart], "embedded-audio", { type: "application/octet-stream" });
-          // Decode via the same path as onAudioChange to get duration + meta
-          const buf = await audioFile.arrayBuffer();
-          const ctx = new AudioContext();
-          try {
-            const decoded = await ctx.decodeAudioData(buf);
-            const ms = decoded.duration * 1000;
-            if (ms <= MAX_AUDIO_MS) {
-              setAudio({ file: audioFile, durationMs: ms, meta: { durationMs: ms, sampleRate: decoded.sampleRate, channels: decoded.numberOfChannels } });
-            } else {
-              fail(`Embedded audio longer than 6:00 — got ${Math.ceil(ms / 1000)}s`);
-              return;
-            }
-          } finally {
-            if (ctx.state !== "closed") void ctx.close();
-          }
-        }
         if (diffs.length === 1) {
           const bytes = entries.get(diffs[0]!);
           if (!bytes) throw new Error("osz: difficulty entry missing from archive");

@@ -45,6 +45,7 @@ import { RouteShell } from "../../components/route-shell.js";
 import { PickPanel } from "../../components/pick-panel.js";
 import { MatchScore } from "../../components/match-score.js";
 import { uploadSelectionAudio } from "../../multiplayer/audio-transfer.js";
+import { Assets } from "pixi.js";
 
 // ---------------------------------------------------------------------------
 // Module-scope test seam (the OmitWithTag constraint forbids named exports
@@ -152,6 +153,13 @@ export default function RoomPage() {
         store as unknown;
     }
   }, [store]);
+  // T11: prefetch the HUD atlas from the lobby so the first /play frame has no
+  // atlas stall. The Assets cache is process-global — /play's initPixiRenderer
+  // finds the "atlas" alias already loaded and skips the fetch.
+  useEffect(() => {
+    Assets.load({ alias: "atlas", src: ["/atlas/atlas.json", "/atlas/sprites.png"] })
+      .catch(() => {}); // a failure is non-fatal — /play re-attempts with its 5 s bound
+  }, []);
   // W4 T16 diag seam: surface the room store's snapshot on window behind
   // the E2E flag so the spec's Ready-click probe can read the page's OWN
   // view of `selectedPoolId` (the exact value the onReady guard tests).
@@ -434,13 +442,14 @@ export default function RoomPage() {
       )}
 
       {!inLobby ? (
-        <>
-          <section className="flex flex-col items-center gap-3" style={{ width: "100%", maxWidth: 320 }}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-3xl">
+          <section className="flex flex-col items-center gap-3 db-hud-panel db-chamfer p-6" style={{ borderTopColor: "var(--you)", borderTopWidth: "3px" }}>
+            <h2 className="text-sm font-mono" style={{ color: "var(--you)" }}>CREATE ARENA</h2>
             <button
               data-testid="room-create"
               onClick={() => void onCreate()}
               disabled={creating}
-              className="rounded-[10px] border px-6 py-3 text-sm"
+              className="rounded-[10px] border px-6 py-3 text-sm w-full"
               style={{
                 borderColor: "var(--line)",
                 background: "var(--surface)",
@@ -457,23 +466,21 @@ export default function RoomPage() {
             )}
           </section>
 
-          <section className="flex flex-col items-center gap-3" style={{ width: "100%", maxWidth: 320 }}>
-            <label className="text-sm" style={{ color: "var(--text-dim)" }} htmlFor="room-join-input">
-              Join with a code
-            </label>
+          <section className="flex flex-col items-center gap-3 db-hud-panel db-chamfer p-6" style={{ borderTopColor: "var(--opp)", borderTopWidth: "3px" }}>
+            <h2 className="text-sm font-mono" style={{ color: "var(--opp)" }}>JOIN BY CODE</h2>
             <input
               id="room-join-input"
               data-testid="room-join-input"
               value={joinInput}
               onChange={(e) => setJoinInput(e.target.value)}
               placeholder="2M4JK9"
-              className="rounded-[10px] border px-4 py-3 text-sm"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+              className="rounded-[10px] border px-4 py-3 text-sm w-full text-center font-mono"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", letterSpacing: "0.25em", fontSize: "1.25rem" }}
             />
             <button
               data-testid="room-join"
               onClick={onJoin}
-              className="rounded-[10px] border px-6 py-3 text-sm"
+              className="rounded-[10px] border px-6 py-3 text-sm w-full"
               style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
             >
               Join
@@ -484,18 +491,43 @@ export default function RoomPage() {
               </p>
             )}
           </section>
-        </>
+        </div>
       ) : (
         <>
           {/* Two identity slots (§6.2: slot 1 cyan, slot 2 magenta). */}
           <section className="flex gap-6" style={{ width: "100%", maxWidth: 560 }}>
             <div
               data-testid="room-slot"
-              className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border p-4"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)" }}
+              className={`flex flex-1 flex-col items-center gap-2 db-chamfer p-4 ${slot1?.ready ? "db-ready-pulse" : slot1 === null ? "db-radar-sweep" : ""}`}
+              style={{
+                borderColor: slot1?.ready ? "var(--green)" : "var(--line)",
+                background: "var(--surface)",
+                color: "var(--you)",
+                border: slot1?.ready ? "var(--green) 3px solid" : "var(--you) 3px solid",
+                boxShadow: slot1?.ready ? "0 0 24px rgba(74, 222, 128, 0.2)" : undefined,
+              }}
             >
               <span className="text-xs" style={{ color: "var(--text-dim)" }}>
                 {room.mySlot === 1 ? "you" : "slot 1"}
+              </span>
+              {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
+              <span
+                aria-hidden="true"
+                className={`relative flex h-4 w-4 items-center justify-center ${
+                  slot1?.ready ? "db-ready-emblem" : slot1 === null ? "db-waiting-emblem" : "db-active-emblem"
+                }`}
+                style={{
+                  background:
+                    slot1?.ready
+                      ? "var(--green)"
+                      : slot1 === null
+                        ? "rgba(255, 255, 255, 0.06)"
+                        : "var(--you)",
+                  clipPath: "polygon(20% 0%, 80% 0%, 100% 20%, 100% 80%, 80% 100%, 20% 100%, 0% 80%, 0% 20%)",
+                }}
+                title={slot1?.ready ? "READY" : slot1 === null ? "WAITING FOR CHALLENGER" : "PICKING"}
+              >
+                {slot1?.ready ? "●" : slot1 === null ? "◌" : "◐"}
               </span>
               <span className="text-lg" data-testid="room-slot-1-name">
                 {slot1?.displayName ?? "—"}
@@ -504,16 +536,53 @@ export default function RoomPage() {
                 className="text-xs"
                 style={{ color: slot1?.ready ? "var(--judge-perfect)" : "var(--text-dim)" }}
               >
-                {slot1?.ready ? "ready" : slot1 ? "not ready" : "empty"}
+                {slot1?.ready ? (
+                  <span className="relative inline-block">
+                    ready
+                    <span className="absolute inset-0 border-2 border-[#4ADE80] rounded-full db-ready-pulse" style={{ pointerEvents: 'none' }} />
+                  </span>
+                ) : slot1 ? (
+                  "not ready"
+                ) : (
+                  <span className="inline-block relative">
+                    waiting for challenger…
+                    <span className="absolute inset-0 rounded-full border-2 border-dashed border-[#9B8CFF] db-radar-sweep" style={{ pointerEvents: 'none' }} />
+                  </span>
+                )}
               </span>
             </div>
             <div
               data-testid="room-slot"
-              className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border p-4"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--opp)" }}
+              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot2?.ready ? "db-ready-pulse" : slot2 === null ? "db-radar-sweep" : ""}`}
+              style={{
+                borderColor: slot2?.ready ? "var(--green)" : "var(--line)",
+                background: "var(--surface)",
+                color: "var(--opp)",
+                border: slot2?.ready ? "var(--green) 3px solid" : "var(--opp) 3px solid",
+                boxShadow: slot2?.ready ? "0 0 24px rgba(74, 222, 128, 0.2)" : undefined,
+              }}
             >
               <span className="text-xs" style={{ color: "var(--text-dim)" }}>
                 {room.mySlot === 2 ? "you" : "slot 2"}
+              </span>
+              {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
+              <span
+                aria-hidden="true"
+                className={`relative flex h-4 w-4 items-center justify-center ${
+                  slot2?.ready ? "db-ready-emblem" : slot2 === null ? "db-waiting-emblem" : "db-active-emblem"
+                }`}
+                style={{
+                  background:
+                    slot2?.ready
+                      ? "var(--green)"
+                      : slot2 === null
+                        ? "rgba(255, 255, 255, 0.06)"
+                        : "var(--opp)",
+                  clipPath: "polygon(20% 0%, 80% 0%, 100% 20%, 100% 80%, 80% 100%, 20% 100%, 0% 80%, 0% 20%)",
+                }}
+                title={slot2?.ready ? "READY" : slot2 === null ? "WAITING FOR CHALLENGER" : "PICKING"}
+              >
+                {slot2?.ready ? "●" : slot2 === null ? "◌" : "◐"}
               </span>
               <span className="text-lg" data-testid="room-slot-2-name">
                 {slot2?.displayName ?? "—"}
@@ -522,7 +591,7 @@ export default function RoomPage() {
                 className="text-xs"
                 style={{ color: slot2?.ready ? "var(--judge-perfect)" : "var(--text-dim)" }}
               >
-                {slot2?.ready ? "ready" : slot2 ? "not ready" : "empty"}
+                {slot2?.ready ? "ready" : slot2 ? "not ready" : "waiting for challenger…"}
               </span>
             </div>
           </section>
@@ -570,12 +639,19 @@ export default function RoomPage() {
                connection's ClockAnchor (room.remainingMs()), one shared
                timing path; hidden until the clock is anchored. */}
           {startAt !== null && countdown > 0 && (
-            <div
-              data-testid="room-countdown"
-              className="text-5xl font-mono"
-              style={{ color: "var(--energy)" }}
-            >
-              {countdown}
+            <div className="relative flex items-center justify-center" data-testid="room-countdown">
+              {/* G6 — full-viewport radial shockwave ring + ping ring behind
+                  the mono number. Both rings are absolute decorative layers
+                  (pointer-events none) behind the z-10 number. */}
+              <div
+                aria-hidden="true"
+                className="db-shockwave absolute inset-0 rounded-full border-2"
+                style={{ borderColor: "var(--energy)", pointerEvents: "none" }}
+              />
+              <div className="absolute inset-0 rounded-full border-2 animate-ping" style={{ borderColor: "var(--energy)", opacity: 0.3 }} />
+              <span className="text-5xl font-mono relative z-10" style={{ color: "var(--energy)" }}>
+                {countdown}
+              </span>
             </div>
           )}
 

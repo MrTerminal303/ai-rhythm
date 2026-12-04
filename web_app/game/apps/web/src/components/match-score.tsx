@@ -20,7 +20,7 @@ export function requiredWins(format: "BO3" | "BO5"): number {
 export function MatchScore(p: MatchScoreProps) {
   const wins = requiredWins(p.format);
   return (
-    <section data-testid="match-score" className="flex flex-col gap-2" style={{ width: "100%", maxWidth: 340 }}>
+    <section data-testid="match-score" className="flex flex-col gap-2" style={{ width: "100%", maxWidth: 540 }}>
       <span className="text-xs" style={{ color: "var(--text-dim)" }}>
         {p.format} — first to {wins}
       </span>
@@ -39,7 +39,7 @@ export function MatchScore(p: MatchScoreProps) {
                 <span
                   key={i}
                   data-testid={`pip-${slot}-${i}`}
-                  className="h-2 w-2 rounded-full"
+                  className="h-2 w-2 rotate-45"
                   style={{ background: i < n ? "var(--judge-perfect)" : "var(--line)" }}
                 />
               ))}

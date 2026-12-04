@@ -152,3 +152,50 @@ body {
     opacity: 0.45;
   }
 }
+
+/* Task 9a G6 — READY lock-in border pulse (green glow on a ready slot card). */
+@keyframes db-pulse-ready {
+  0%,
+  100% {
+    box-shadow: 0 0 24px rgba(74, 222, 128, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 32px rgba(74, 222, 128, 0.4);
+  }
+}
+
+/* Task 9a G6 — WAITING FOR CHALLENGER radar sweep on an empty slot card. */
+@keyframes db-radar-sweep {
+  0% {
+    transform: rotate(0deg);
+    opacity: 0.6;
+  }
+  100% {
+    transform: rotate(360deg);
+    opacity: 0.1;
+  }
+}
+
+/* Task 9a G6 — full-viewport radial shockwave ring behind the countdown number. */
+@keyframes db-shockwave {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+/* Task 9a G6 — animation utilities (reduced-motion freeze is owned by the
+   existing prefers-reduced-motion handling, C10). */
+.db-ready-pulse {
+  animation: db-pulse-ready 2s infinite;
+}
+.db-radar-sweep {
+  animation: db-radar-sweep 2s linear infinite;
+}
+.db-shockwave {
+  animation: db-shockwave 1.6s ease-out infinite;
+}

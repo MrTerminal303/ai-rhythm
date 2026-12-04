@@ -45,7 +45,6 @@ import { RouteShell } from "../../components/route-shell.js";
 import { PickPanel } from "../../components/pick-panel.js";
 import { MatchScore } from "../../components/match-score.js";
 import { uploadSelectionAudio } from "../../multiplayer/audio-transfer.js";
-import { Assets } from "pixi.js";
 
 // ---------------------------------------------------------------------------
 // Module-scope test seam (the OmitWithTag constraint forbids named exports
@@ -153,13 +152,6 @@ export default function RoomPage() {
         store as unknown;
     }
   }, [store]);
-  // T11: prefetch the HUD atlas from the lobby so the first /play frame has no
-  // atlas stall. The Assets cache is process-global — /play's initPixiRenderer
-  // finds the "atlas" alias already loaded and skips the fetch.
-  useEffect(() => {
-    Assets.load({ alias: "atlas", src: ["/atlas/atlas.json", "/atlas/sprites.png"] })
-      .catch(() => {}); // a failure is non-fatal — /play re-attempts with its 5 s bound
-  }, []);
   // W4 T16 diag seam: surface the room store's snapshot on window behind
   // the E2E flag so the spec's Ready-click probe can read the page's OWN
   // view of `selectedPoolId` (the exact value the onReady guard tests).
@@ -178,6 +170,8 @@ export default function RoomPage() {
   // each side came from; the Ready frame sends the combined pick.
   const [uploadingAudio, setUploadingAudio] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // Copy feedback for the room-code pill — a transient 2 s "Copied" state.
+  const [copied, setCopied] = useState(false);
   // The uploaded audio's claim (uploadId + sha256) — set by the upload tab,
   // sent alongside the pick when the host Reads.
   const [uploadClaim, setUploadClaim] = useState<{ uploadId: string; sha256: string; ext: "mp3" | "webm" } | null>(null);
@@ -430,14 +424,37 @@ export default function RoomPage() {
           WHATWG §6.3.2). */}
       <div ref={lobbySurfaceRef}>
       {/* room code: visible in both the create/join form (the identity
-          we just minted or entered) and the lobby. */}
+          we just minted or entered) and the lobby. G6: pill chrome + copy
+          feedback. The `room-code` testid node carries ONLY the code text —
+          the e2e helper reads its innerText as the room code — so the pill
+          styling lives on it as classes and the copy button is a SIBLING. */}
       {roomCode !== null && (
-        <div
-          data-testid="room-code"
-          className="text-4xl font-mono tracking-widest"
-          style={{ color: "var(--you)" }}
-        >
-          {roomCode}
+        <div className="flex items-center gap-2">
+          <div
+            data-testid="room-code"
+            className="db-chamfer-sm db-hud-panel text-4xl font-mono tracking-widest px-4 py-2"
+            style={{ color: "var(--you)" }}
+          >
+            {roomCode}
+          </div>
+          <button
+            type="button"
+            aria-label={copied ? "Copied" : "Copy room code"}
+            onClick={() => {
+              void navigator.clipboard?.writeText(roomCode).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 2000);
+              });
+            }}
+            className="db-chamfer-sm border px-3 py-2 text-xs"
+            style={{
+              borderColor: copied ? "var(--green)" : "var(--line)",
+              background: "var(--surface)",
+              color: copied ? "var(--green)" : "var(--text-dim)",
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
         </div>
       )}
 
@@ -471,6 +488,7 @@ export default function RoomPage() {
             <input
               id="room-join-input"
               data-testid="room-join-input"
+              aria-label="Join with a code"
               value={joinInput}
               onChange={(e) => setJoinInput(e.target.value)}
               placeholder="2M4JK9"
@@ -498,9 +516,8 @@ export default function RoomPage() {
           <section className="flex gap-6" style={{ width: "100%", maxWidth: 560 }}>
             <div
               data-testid="room-slot"
-              className={`flex flex-1 flex-col items-center gap-2 db-chamfer p-4 ${slot1?.ready ? "db-ready-pulse" : ""}`}
+              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot1?.ready ? "db-ready-pulse" : ""}`}
               style={{
-                borderColor: slot1?.ready ? "var(--green)" : "var(--line)",
                 background: "var(--surface)",
                 color: "var(--you)",
                 border: slot1?.ready ? "var(--green) 3px solid" : "var(--you) 3px solid",
@@ -513,9 +530,7 @@ export default function RoomPage() {
               {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
               <span
                 aria-hidden="true"
-                className={`relative flex h-4 w-4 items-center justify-center ${
-                  slot1?.ready ? "db-ready-emblem" : slot1 === null ? "db-waiting-emblem" : "db-active-emblem"
-                }`}
+                className="relative flex h-4 w-4 items-center justify-center"
                 style={{
                   background:
                     slot1?.ready
@@ -539,14 +554,14 @@ export default function RoomPage() {
                 {slot1?.ready ? (
                   <span className="relative inline-block">
                     ready
-                    <span className="absolute inset-0 border-2 border-[#4ADE80] rounded-full db-ready-pulse" style={{ pointerEvents: 'none' }} />
+                    <span className="absolute inset-0 border-2 border-[var(--green)] rounded-full db-ready-pulse" style={{ pointerEvents: 'none' }} />
                   </span>
                 ) : slot1 ? (
                   "not ready"
                 ) : (
-                  <span className="inline-block relative">
+                  <span className="relative inline-block">
                     waiting for challenger…
-                    <span className="absolute inset-0 rounded-full border-2 border-dashed border-[#9B8CFF] db-radar-sweep" style={{ pointerEvents: 'none' }} />
+                    <span className="absolute inset-0 rounded-full border-2 border-dashed border-[var(--energy)] db-radar-sweep" style={{ pointerEvents: 'none' }} />
                   </span>
                 )}
               </span>
@@ -555,7 +570,6 @@ export default function RoomPage() {
               data-testid="room-slot"
               className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot2?.ready ? "db-ready-pulse" : ""}`}
               style={{
-                borderColor: slot2?.ready ? "var(--green)" : "var(--line)",
                 background: "var(--surface)",
                 color: "var(--opp)",
                 border: slot2?.ready ? "var(--green) 3px solid" : "var(--opp) 3px solid",
@@ -568,9 +582,7 @@ export default function RoomPage() {
               {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
               <span
                 aria-hidden="true"
-                className={`relative flex h-4 w-4 items-center justify-center ${
-                  slot2?.ready ? "db-ready-emblem" : slot2 === null ? "db-waiting-emblem" : "db-active-emblem"
-                }`}
+                className="relative flex h-4 w-4 items-center justify-center"
                 style={{
                   background:
                     slot2?.ready
@@ -591,7 +603,19 @@ export default function RoomPage() {
                 className="text-xs"
                 style={{ color: slot2?.ready ? "var(--judge-perfect)" : "var(--text-dim)" }}
               >
-                {slot2?.ready ? "ready" : slot2 ? "not ready" : "waiting for challenger…"}
+                {slot2?.ready ? (
+                  <span className="relative inline-block">
+                    ready
+                    <span className="absolute inset-0 border-2 border-[var(--green)] rounded-full db-ready-pulse" style={{ pointerEvents: 'none' }} />
+                  </span>
+                ) : slot2 ? (
+                  "not ready"
+                ) : (
+                  <span className="relative inline-block">
+                    waiting for challenger…
+                    <span className="absolute inset-0 rounded-full border-2 border-dashed border-[var(--energy)] db-radar-sweep" style={{ pointerEvents: 'none' }} />
+                  </span>
+                )}
               </span>
             </div>
           </section>
@@ -648,7 +672,7 @@ export default function RoomPage() {
                 className="db-shockwave absolute inset-0 rounded-full border-2"
                 style={{ borderColor: "var(--energy)", pointerEvents: "none" }}
               />
-              <div className="absolute inset-0 rounded-full border-2 animate-ping" style={{ borderColor: "var(--energy)", opacity: 0.3 }} />
+              <div className="db-ping absolute inset-0 rounded-full border-2 animate-ping" style={{ borderColor: "var(--energy)", opacity: 0.3, pointerEvents: "none" }} />
               <span className="text-5xl font-mono relative z-10" style={{ color: "var(--energy)" }}>
                 {countdown}
               </span>

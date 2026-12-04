@@ -110,10 +110,11 @@ export function PickPanel(p: PickPanelProps) {
             style={{ background: "var(--surface)" }}
           >
             <div
-              className="h-full rounded-full"
+              className="db-pulse-rail h-full rounded-full"
               style={{
                 width: p.opponentProgress === null ? "0%" : `${Math.max(0, Math.min(100, p.opponentProgress))}%`,
                 background: "var(--you)",
+                transition: "width 180ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
             />
           </div>
@@ -174,7 +175,7 @@ export function PickPanel(p: PickPanelProps) {
             data-testid={`pick-tab-${t.id}`}
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className="flex-1 rounded-[8px] border px-2 py-2 text-xs"
+            className="db-chamfer-sm flex-1 border px-2 py-2 text-xs"
             style={{
               borderColor: tab === t.id ? "var(--you)" : "var(--line)",
               color: tab === t.id ? "var(--you)" : "var(--text)",
@@ -191,7 +192,7 @@ export function PickPanel(p: PickPanelProps) {
           data-testid="pick-tab-youtube"
           aria-selected={false}
           disabled
-          className="flex-1 rounded-[8px] border px-2 py-2 text-xs"
+          className="db-chamfer-sm flex-1 border px-2 py-2 text-xs"
           style={{ borderColor: "var(--line)", color: "var(--text-dim)", background: "var(--bg)", opacity: 0.4 }}
         >
           YouTube <span style={{ color: "var(--text-dim)" }}>(W10)</span>
@@ -265,8 +266,17 @@ export function PickPanel(p: PickPanelProps) {
               data-testid="pick-upload-progress"
               aria-label="Uploading audio"
               className="h-2 w-full overflow-hidden rounded-full"
-              style={{ width: "40%", background: "var(--you)" }}
-            />
+              style={{ width: "40%", background: "var(--surface)" }}
+            >
+              <div
+                className="db-pulse-rail h-full rounded-full"
+                style={{
+                  width: "100%",
+                  background: "var(--you)",
+                  transition: "width 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+                }}
+              />
+            </div>
           )}
         </div>
       )}

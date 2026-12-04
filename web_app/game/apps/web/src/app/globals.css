@@ -188,8 +188,11 @@ body {
   }
 }
 
-/* Task 9a G6 — animation utilities (reduced-motion freeze is owned by the
-   existing prefers-reduced-motion handling, C10). */
+/* Task 9a G6 — animation utilities. The freeze is OWNED HERE (the ledger's
+   "reduced-motion freezes loops"): the app has NO global prefers-reduced-motion
+   handling — background.css's is scoped to .db-bg--motion and the JS matchMedia
+   consumers each cover only their own motion — so these four classes freeze
+   below. At t=0 each reduced-motion frame equals the motion frame (C10). */
 .db-ready-pulse {
   animation: db-pulse-ready 2s infinite;
 }
@@ -198,4 +201,12 @@ body {
 }
 .db-shockwave {
   animation: db-shockwave 1.6s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .db-ready-pulse,
+  .db-radar-sweep,
+  .db-shockwave,
+  .db-ping {
+    animation: none;
+  }
 }

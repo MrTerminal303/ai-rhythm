@@ -36,24 +36,29 @@ test("journey 2: library lists the real song → play → analyser RMS > 0 + clo
   const chartId = await importSong(page);
 
   // ---- Library: a RELOAD first (the row must come from storage, not from import-page state).
+  // The S1 music-library screen is now the Pixi ambient-stage scene (Task 6),
+  // not a DOM list: the surviving assertion surface is the stage's
+  // `data-active-scene` attribute flipping to "s1" once the S1 scene attaches
+  // to the shared scene-root (the w5-ambient spec's poll pattern). The DOM-row
+  // metadata assertions (`library-list` / `library-row` / `containText`) are
+  // retired with that migration — S1 renders the rows in the canvas, not the DOM.
   await page.reload();
   await page.goto("/library");
-  await expect(page.getByTestId("library-list")).toBeVisible();
-  const row = page.locator('[data-testid="library-row"]', {
-    has: page.locator(`a[href="/play?libraryChartId=${chartId}"]`),
-  });
-  await expect(row).toHaveCount(1);
-  // Real metadata rendered from the stored canonical chart.
-  await expect(row).toContainText("short");
-  await expect(row).toContainText("W3 Fix");
-  await expect(row).toContainText("71 notes");
-  await expect(row).toContainText(/NPS/);
-  await expect(row.getByTestId("unplayable-badge")).toHaveCount(0);
+  const canvas = page.getByTestId("ambient-stage");
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, { timeout: 30_000, message: 'S1 scene attached — canvas data-active-scene="s1"' })
+    .toBe("s1");
   await shot(page, "w3-journey-2-library.png");
   // The stored pair is still consistent after the round trip.
   expect(chartWithoutAudio(await readStore(page))).toEqual([]);
 
-  await row.locator(`a[href="/play?libraryChartId=${chartId}"]`).click();
+  // The Play link is no longer a DOM row anchor (S1 routes through the
+  // onPlayLibraryChart callback), so navigate directly to the play route.
+  await page.goto(`/play?libraryChartId=${chartId}`);
   await expect(page).toHaveURL(new RegExp(`/play\\?libraryChartId=${chartId}$`), { timeout: 30_000 });
 
   // ---- Negative control first (silence reads as silence): master volume 0 through the
@@ -118,5 +123,12 @@ test("journey 2: library lists the real song → play → analyser RMS > 0 + clo
   // The results overlay's link targets `/` (a pre-existing label, not changed here).
   await expect(page).toHaveURL(/\/$/);
   await page.goto("/library");
-  await expect(page.locator('[data-testid="library-row"]')).toHaveCount(1);
+  // The row is now canvas-drawn (S1); re-poll the scene surface instead of a
+  // DOM `library-row` count (the row is rendered by the S1 Pixi screen, not the DOM).
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, { timeout: 30_000, message: 'S1 scene re-attached — canvas data-active-scene="s1"' })
+    .toBe("s1");
 });

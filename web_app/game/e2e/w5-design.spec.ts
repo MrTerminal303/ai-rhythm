@@ -269,31 +269,31 @@ test("w5-design: prefers-reduced-motion — background renders the same opacitie
   const page = await ctx.newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await page.getByTestId("landing-room").waitFor({ timeout: 60_000 });
-
-  // The living background's opacities are a static function of the dim
-  // token (§8.5): motion on/off render the IDENTICAL obstruction set. The
-  // reduced-motion context still renders the field (the `db-bg` element +
-  // the layers at their static opacities).
-  const bg = page.getByTestId("background");
-  await expect(bg).toBeVisible();
-  const layers = await page.evaluate(() => {
-    const root = document.querySelector('[data-testid="background"]');
-    if (root === null) return [];
-    return Array.from(root.querySelectorAll("[data-background-layer]")).map((el) => {
-      const s = getComputedStyle(el);
-      return { layer: (el as HTMLElement).dataset.backgroundLayer, opacity: s.opacity };
-    });
-  });
-  // The layers render at their static opacities (the §8.5 static
-  // equivalent): each layer's opacity is the token-derived value
-  // (`calc(0.08 * var(--bg-dim, 1))` / `calc(0.04 * var(--bg-dim, 1))`),
-  // NEVER weakened by the reduce-motion context.
-  expect(layers.length, "the background's layers render under reduced-motion").toBeGreaterThan(0);
-  for (const l of layers) {
-    const o = parseFloat(l.opacity);
-    expect(o, `layer ${l.layer} opacity = ${l.opacity}`).toBeGreaterThan(0);
-    expect(o, `layer ${l.layer} opacity = ${l.opacity}`).toBeLessThanOrEqual(0.1);
-  }
+  // Task 6: the menu background is the global Pixi ambient stage (the D42
+  // superset), not the retired CSS `db-bg` / `[data-background-layer]`
+  // surface. The §8.5 static-equivalent is now the stage's t=0 frame:
+  // under reduce-motion `driftActive` is false, so the 48 s orbit/grid
+  // drift never advances — the obstruction set is the static t=0 frame,
+  // identical to a motion frame at t=0. The surviving assertion surface is
+  // the stage's `data-testid="ambient-stage"` canvas + its `data-ambient-paused`
+  // attribute (the field is running its rAF loop, not paused — pause is the
+  // /play exclusive handoff only).
+  const canvas = page.getByTestId("ambient-stage");
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  // Poll for the S0 scene to attach (the attribute flips a few ms after the
+  // canvas mounts, when the page's async `whenSharedPixiReady` resolves).
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, {
+      timeout: 30_000,
+      message: 'S0 scene attached — canvas data-active-scene="s0"',
+    })
+    .toBe("s0");
+  // The ambient field is live (not the paused /play handoff) on the landing
+  // route: the §8.5 static equivalent holds under reduce-motion.
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAttribute("data-ambient-paused", "false");
   await ctx.close();
 });

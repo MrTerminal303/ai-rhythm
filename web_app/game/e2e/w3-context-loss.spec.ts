@@ -55,10 +55,15 @@ test("context loss takes the standard pause path; restore preserves score/combo/
   // The extension object is captured ONCE, in the same evaluate that loses the context: after
   // loss the live context returns null from getExtension until restore (a fresh evaluate would
   // re-fetch it and get null).
+  // Task 10: target the HIGHWAY canvas (the renderer's own canvas — `attachContextHandlers`
+  // lives on it), not the first canvas in the DOM: the global Pixi ambient stage
+  // (zIndex:-1, rendered before the route children) now precedes the highway canvas, and
+  // losing ITS context would never fire the renderer's `webglcontextlost` handler.
   await page.evaluate(() => {
-    const gl = (document.querySelector("canvas") as HTMLCanvasElement).getContext("webgl2")!;
+    const canvas = document.querySelector('[data-testid="highway"]') as HTMLCanvasElement;
+    const gl = canvas.getContext("webgl2")!;
     const ext = gl.getExtension("WEBGL_lose_context")!;
-    window.__a7 = { ext, canvas: document.querySelector("canvas") as HTMLCanvasElement };
+    window.__a7 = { ext, canvas };
     ext.loseContext();
   });
   // A7/C4: context-lost is a DETOUR, not a pause — the audio clock NEVER stops.

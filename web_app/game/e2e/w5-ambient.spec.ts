@@ -151,13 +151,13 @@ test("w5-ambient: S0 + S1 share the ONE WebGL context (Task 6, FLOOR)", { tag: "
 // row is `@floor`; this row waits for the B6 `data-webgl-ready` gate which
 // only flips after the GL backend settles on a real device).
 //
-// T7 fixup (C-1): the `data-active-scene="play"` gate is now set by the
-// renderer's `attach()` on the shared stage's interactive scene-root — the
-// ambient stage's `pause()` alone no longer flips it (the renderer's
-// `buildScene()` parents `sceneRoot` under `sharedSceneRoot`, and the page's
-// `rendererInit.then(...)` calls `sharedRef.attach(...)` when `sharedPixi`
-// was supplied). The e2e poll below still waits for the attribute flip
-// (a few ms after the canvas mounts, when the renderer's init resolves).
+// T7 fixup (C-1): the `data-active-scene="play"` gate is flipped by the page's
+// `sharedRef.pause()` on the ambient stage (the stage's `pause()` calls
+// `setActiveScene("play")` + `setPaused(true)`), NOT by any `attach()` — the
+// renderer's `buildScene()` parents `sceneRoot` under the stage's interactive
+// scene-root when `sharedPixi` is supplied, so no separate `attach()` is
+// needed. The e2e poll below still waits for the attribute flip (a few ms
+// after the canvas mounts, when the page's async effect settles).
 test("w5-ambient: /play ambient paused + ONE WebGL context (Task 7, COMPLETE)", { tag: "@complete" }, async ({ page }) => {
   addWebglContextCounter(page);
 

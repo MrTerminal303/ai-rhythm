@@ -85,8 +85,24 @@ test("production CSP: play, import, and Worker/WASM probe run with zero violatio
   // only the URL still builds a GUEST-ONLY app and the unconfigured notice IS expected.
   // The gate below mirrors that AND-condition exactly. The CSP assertions above and below
   // are NOT gated and always run.
+  // Task 6: the S0 landing menu is now a Pixi scene on the global ambient
+  // stage (no DOM `landing-room` / `landing-account` links). Prove the landing
+  // route is live via the stage's `data-active-scene="s0"` surface, then reach
+  // the /auth journey by direct navigation (the S0 canvas no longer renders a
+  // DOM account link).
   await page.goto("/");
-  await page.getByTestId("landing-account").click();
+  const canvas = page.getByTestId("ambient-stage");
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, {
+      timeout: 30_000,
+      message: 'S0 scene attached — canvas data-active-scene="s0"',
+    })
+    .toBe("s0");
+  await page.goto("/auth");
   await expect(page.getByTestId("auth-email")).toBeVisible();
   if (!SUPABASE_CONFIGURED) {
     await expect(page.getByTestId("auth-unconfigured")).toBeVisible(); // no env in the e2e build

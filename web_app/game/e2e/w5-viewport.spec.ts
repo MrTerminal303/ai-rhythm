@@ -53,7 +53,12 @@ async function go(screen: Screen, page: import("@playwright/test").Page): Promis
   switch (screen) {
     case "landing":
       await page.goto("/");
-      await page.getByTestId("landing-room").waitFor({ timeout: 60_000 });
+      // Task 6: the S0 landing menu is now a Pixi scene on the global
+      // ambient stage (no DOM `landing-room` link). Wait for the scene to
+      // attach (the `data-active-scene` attribute flips a few ms after the
+      // canvas mounts, when the page's async `whenSharedPixiReady` resolves).
+      await expect(page.getByTestId("ambient-stage"))
+        .toHaveAttribute("data-active-scene", "s0", { timeout: 60_000 });
       break;
     case "lobby":
       await page.goto("/room");

@@ -60,6 +60,37 @@ interface ChartPick {
   warnings: ImportWarning[];
 }
 
+// Collapse run-on warning floods (e.g. an ensomi .osz emits one "hitSample data at N ms
+// dropped" line per note). Group by code, count, and summarize the message so a 2,000-note
+// chart renders as one "2,000× hitSample data dropped" line instead of 2,000.
+interface GroupedWarning {
+  code: string;
+  count: number;
+  message: string;
+  sampleTimes: number[];
+}
+function aggregateWarnings(warnings: ImportWarning[]): GroupedWarning[] {
+  const byCode = new Map<string, { count: number; times: number[]; message: string }>();
+  for (const w of warnings) {
+    const g = byCode.get(w.code) ?? { count: 0, times: [], message: w.message };
+    g.count += 1;
+    // Extract the trailing "at N ms" time for collapsible summarization.
+    const m = /at (\d+) ms/.exec(w.message);
+    if (m) g.times.push(Number(m[1]));
+    byCode.set(w.code, g);
+  }
+  return Array.from(byCode.entries()).map(([code, g]) => ({
+    code,
+    count: g.count,
+    // For repeated "… at N ms" messages, show the range instead of the first one.
+    message:
+      g.count > 1 && g.times.length === g.count
+        ? `${g.message.replace(/\s*at \d+ ms/, "")} (${g.times[0]}–${g.times[g.times.length - 1]} ms)`
+        : g.message,
+    sampleTimes: g.times,
+  }));
+}
+
 // W3 T25b fix r1 — the e2e seam (same NEXT_PUBLIC_E2E gate as `__lib` / `__w2`).
 declare global {
   interface Window {
@@ -239,6 +270,29 @@ export default function ImportPage() {
         const { entries } = extractOsz(new Uint8Array(await file.arrayBuffer()));
         const diffs = listOsuDifficulties(entries);
         if (diffs.length === 0) throw new Error("osz: no .osu difficulty inside archive");
+        // Auto-fill audio from the .osz's embedded audio so the Import button appears
+        // without a separate audio upload. The .osz's audio entry is keyed by the
+        // osu! AudioFilename (e.g. "audio.bin"); find the non-.osu, non-receipt entry.
+        const audioKey = Array.from(entries.keys()).find((k) => !k.toLowerCase().endsWith(".osu") && k !== "receipt.json");
+        if (audioKey) {
+          const audioBytes = entries.get(audioKey)!;
+          const audioFile = new File([audioBytes as unknown as BlobPart], "embedded-audio", { type: "application/octet-stream" });
+          // Decode via the same path as onAudioChange to get duration + meta
+          const buf = await audioFile.arrayBuffer();
+          const ctx = new AudioContext();
+          try {
+            const decoded = await ctx.decodeAudioData(buf);
+            const ms = decoded.duration * 1000;
+            if (ms <= MAX_AUDIO_MS) {
+              setAudio({ file: audioFile, durationMs: ms, meta: { durationMs: ms, sampleRate: decoded.sampleRate, channels: decoded.numberOfChannels } });
+            } else {
+              fail(`Embedded audio longer than 6:00 — got ${Math.ceil(ms / 1000)}s`);
+              return;
+            }
+          } finally {
+            if (ctx.state !== "closed") void ctx.close();
+          }
+        }
         if (diffs.length === 1) {
           const bytes = entries.get(diffs[0]!);
           if (!bytes) throw new Error("osz: difficulty entry missing from archive");
@@ -383,205 +437,293 @@ export default function ImportPage() {
     setGenDecision(null);
   };
 
+  // Visual-upgrade Task 9b — the dropzone status badge. "loaded" = a pick was accepted,
+  // "pending" = nothing yet (or a pick failed). `--green` / `--warn` keep the house
+  // tokens; the badge carries NO testid — the `audio-selected` readout is the status
+  // of record (the e2e asserts it).
+  const badge = (loaded: boolean, label: string): React.ReactNode => (
+    <span
+      className="db-chamfer-sm px-2 py-0.5 text-[10px] tracking-[0.14em]"
+      style={{
+        color: loaded ? "var(--green)" : "var(--text-dim)",
+        border: `1px solid ${loaded ? "rgba(74, 222, 128, 0.4)" : "var(--line)"}`,
+        background: "var(--surface)",
+        fontFamily: "var(--font-mono)",
+      }}
+    >
+      {loaded ? `● ${label}` : `○ ${label}`}
+    </span>
+  );
+
   return (
     <RouteShell title="Import" backHref="/">
-      <label className="flex flex-col gap-1 text-sm" style={{ color: "var(--text-dim)" }}>
-        Audio file (.mp3 / .ogg / .wav / .m4a / .webm, ≤ 10 MB, ≤ 6:00)
-        <input
-          type="file"
-          accept={AUDIO_EXTENSIONS.join(",")}
-          onChange={(e) => void onAudioChange(e)}
-          data-testid="import-audio-input"
-          className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
-          style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--surface)" }}
-        />
-      </label>
-      <label className="flex flex-col gap-1 text-sm" style={{ color: "var(--text-dim)" }}>
-        Chart file (.osu / .osz)
-        <input
-          type="file"
-          accept=".osu,.osz"
-          onChange={(e) => void onChartChange(e)}
-          data-testid="import-file-input"
-          className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
-          style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--surface)" }}
-        />
-      </label>
-
-      {error && (
-        <p role="alert" data-testid="import-error" style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
-          {error}
-        </p>
-      )}
-
-      {difficulties.length > 1 && (
-        <label className="flex items-center gap-2 text-sm" style={{ color: "var(--text-dim)" }}>
-          Difficulty
-          <select
-            value={difficulty}
-            onChange={(e) => void onDifficultyChange(e.target.value)}
-            data-testid="difficulty-select"
-            className="rounded-[6px] border px-2 py-1"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+      {/* Task 9b — two-column tactical layout: 01 source dropzones left, the
+          flux-v1 synthesis panel right. */}
+      <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-2">
+        <section aria-label="Source files" className="flex flex-col gap-4">
+          <h2 className="text-xs tracking-[0.2em]" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
+            01 // SOURCE FILES
+          </h2>
+          <div
+            className="db-chamfer-sm flex flex-col gap-3 p-4"
+            style={{
+              border: "1px dashed var(--line-bright)",
+              background: "var(--surface)",
+              transition: "border-color 200ms cubic-bezier(0.22,1,0.36,1), box-shadow 200ms cubic-bezier(0.22,1,0.36,1)",
+            }}
           >
-            <option value="" disabled>
-              Pick a difficulty…
-            </option>
-            {difficulties.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      {audio && !done && (
-        <p data-testid="audio-selected" className="text-sm" style={{ color: "var(--text-dim)" }}>
-          Audio: {audio.file.name} ({(audio.durationMs / 1000).toFixed(1)} s)
-        </p>
-      )}
-      {chart && (
-        <div data-testid="import-warnings">
-          {chart.warnings.length === 0 ? (
-            <p className="text-sm" style={{ color: "var(--text-dim)" }}>
-              Chart: {String((chart.parsed as { meta?: { title?: string } }).meta?.title ?? "parsed")} — no warnings
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-1 text-sm" style={{ color: "var(--text-dim)" }}>
-              {chart.warnings.map((w, i) => (
-                <li key={`${w.code}-${i}`}>
-                  <code style={{ color: "var(--warn)" }}>{w.code}</code> — {w.message}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {audio && chart && !done && (
-        <button
-          type="button"
-          onClick={() => void onSubmit()}
-          disabled={submitting}
-          data-testid="import-submit"
-          className="w-fit cursor-pointer rounded-[6px] border px-6 py-3 text-lg disabled:cursor-not-allowed disabled:opacity-50"
-          style={{
-            borderColor: "var(--line)",
-            background: "var(--surface)",
-            color: "var(--you)",
-            fontFamily: "var(--font-mono)",
-          }}
-        >
-          {submitting ? "Importing…" : "Import"}
-        </button>
-      )}
-
-      {/* W3 T25 (B8b): Generate with flux-v1 — a REAL run of the fallback generator.
-          Audio only: a chart file is NOT required (journey 6 uploads audio alone). */}
-      <button
-        type="button"
-        data-testid="generate-button"
-        onClick={() => void runGenerate()}
-        disabled={!audio || submitting || generating || done !== null}
-        className="w-fit cursor-pointer rounded-[6px] border px-6 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-        style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-      >
-        {generating ? "Generating…" : "Generate with flux-v1"}
-      </button>
-
-      {generating && (
-        <div data-testid="generate-progress" className="flex flex-col gap-1 text-sm">
-          <p style={{ color: "var(--text-dim)" }}>Generating… {Math.round(progress)}%</p>
-          <progress value={progress} max={100} />
-          {/* Cancel aborts the AbortController of the in-flight run. The error block's
-              Cancel carries the same testid, but the two never coexist: a run clears
-              `genDecision` before it sets `generating`. */}
-          <button
-            type="button"
-            data-testid="generate-cancel"
-            onClick={cancelGenerate}
-            className="w-fit cursor-pointer rounded-[6px] border px-6 py-3 text-sm"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
-      {genDecision?.showError && (
-        // Q10: a failed or over-budget generation is a VISIBLE state offering Retry and
-        // Cancel. flux-v1 is the only generator and stays the one used — never a silent
-        // switch to another generator. `data-generator` names the generator the run
-        // actually used, so the "no silent switch" rule is observable in the DOM.
-        <div
-          data-testid="generate-error"
-          data-generator={GENERATOR_ID}
-          role="alert"
-          className="flex flex-col gap-2 text-sm"
-        >
-          <p style={{ color: "var(--warn)" }}>{genDecision.message}</p>
-          <div className="flex gap-3">
-            {genDecision.showRetry && (
-              <button
-                type="button"
-                data-testid="generate-retry"
-                onClick={() => void runGenerate()}
-                className="w-fit cursor-pointer rounded-[6px] border px-6 py-3 text-sm"
-                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)" }}
-              >
-                Retry
-              </button>
-            )}
-            {genDecision.showCancel && (
-              <button
-                type="button"
-                data-testid="generate-cancel"
-                onClick={cancelGenerate}
-                className="w-fit cursor-pointer rounded-[6px] border px-6 py-3 text-sm"
-                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-              >
-                Cancel
-              </button>
+            <div className="flex items-center justify-between">
+              <span className="text-xs" style={{ color: "var(--text-soft)" }}>Audio file (.mp3 / .ogg / .wav / .m4a / .webm)</span>
+              {badge(audio !== null, "AUDIO")}
+            </div>
+            <label className="flex flex-col gap-1 text-sm">
+              <input
+                type="file"
+                accept={AUDIO_EXTENSIONS.join(",")}
+                onChange={(e) => void onAudioChange(e)}
+                data-testid="import-audio-input"
+                className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+                style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--bg)" }}
+              />
+            </label>
+            {audio !== null && !done && (
+              <p data-testid="audio-selected" className="text-sm" style={{ color: "var(--text-soft)" }}>
+                Audio: {audio.file.name} ({(audio.durationMs / 1000).toFixed(1)} s · {(audio.file.size / 1024).toFixed(0)} KB)
+              </p>
             )}
           </div>
-        </div>
-      )}
-
-      {done && (
-        <div className="flex flex-col gap-3" data-testid="import-done">
-          <p data-testid="import-summary">
-            {done.source === "generate" ? "Chart generated." : "Import complete."}
-          </p>
-          <div className="flex gap-3">
-            <Link
-              href={`/play?libraryChartId=${done.chartId}`}
-              className="rounded-[6px] border px-6 py-3 text-lg"
+          <div
+            className="db-chamfer-sm flex flex-col gap-3 p-4"
+            style={{
+              border: "1px dashed var(--line-bright)",
+              background: "var(--surface)",
+              transition: "border-color 200ms cubic-bezier(0.22,1,0.36,1), box-shadow 200ms cubic-bezier(0.22,1,0.36,1)",
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs" style={{ color: "var(--text-soft)" }}>Chart file (.osu / .osz)</span>
+              {badge(chart !== null || pending.entries !== null, "CHART")}
+            </div>
+            <label className="flex flex-col gap-1 text-sm">
+              <input
+                type="file"
+                accept=".osu,.osz"
+                onChange={(e) => void onChartChange(e)}
+                data-testid="import-file-input"
+                className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+                style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--bg)" }}
+              />
+            </label>
+            {difficulties.length > 1 && (
+              <label className="flex items-center gap-2 text-sm" style={{ color: "var(--text-dim)" }}>
+                Difficulty
+                <select
+                  value={difficulty}
+                  onChange={(e) => void onDifficultyChange(e.target.value)}
+                  data-testid="difficulty-select"
+                  className="rounded-[6px] border px-2 py-1"
+                  style={{ borderColor: "var(--line)", background: "var(--bg)", color: "var(--text)" }}
+                >
+                  <option value="" disabled>
+                    Pick a difficulty…
+                  </option>
+                  {difficulties.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          {error && (
+            <p role="alert" data-testid="import-error" style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
+              {error}
+            </p>
+          )}
+          {audio && chart && !done && (
+            <button
+              type="button"
+              onClick={() => void onSubmit()}
+              disabled={submitting}
+              data-testid="import-submit"
+              className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-base disabled:cursor-not-allowed disabled:opacity-50"
               style={{
-                borderColor: "var(--line)",
-                background: "var(--surface)",
+                borderColor: "var(--line-bright)",
+                background: "var(--surface-alt)",
                 color: "var(--you)",
                 fontFamily: "var(--font-mono)",
               }}
             >
-              Play
-            </Link>
-            <Link
-              href="/library"
-              className="rounded-[6px] border px-6 py-3 text-lg"
-              style={{
-                borderColor: "var(--line)",
-                background: "var(--surface)",
-                color: "var(--text-dim)",
-                fontFamily: "var(--font-mono)",
-              }}
-            >
-              Library
-            </Link>
-          </div>
-        </div>
-      )}
+              {submitting ? "Importing…" : "Import"}
+            </button>
+          )}
+        </section>
 
+        <section aria-label="Flux-v1 synthesis" className="flex flex-col gap-4">
+          <h2 className="text-xs tracking-[0.2em]" style={{ color: "var(--energy)", fontFamily: "var(--font-mono)" }}>
+            02 // FLUX-V1 SYNTHESIS
+          </h2>
+          <p className="max-w-md text-xs" style={{ color: "var(--text-dim)" }}>
+            No chart? Synthesize one from the audio — {GENERATOR_ID} runs locally, audio never leaves
+            this device.
+          </p>
+          <button
+            type="button"
+            data-testid="generate-button"
+            onClick={() => void runGenerate()}
+            disabled={!audio || submitting || generating || done !== null}
+            className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+            style={{
+              borderColor: "var(--line-bright)",
+              background: "var(--surface-alt)",
+              color: "var(--you)",
+              fontFamily: "var(--font-mono)",
+              letterSpacing: "0.08em",
+            }}
+          >
+            {generating ? "Generating…" : "Generate with flux-v1"}
+          </button>
+
+          {generating && (
+            <div data-testid="generate-progress" className="flex flex-col gap-2 text-sm">
+              <p style={{ color: "var(--text-soft)", fontFamily: "var(--font-mono)" }}>SYNTHESIZING… {Math.round(progress)}%</p>
+              {/* Task 9b — the waveform progress bar: a 32-bar spectrum whose
+                  bars rise/fall on the db-wave keyframe (frozen under
+                  reduced-motion at the 50% mid-height, the spec's static
+                  equivalent). The native <progress> is kept as the value of
+                  record (aria-progressbar); the bars are the decoration. */}
+              <div aria-hidden className="flex h-10 items-end gap-1">
+                {Array.from({ length: 32 }, (_, i) => (
+                  <span
+                    key={i}
+                    className="db-wave h-1/2 flex-1"
+                    style={{
+                      background: i % 4 === 0 ? "var(--energy)" : "var(--you)",
+                      opacity: 0.55,
+                      animationDelay: `${(i % 8) * 90}ms`,
+                    }}
+                  />
+                ))}
+              </div>
+              <progress value={progress} max={100} className="w-full" />
+              {/* Cancel aborts the AbortController of the in-flight run. The error block's
+                  Cancel carries the same testid, but the two never coexist: a run clears
+                  `genDecision` before it sets `generating`. */}
+              <button
+                type="button"
+                data-testid="generate-cancel"
+                onClick={cancelGenerate}
+                className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
+                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {genDecision?.showError && (
+            // Q10: a failed or over-budget generation is a VISIBLE state offering Retry and
+            // Cancel. flux-v1 is the only generator and stays the one used — never a silent
+            // switch to another generator. `data-generator` names the generator the run
+            // actually used, so the "no silent switch" rule is observable in the DOM.
+            <div
+              data-testid="generate-error"
+              data-generator={GENERATOR_ID}
+              role="alert"
+              className="flex flex-col gap-2 text-sm"
+            >
+              <p style={{ color: "var(--warn)" }}>{genDecision.message}</p>
+              <div className="flex gap-3">
+                {genDecision.showRetry && (
+                  <button
+                    type="button"
+                    data-testid="generate-retry"
+                    onClick={() => void runGenerate()}
+                    className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
+                    style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
+                  >
+                    Retry
+                  </button>
+                )}
+                {genDecision.showCancel && (
+                  <button
+                    type="button"
+                    data-testid="generate-cancel"
+                    onClick={cancelGenerate}
+                    className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
+                    style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Task 9b — the structured warnings accordion: one <details> per
+              grouped code, count in the summary, the aggregated message
+              inside. The no-warnings state reads "clean". */}
+          {chart && (
+            <details className="db-chamfer-sm border p-3 text-sm" style={{ borderColor: "var(--line)", background: "var(--surface)" }} data-testid="import-warnings">
+              <summary className="cursor-pointer text-xs tracking-[0.14em]" style={{ color: "var(--text-soft)", fontFamily: "var(--font-mono)" }}>
+                {chart.warnings.length === 0 ? "CHART // NO WARNINGS" : `CHART // ${chart.warnings.length} WARNING${chart.warnings.length === 1 ? "" : "S"}`}
+              </summary>
+              <div className="mt-2 flex flex-col gap-1">
+                {chart.warnings.length === 0 ? (
+                  <p style={{ color: "var(--text-dim)" }}>
+                    Chart: {String((chart.parsed as { meta?: { title?: string } }).meta?.title ?? "parsed")} — no warnings
+                  </p>
+                ) : (
+                  aggregateWarnings(chart.warnings).map((g, i) => (
+                    <p key={`${g.code}-${i}`}>
+                      <code style={{ color: "var(--warn)" }}>{g.code}</code>
+                      {g.count > 1 && <span style={{ color: "var(--text-dim)" }}> — {g.count}×</span>}{" "}
+                      <span style={{ color: "var(--text-soft)" }}>{g.message}</span>
+                    </p>
+                  ))
+                )}
+              </div>
+            </details>
+          )}
+
+          {done && (
+            /* Task 9b — the dual-action completion card: Play (primary) routes
+               /play?libraryChartId=, Library (secondary) routes /library. */
+            <div className="db-hud-panel db-chamfer flex flex-col gap-4 p-5" data-testid="import-done">
+              <p data-testid="import-summary" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
+                {done.source === "generate" ? "Chart generated." : "Import complete."}
+              </p>
+              <div className="flex gap-3">
+                <Link
+                  href={`/play?libraryChartId=${done.chartId}`}
+                  className="db-chamfer-sm border px-6 py-3 text-base"
+                  style={{
+                    borderColor: "var(--line-bright)",
+                    background: "var(--surface-alt)",
+                    color: "var(--you)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  Play
+                </Link>
+                <Link
+                  href="/library"
+                  className="db-chamfer-sm border px-6 py-3 text-base"
+                  style={{
+                    borderColor: "var(--line)",
+                    background: "var(--surface)",
+                    color: "var(--text-dim)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  Library
+                </Link>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
     </RouteShell>
   );
 }

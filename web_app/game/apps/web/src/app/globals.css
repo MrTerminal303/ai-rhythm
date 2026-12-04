@@ -188,6 +188,99 @@ body {
   }
 }
 
+/* Task 9b — /settings cyan range tracks (the 01 Audio Mix sliders + the
+   background-dim slider). Diamond thumbs echo the chamfered house geometry;
+   `appearance: none` needs the per-engine track/thumb rules. */
+.db-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 120px;
+  height: 22px;
+  background: transparent;
+}
+.db-range::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--line-bright);
+}
+.db-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 1px solid var(--line-bright);
+  background: var(--you);
+  transform: rotate(45deg);
+  cursor: pointer;
+}
+.db-range::-moz-range-track {
+  height: 4px;
+  background: var(--line-bright);
+}
+.db-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--line-bright);
+  border-radius: 0;
+  background: var(--you);
+  cursor: pointer;
+}
+
+/* Task 9b — /settings 4K keybind tiles: tactile keycap chrome. The awaiting
+   glow is a :focus INSET shadow — outline/box-shadow would be CLIPPED AWAY
+   by .db-chamfer-sm's clip-path, so the glow lives inside the cut. */
+.db-keycap {
+  transition:
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.db-keycap:focus {
+  border-color: var(--you);
+  box-shadow: inset 0 0 14px rgba(92, 225, 230, 0.3);
+}
+
+/* Task 9b — /calibrate pulse reactor: concentric rings that contract toward
+   the strike zone on each 500 ms metronome beat (db-pulse-ring), the
+   strike zone's cyan impact flash (db-pulse-strike), and the /import
+   flux-v1 waveform bars (db-wave). All loop at the beat/bar cadence; the
+   freeze below owns the reduced-motion static equivalent (the app's C10
+   rule — no other global reduced-motion handling exists). */
+@keyframes db-pulse-ring {
+  0% {
+    transform: scale(1.55);
+    opacity: 0.15;
+  }
+  70% {
+    transform: scale(1.02);
+    opacity: 0.55;
+  }
+  92% {
+    transform: scale(0.98);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+}
+.db-pulse-ring {
+  animation: db-pulse-ring 500ms linear infinite;
+}
+@keyframes db-wave {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.db-wave {
+  transform-origin: bottom;
+  animation: db-wave 1.2s ease-in-out infinite;
+}
+
 /* Task 9a G6 — animation utilities. The freeze is OWNED HERE (the ledger's
    "reduced-motion freezes loops"): the app has NO global prefers-reduced-motion
    handling — background.css's is scoped to .db-bg--motion and the JS matchMedia
@@ -206,7 +299,11 @@ body {
   .db-ready-pulse,
   .db-radar-sweep,
   .db-shockwave,
-  .db-ping {
+  .db-ping,
+  /* Task 9b — the restyle loops join the freeze; their static frames are the
+     plain element (no ring contraction, flat waveform bars). */
+  .db-pulse-ring,
+  .db-wave {
     animation: none;
   }
 }

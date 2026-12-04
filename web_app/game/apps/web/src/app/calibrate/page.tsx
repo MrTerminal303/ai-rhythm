@@ -184,6 +184,18 @@ export default function CalibratePage() {
     }
   };
 
+  // Task 9b — the live ms-variance readout for the pulse reactor: the spread of the
+  // per-tap timing errors already recorded, through the SAME associateTaps the
+  // finish uses — so the number is honest, not cosmetic. Runs only while running.
+  const reactorDiffs =
+    phase === "running"
+      ? associateTaps(tapsRef.current, beatsRef.current, { windowMs: WINDOW_MS }).map((p) => p.inputMs - p.beatMs)
+      : [];
+  const meanDiff = reactorDiffs.length ? reactorDiffs.reduce((a, b) => a + b, 0) / reactorDiffs.length : 0;
+  const varianceMs = reactorDiffs.length
+    ? Math.round(Math.sqrt(reactorDiffs.reduce((a, b) => a + (b - meanDiff) * (b - meanDiff), 0) / reactorDiffs.length))
+    : 0;
+
   return (
     <RouteShell title="Calibrate" backHref="/">
       <p className="text-sm" style={{ color: "var(--text-dim)" }}>
@@ -191,17 +203,45 @@ export default function CalibratePage() {
       </p>
 
       {phase === "running" && (
-        <div className="flex flex-col items-center gap-3" aria-live="polite">
-          <span
-            aria-hidden
-            className="inline-block h-8 w-8 rounded-full"
-            style={{
-              border: "1px solid var(--line)",
-              background: flash ? "var(--you)" : "var(--surface)",
-            }}
-          />
+        <div className="flex flex-col items-center gap-4" aria-live="polite">
+          {/* Task 9b — the pulse reactor: concentric target rings contracting
+              toward a center strike zone on the 500 ms beat cadence (the
+              .db-pulse-ring loop, frozen under reduced-motion), a cyan impact
+              flash on the strike zone, 16 progress ticks around the rim, and
+              the live ms-variance readout. */}
+          <div className="relative flex items-center justify-center" style={{ width: 220, height: 220 }}>
+            {Array.from({ length: TARGET_PAIRS }, (_, i) => (
+              <span key={i} aria-hidden className="absolute inset-0" style={{ transform: `rotate(${i * (360 / TARGET_PAIRS)}deg)` }}>
+                <span
+                  className="absolute left-1/2 top-1 block h-3 w-[3px] -translate-x-1/2"
+                  style={{
+                    background: i < validPairs ? "var(--you)" : "var(--line-bright)",
+                    opacity: i < validPairs ? 1 : 0.45,
+                    transition: "background 180ms cubic-bezier(0.22,1,0.36,1), opacity 180ms cubic-bezier(0.22,1,0.36,1)",
+                  }}
+                />
+              </span>
+            ))}
+            <span aria-hidden className="absolute inset-0 m-auto rounded-full" style={{ width: 150, height: 150, border: "1px solid var(--line-bright)" }} />
+            <span aria-hidden className="db-pulse-ring absolute inset-0 m-auto rounded-full" style={{ width: 110, height: 110, border: "2px solid var(--you)" }} />
+            <span
+              aria-hidden
+              className="absolute inset-0 m-auto rounded-full"
+              style={{
+                width: 56,
+                height: 56,
+                background: flash ? "var(--you)" : "var(--surface)",
+                border: "1px solid var(--you)",
+                boxShadow: flash ? "0 0 24px rgba(92, 225, 230, 0.6)" : "none",
+                transition: "background 180ms cubic-bezier(0.22,1,0.36,1), box-shadow 180ms cubic-bezier(0.22,1,0.36,1)",
+              }}
+            />
+          </div>
           <p data-testid="pair-count" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
             {validPairs} / {TARGET_PAIRS}
+          </p>
+          <p data-testid="calibrate-variance" className="text-xs" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+            spread ±{varianceMs} ms
           </p>
         </div>
       )}
@@ -214,8 +254,8 @@ export default function CalibratePage() {
           <button
             type="button"
             onClick={onSave}
-            className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)" }}
+            className="db-chamfer-sm cursor-pointer border px-6 py-3 text-base"
+            style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
           >
             {saved ? "Saved" : "Save"}
           </button>
@@ -254,8 +294,8 @@ export default function CalibratePage() {
         <button
           type="button"
           onClick={() => void startCalibration()}
-          className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
-          style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+          className="db-chamfer cursor-pointer border px-8 py-3 text-base"
+          style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", fontFamily: "var(--font-mono)", letterSpacing: "0.08em" }}
         >
           {phase === "idle" ? "Start" : "Retake"}
         </button>

@@ -498,7 +498,7 @@ export default function RoomPage() {
           <section className="flex gap-6" style={{ width: "100%", maxWidth: 560 }}>
             <div
               data-testid="room-slot"
-              className={`flex flex-1 flex-col items-center gap-2 db-chamfer p-4 ${slot1?.ready ? "db-ready-pulse" : slot1 === null ? "db-radar-sweep" : ""}`}
+              className={`flex flex-1 flex-col items-center gap-2 db-chamfer p-4 ${slot1?.ready ? "db-ready-pulse" : ""}`}
               style={{
                 borderColor: slot1?.ready ? "var(--green)" : "var(--line)",
                 background: "var(--surface)",
@@ -553,7 +553,7 @@ export default function RoomPage() {
             </div>
             <div
               data-testid="room-slot"
-              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot2?.ready ? "db-ready-pulse" : slot2 === null ? "db-radar-sweep" : ""}`}
+              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot2?.ready ? "db-ready-pulse" : ""}`}
               style={{
                 borderColor: slot2?.ready ? "var(--green)" : "var(--line)",
                 background: "var(--surface)",

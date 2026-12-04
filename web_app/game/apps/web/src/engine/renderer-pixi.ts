@@ -272,14 +272,19 @@ export class PixiRenderer implements Renderer {
     // The constructor is SYNC (the page's mount effect constructs it synchronously so
     // B6's `webglReady` ordering holds); the async init promise is stored in `ready`
     // and awaited by pixi-init's whenReady() before the first draw.
-    this.ready = this.init(opts);
-
     // Task 7 FX: the atlas frames are baked synchronously in the constructor
     // (before the async init resolves); hit-flare + spark sprites are pooled so
     // every receptor hit is O(1) create/destroy-free.
+    // The /play buildScene crash fix: these must run BEFORE init() starts. The
+    // shared-app path of init() (the solo /play path) has no await before
+    // buildScene(), so buildScene() runs synchronously inside the constructor
+    // and parents sideRailGraphics (built in _buildSideRailPulse below). If
+    // these ran after init(), sideRailGraphics would still be its [] default
+    // and railHost.addChild(undefined) throws "reading 'parent'".
     this._preallocateHitFlareFrames();
     this._preallocateSparkFrames();
     this._buildSideRailPulse();
+    this.ready = this.init(opts);
   }
 
   /** DUELBEAT reference: set which lanes are currently pressed (key-beam illumination).

@@ -931,17 +931,26 @@ export class RoomConnection {
    * and `anchor` stayed null forever, stalling /play's `begin()`. */
   syncClock(): Promise<ClockAnchor> {
     if (this.closed) return Promise.reject(new Error("RoomConnection is closed"));
-    // W4 T16 flake-fix r5: a round in flight whose pongs were lost (socket
-    // replaced mid-round) never converges — `onPong` drops every pong until
-    // the 100 s guard fires, so a blocked caller would stall /play's
-    // `begin()` far past the song's 3.5 s SYNC_START window and the DO
-    // sweep-misses the round. Wipe the stalled round and start a FRESH one
-    // on the live socket; the stale caller's promise was already rejected
-    // by the caller's own retry, so no pendingResolve is lost.
+    // W4 T16 flake-fix r8 (2026-12-04, w4-round environmental flake): a round
+    // stalled on the LIVE socket (a wedged renderer lets pongs land slower
+    // than 8 per 1.5 s) is NO LONGER wiped and re-armed — that wipe loop is
+    // what kept w4-round's anchor landing seconds past the DO's `start_at`.
+    // Every socket-replacement seam (connect-after-close / onclose / join)
+    // already wipes `pongSamples` and resets `syncing`, so a round still
+    // `syncing` with `anchorValue` null here is the CURRENT socket's own
+    // trickle: preserve its partial samples, top up only the pings still
+    // missing (`selectClockAnchor` RTT-sorts and keeps the low half, so
+    // mixed-elapsed samples are math-safe), and re-stamp so the next top-up
+    // waits another 1.5 s. The SAME round keeps running; its `pendingResolve`
+    // (or the 100 s guard) settles it. Fire-and-forget callers get a reject
+    // and treat it as "nothing new armed".
     if (this.syncing && this.anchorValue === null && Date.now() - this.lastSyncArmedMs >= 1500) {
-      this.syncing = false;
-      this.pongSamples = [];
-      this.pendingResolve = null;
+      this.lastSyncArmedMs = Date.now();
+      this.lastSyncAttemptMs = Date.now();
+      for (let i = this.pongSamples.length; i < CLOCK_PING_SAMPLES; i++) {
+        this.send({ type: "ping", t: this.nowMs() });
+      }
+      return Promise.reject(new Error("syncClock: live-socket round in flight — pings topped up, no new round"));
     }
     if (this.syncing) return Promise.reject(new Error("syncClock is already in flight"));
     this.syncing = true;
@@ -1006,20 +1015,22 @@ export class RoomConnection {
    * whose pongs were lost; the 10 s re-sync cadence and the 100 s guard are
    * both too slow for the song's 3.5 s SYNC_START window, so `begin()`'s
    * poll re-arms a sync round when the current one hasn't finished within
-   * `maxWaitMs`. No-op when a round is already converging. */
+   * `maxWaitMs`. No-op when a round is already converging.
+   * flake-fix r8: a stalled round on the LIVE socket no longer has its
+   * partial samples wiped — it hands off to `syncClock()`, which preserves
+   * them and tops up only the missing pings. */
   ensureSyncArmed(maxWaitMs = 1500): void {
     if (this.anchorValue !== null || this.closed) return;
-    // A round is in flight but stalled (its pongs were lost, or it was
-    // armed against a socket that no longer exists). Wipe it and re-arm a
-    // FRESH round on the current socket — the 10 s re-sync and 100 s guard
-    // are both far too slow for the SYNC_START window.
-    if (this.syncing && Date.now() - this.lastSyncArmedMs >= maxWaitMs) {
-      this.syncing = false;
-      this.pongSamples = [];
-      this.pendingResolve = null;
-    }
     if (!this.syncing) {
       void this.syncClock().catch(() => {});
+      return;
+    }
+    // In flight: if it has been stalled beyond maxWaitMs, nudge `syncClock()`
+    // — the stall branch there preserves the live socket's partial samples
+    // (instead of the r5 wipe-and-re-arm that could loop forever on a
+    // wedged page) and tops up the missing pings.
+    if (Date.now() - this.lastSyncArmedMs >= maxWaitMs) {
+      this.syncClock().catch(() => {});
     }
   }
 

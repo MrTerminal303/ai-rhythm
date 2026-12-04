@@ -332,6 +332,48 @@ describe("syncClock", () => {
     expect(h.pings()).toBe(16);
     vi.useRealTimers();
   });
+
+  it("flake-fix r8: a stalled live-socket round PRESERVES partial samples and tops up only the missing pings (no wipe)", async () => {
+    vi.useFakeTimers();
+    FakeSocket.reset();
+    const clock = new FakeClock();
+    const sockets: FakeSocket[] = [];
+    const conn = new RoomConnection({
+      code: "ABCDEF",
+      displayName: "Alice",
+      onMessage: vi.fn(),
+      onStatus: vi.fn(),
+      webSocketFactory: ((url: string) => {
+        const s = new FakeSocket(url, { autoOpen: false, rttMs: 50, serverOffsetMs: 1000 });
+        s.autoPong = false; // trickle: pongs only land when I feed them
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      }),
+      nowMs: () => clock.now,
+    });
+    conn.connect().catch(() => {});
+    const s = sockets[0]!;
+    s.open(); // onopen → round 1: 8 pings, no auto-pong → syncing, anchor null, pongSamples []
+    expect(s.parsed().filter((f) => (f as { type?: string }).type === "ping")).toHaveLength(8);
+    expect(conn.anchor).toBeNull();
+
+    // Trickle: 5 pongs land (a wedged renderer), then the round sits stalled.
+    for (let i = 0; i < 5; i++) s.server({ type: "pong", t: 0, serverTimeMs: 1000 });
+
+    // Past the 1.5 s stall threshold, /play's poll nudges the round. Under the
+    // r5 wipe-and-re-arm this would discard the 5 samples and re-send all 8;
+    // r8 preserves them and sends only the 3 still missing.
+    await vi.advanceTimersByTimeAsync(2000);
+    conn.ensureSyncArmed(); // → syncClock stall branch: top up the missing pings
+    expect(s.parsed().filter((f) => (f as { type?: string }).type === "ping")).toHaveLength(11);
+
+    // The trickle completes: the last 3 pongs land → 8/8 → the anchor converges
+    // from MIXED-elapsed samples (selectClockAnchor RTT-sorts, keeps the low half).
+    for (let i = 0; i < 3; i++) s.server({ type: "pong", t: 0, serverTimeMs: 1000 });
+    expect(conn.anchor).not.toBeNull();
+    expect(conn.anchor!.serverEpochAtSyncMs).toBe(1000);
+    vi.useRealTimers();
+  });
 });
 
 // ---------------------------------------------------------------------------

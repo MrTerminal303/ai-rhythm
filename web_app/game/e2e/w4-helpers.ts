@@ -321,6 +321,19 @@ export async function twoContextShortRound(browser: Browser): Promise<TwoContext
     )
     .toBe(true);
 
+  // Flake fix r7 (2026-12-04, environment): the Ready clicks are the LAST
+  // interactions before the leave-lobby nav, so pageB would hold browser
+  // focus and pageA — the page every consuming spec drives TIMING against
+  // (w4-round's HOLD keydown band + anchor budget, w4-clock's ping rounds) —
+  // would sit backgrounded through its own /play nav → mount → first ping
+  // round. Chromium pauses rAF and throttles in-page timers on a
+  // backgrounded page (playwright#40568); run 6 measured the result as a
+  // 1168 ms late anchor with pongSamples=0. Foreground pageA BEFORE the
+  // Ready phase so its nav + begin() anchor run at full rate. (DOM clicks
+  // on the then-backgrounded pageB are unaffected — only rAF/timers
+  // throttle.)
+  await pageA.bringToFront().catch(() => {});
+
   // BOTH sides click Ready IN PARALLEL: the DO commits each `client_ready`
   // independently and activates the round on the SECOND commit. A Ready
   // click that lands before the other side's commit just commits this

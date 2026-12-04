@@ -59,18 +59,27 @@ const SLOT2_COLOR = "rgb(255, 92, 147)";
 /** Attempt a UI action against a just-loaded Next dev page until the app
  *  reacts. React handlers attach AFTER first paint, so a click in that window
  *  is swallowed (no handler, no request). Retry until `settled()` reports the
- *  app has answered; the spec then measures behavior, not hydration latency. */
+ *  app has answered; the spec then measures behavior, not hydration latency.
+ *  Parity with w4-helpers.ts (flake-fix r4 + the weak-machine 60 s default):
+ *  the click is best-effort — a rejected click (the create button disabled
+ *  mid-POST ("Creating…"), a navigation mid-gesture, or the element detached
+ *  by the lobby mount) must NOT abort the poll; only a `settled()` failure
+ *  is the real timeout condition. */
 async function clickUntilSettled(
   page: Page,
   click: () => Promise<void>,
   settled: () => Promise<boolean>,
-  timeout = 30_000,
+  timeout = 60_000,
 ): Promise<void> {
   await expect
     .poll(
       async () => {
         if (await settled()) return true;
-        await click();
+        try {
+          await click();
+        } catch {
+          // best-effort: a rejected click must not abort the poll (r4 parity)
+        }
         await page.waitForTimeout(500);
         return settled();
       },

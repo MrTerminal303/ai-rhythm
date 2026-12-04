@@ -93,7 +93,11 @@ export default defineConfig({
         // Round 13 fix: add --autoplay-policy=no-user-gesture-required +
         // --disable-background-timer-throttling so audio playback never stalls
         // when windows lose focus (the w3-timing A5 standing rows hide/show tabs).
-        launchOptions: { args: ["--use-angle=d3d11","--enable-gpu","--ignore-gpu-blocklist","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling"] },
+        // Flake fix r7 (2026-12-04): also --disable-renderer-backgrounding —
+        // backgrounded renderer processes get their timer priorities lowered,
+        // which stalled the w4 two-page rounds' non-focused page (playwright#40568
+        // waitForFunction/in-browser-timer throttling) even with the Round 13 flag.
+        launchOptions: { args: ["--use-angle=d3d11","--enable-gpu","--ignore-gpu-blocklist","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling","--disable-renderer-backgrounding"] },
       },
     },
     {

@@ -46,8 +46,8 @@ function EqualizerMark(): React.JSX.Element {
   return (
     <span
       aria-hidden="true"
-      className="flex items-end gap-[3px]"
-      style={{ height: 18, color: "var(--you)" }}
+      className="flex items-end"
+      style={{ height: 18, color: "var(--you)", gap: "4px" }}
     >
       {bars.map((h, i) => (
         <span key={i} className="db-eq-bar" style={{ height: h }} />
@@ -89,13 +89,14 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
     <Link
       href={p.backHref}
       aria-label="Back"
-      className="db-chamfer-sm group flex items-center gap-3 px-5 py-3 text-xs transition-transform duration-150 ease-out hover:translate-x-0.5"
+      className="db-chamfer-sm group flex items-center whitespace-nowrap px-4 py-2.5 text-xs transition-transform duration-150 ease-out hover:border-[var(--you)]"
       style={{
         background: "var(--surface-alt)",
         color: "var(--text-soft)",
         fontFamily: "var(--font-mono)",
         letterSpacing: "0.14em",
         borderLeft: "2px solid var(--you)",
+        gap: "var(--layout-control-gap)"
       }}
     >
       <span className="transition-transform duration-150 group-hover:-translate-x-0.5">←</span>
@@ -108,12 +109,13 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
   // the chamfered Back control on the right.
   const header = (
     <div
-      className="flex w-full flex-wrap items-center justify-between gap-4"
+      className="flex w-full flex-wrap items-center justify-between"
+      style={{ gap: "var(--layout-header-gap)" }}
       data-testid="route-shell-header"
     >
-      <div className="flex items-center gap-4">
+      <div className="flex items-center" style={{ gap: "var(--layout-header-gap)" }}>
         <EqualizerMark />
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
           <span
             className="text-[11px] tracking-[0.2em]"
             style={{ color: "var(--text-soft)", fontFamily: "var(--font-mono)" }}
@@ -122,7 +124,7 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
           </span>
           <h1
             id={id}
-            className="text-[32px] font-semibold uppercase leading-tight tracking-tight"
+            className="text-2xl font-semibold uppercase leading-tight tracking-tight sm:text-[32px]"
             style={{ color: "var(--text)", fontFamily: "var(--font-display)" }}
           >
             {p.title}
@@ -141,8 +143,8 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
     <>
       {header}
       <div
-        className="mt-5 flex w-full flex-col gap-6"
-        style={{ borderTop: "1px solid var(--line-bright)" }}
+        className="flex w-full flex-col"
+        style={{ borderTop: "1px solid var(--line-bright)", paddingTop: "var(--layout-section-gap)", gap: "var(--layout-section-gap)" }}
       >
         {p.children}
       </div>
@@ -152,8 +154,8 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
   // The content panel — `.db-hud-panel.db-chamfer` (Task 1 tokens).
   const shell: ReactNode = animate ? (
     <motion.div
-      className="db-hud-panel db-chamfer w-full"
-      style={{ padding: "20px 28px", fontFamily: "var(--font-mono)" }}
+      className="db-hud-panel db-chamfer flex w-full flex-col"
+      style={{ padding: "var(--layout-shell-padding)", fontFamily: "var(--font-mono)", gap: "var(--layout-shell-gap)" }}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={ENTER}
@@ -162,8 +164,8 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
     </motion.div>
   ) : (
     <div
-      className="db-hud-panel db-chamfer w-full"
-      style={{ padding: "20px 28px", fontFamily: "var(--font-mono)" }}
+      className="db-hud-panel db-chamfer flex w-full flex-col"
+      style={{ padding: "var(--layout-shell-padding)", fontFamily: "var(--font-mono)", gap: "var(--layout-shell-gap)" }}
     >
       {panelInner}
     </div>
@@ -175,7 +177,7 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
   // layout's copy — for `style: "art"` the art tile the layout mounts would be
   // covered by this one's plain field.
   return (
-    <main className="relative z-[1] mx-auto flex min-h-screen w-full max-w-6xl flex-col items-center justify-center gap-5 px-6 py-10">
+    <main className="relative z-[1] mx-auto flex min-h-screen w-full max-w-6xl flex-col items-center justify-center" style={{ padding: "var(--layout-page-padding)", gap: "var(--layout-page-gap)" }}>
       {shell}
     </main>
   );

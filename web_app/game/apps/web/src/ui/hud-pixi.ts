@@ -78,7 +78,7 @@ export class HudPixi extends Container {
     // "Opp" label (left)
     this.oppLabel = new BitmapText({
       text: "OPP",
-      style: { fontFamily: FONT_FAMILY, fontSize: 18, fill: 0xff66cc }, // magenta for opponent
+      style: { fontFamily: FONT_FAMILY, fontSize: 18, fill: 0xff5c93 }, // magenta for opponent
     });
     this.oppLabel.anchor.set(0, 0.5);
     this.addChild(this.oppLabel);
@@ -100,7 +100,7 @@ export class HudPixi extends Container {
 
     // Magenta fill growing from left
     this.shareBarFillMagenta = new Graphics();
-    this.shareBarFillMagenta.rect(0, 0, 0, 20).fill({ color: 0xff66cc });
+    this.shareBarFillMagenta.rect(0, 0, 0, 20).fill({ color: 0xff5c93 });
     this.addChild(this.shareBarFillMagenta);
 
     // Cyan fill growing from right
@@ -292,7 +292,7 @@ export class HudPixi extends Container {
 
     // Magenta grows from left: fill width = ratio * 200
     this.shareBarFillMagenta.clear();
-    this.shareBarFillMagenta.rect(0, 0, 200 * r, 20).fill({ color: 0xff66cc });
+    this.shareBarFillMagenta.rect(0, 0, 200 * r, 20).fill({ color: 0xff5c93 });
 
     // Cyan grows from right: fill width = (1-ratio) * 200
     this.shareBarFillCyan.clear();

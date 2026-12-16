@@ -1112,7 +1112,7 @@ export class PixiRenderer implements Renderer {
     const voff = this.visualOffsetMs * this.scrollPxPerMs;
     const height = this.canvas.clientHeight || 600;
     const laneW = paneW / 4;
-    const accent = isOpp ? 0xff66cc : 0x5ce1e6; // DUELBEAT: magenta opp, cyan player
+    const accent = isOpp ? MAGENTA : 0x5ce1e6; // DUELBEAT: magenta opp, cyan player
     const innerColor = 0xe8ecf2; // DUELBEAT: inner lanes (1,2) get white notes
     const outerColor = accent;   // DUELBEAT: outer lanes (0,3) get the accent color
 

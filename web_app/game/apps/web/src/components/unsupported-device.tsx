@@ -19,8 +19,13 @@ export function UnsupportedDevice({ onLeave }: { onLeave?: () => void }) {
     <div
       role="alert"
       data-testid="unsupported-device"
-      className="flex flex-col items-center gap-4 p-6 text-center"
-      style={{ background: "var(--bg)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
+      className="flex flex-col items-center gap-4 db-hud-panel db-chamfer p-6 text-center"
+      style={{
+        borderTopColor: "var(--warn)",
+        borderTopWidth: "3px",
+        color: "var(--text)",
+        fontFamily: "var(--font-mono)",
+      }}
     >
       <p
         ref={ref}
@@ -39,7 +44,7 @@ export function UnsupportedDevice({ onLeave }: { onLeave?: () => void }) {
         type="button"
         data-testid="unsupported-device-leave"
         onClick={onLeave}
-        className="cursor-pointer rounded-[10px] border px-6 py-3 text-sm"
+        className="db-chamfer-sm cursor-pointer border px-6 py-3 text-sm"
         style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
       >
         Back to library

@@ -32,8 +32,8 @@ export function TerminalNotice({ code, onLeave }: TerminalNoticeProps) {
     <div
       role="alert"
       data-testid="terminal-notice"
-      className="flex flex-col items-center gap-4 rounded-[10px] border p-6"
-      style={{ borderColor: "var(--line)", background: "var(--surface)" }}
+      className="flex flex-col items-center gap-4 db-hud-panel db-chamfer p-6"
+      style={{ borderTopColor: "var(--judge-miss)", borderTopWidth: "3px" }}
     >
       <p data-testid="terminal-notice-copy" style={{ color: "var(--text)" }}>
         {COPY[code] ?? "Something went wrong."}
@@ -42,7 +42,7 @@ export function TerminalNotice({ code, onLeave }: TerminalNoticeProps) {
         type="button"
         data-testid="terminal-notice-leave"
         onClick={onLeave}
-        className="rounded-[10px] border px-6 py-3 text-sm"
+        className="db-chamfer-sm border px-6 py-3 text-sm"
         style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
       >
         Leave room

@@ -31,4 +31,27 @@ describe("TerminalNotice", () => {
     expect(text).not.toContain("This room is full.");
     expect(document.querySelector('[data-testid="terminal-notice-leave"]')).not.toBeNull();
   });
+
+  // Task 15 — the notice becomes the room page's terminal shell: the shared
+  // .db-hud-panel.db-chamfer panel, a crimson (--judge-miss) top accent bar,
+  // and the .db-chamfer-sm button treatment. WHY REAL TEETH: these classes ARE
+  // the app's shared panel contract (every route shell + room slot card uses
+  // them); the notice was a rounded-[10px] one-off that broke the panel
+  // language on the one screen a fatal error leaves you on.
+  it("uses the shared db-hud-panel.db-chamfer panel with a --judge-miss top accent", () => {
+    render(<TerminalNotice code="room_full" onLeave={() => undefined} />);
+    const root = screen.getByTestId("terminal-notice");
+    expect(root.className).toContain("db-hud-panel");
+    expect(root.className).toContain("db-chamfer");
+    expect(root.className).not.toContain("rounded-[10px]");
+    expect(root.getAttribute("style")).toContain("var(--judge-miss)");
+    expect(root.getAttribute("style")).toContain("border-top-width");
+  });
+
+  it("the Leave button uses the shared .db-chamfer-sm treatment", () => {
+    render(<TerminalNotice code="room_full" onLeave={() => undefined} />);
+    const btn = screen.getByTestId("terminal-notice-leave");
+    expect(btn.className).toContain("db-chamfer-sm");
+    expect(btn.className).not.toContain("rounded-[10px]");
+  });
 });

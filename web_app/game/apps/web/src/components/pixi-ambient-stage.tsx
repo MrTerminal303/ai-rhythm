@@ -58,14 +58,13 @@ const COOKIE_ALPHA = 0.07;
 /** The grid's drift — 0.15 px/frame at 60 fps ≈ 9 px/s (the reference band). */
 const GRID_DRIFT_PX_PER_S = 9;
 
-/** The dim rule's obstruction multiplier (0–1, from `dim / 100`): the §6.3
- *  "half-dimmed" default is 0.5. A dimmer rule darkens the grid + the rails;
- *  the cookie tints stay at their fixed 0.07 alpha (they are the field's
- *  light, not its obstruction). */
-const dim01 = (): number => {
-  const rule = normalizeBackgroundRule(getSetting("backgroundRule"));
-  return Math.max(0, Math.min(1, rule.dim / 100));
-};
+/** Item 2 — the dim rule's VISIBILITY multiplier: `dim` is the dimming amount
+ *  (100 = dimmest, 0 = undimmed), so visibility = 1 − dim/100, clamped. The
+ *  old `dim01()` returned dim/100 — INVERTED: a dim=100 rule made the field
+ *  BRIGHTEST. A solid (dim=100) rule → visibility 0. Exported for the unit
+ *  test (dim-visibility.test.ts). */
+export const dimVisibility01 = (rule: import("../settings/background-rule.js").BackgroundRule): number =>
+  Math.max(0, Math.min(1, 1 - rule.dim / 100));
 
 export function PixiAmbientStage(): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -106,6 +105,18 @@ export function PixiAmbientStage(): React.JSX.Element {
     const setActiveScene = (s: "none" | "s0" | "s1" | "play"): void => {
       activeScene = s;
       canvas.setAttribute("data-active-scene", s);
+      // Item 2 — the /play scene owns the FULL canvas (the PixiRenderer resizes
+      // the shared buffer to the play canvas's CSS size); every other scene
+      // letterboxes the 1920×1080 design field at 16:9.
+      if (s === "play") {
+        canvas.style.aspectRatio = "auto";
+        canvas.style.width = "100%";
+        canvas.style.height = "100%";
+      } else {
+        canvas.style.aspectRatio = "16 / 9";
+        canvas.style.width = "auto";
+        canvas.style.height = "auto";
+      }
     };
     const setInteractive = (interactive: boolean): void => {
       // Blocker 2: ambient-only routes are pointer-events:none + aria-hidden;
@@ -151,6 +162,12 @@ export function PixiAmbientStage(): React.JSX.Element {
         setActiveScene("none");
         setPaused(false);
         running = true;
+        // The /play path resizes the shared buffer to the play canvas's CSS
+        // size (PixiRenderer's shared-app init + resize()), and the ambient
+        // menu scene is laid out in the stage's OWN 1920×1080 design space —
+        // a leftover play-sized buffer would crop the menu field on return.
+        // Restore the design size whenever ambient mode resumes.
+        if (inited) app.renderer.resize(DESIGN_W, DESIGN_H);
         startLoop();
       },
       destroy: () => {
@@ -173,7 +190,7 @@ export function PixiAmbientStage(): React.JSX.Element {
       ? new TilingSprite(atlas.textures["oga_grid_bg"], DESIGN_W, DESIGN_H)
       : null;
     if (grid) {
-      grid.alpha = 0.035 * dim01(); // the §6.3 4 % grid, dimmed by the rule
+      grid.alpha = 0.035 * dimVisibility01(rule); // the §6.3 4 % grid, dimmed by the rule
       ambientRoot.addChild(grid);
     }
 
@@ -184,16 +201,16 @@ export function PixiAmbientStage(): React.JSX.Element {
     ambientRoot.addChild(rail);
     const paintRails = (): void => {
       const t = phase;
-      const dimMul = dim01();
+      const dimMul = dimVisibility01(rule);
       const x = 120 + ((t * 260) % 1680);
       rail.clear();
-      rail.moveTo(120, 24).lineTo(1800, 24).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.12 * dimMul });
-      rail.moveTo(120, DESIGN_H - 26).lineTo(1800, DESIGN_H - 26).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.1 * dimMul });
+      rail.moveTo(120, 24).lineTo(1800, 24).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.12 * dimMul, alignment: 1, pixelLine: true });
+      rail.moveTo(120, DESIGN_H - 26).lineTo(1800, DESIGN_H - 26).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.1 * dimMul, alignment: 1, pixelLine: true });
       // Top marker (cyan, left→right) + the bottom mirrored marker (magenta,
       // right→left) — the dual counter-sweep.
-      rail.moveTo(x - 36, 24).lineTo(x + 36, 24).stroke({ width: 2, color: COLORS.CYAN, alpha: 0.58 * dimMul });
+      rail.moveTo(x - 36, 24).lineTo(x + 36, 24).stroke({ width: 2, color: COLORS.CYAN, alpha: 0.58 * dimMul, alignment: 1, pixelLine: true });
       const xb = 1800 - (x - 120);
-      rail.moveTo(xb - 24, DESIGN_H - 26).lineTo(xb + 36, DESIGN_H - 26).stroke({ width: 2, color: COLORS.MAGENTA, alpha: 0.38 * dimMul });
+      rail.moveTo(xb - 24, DESIGN_H - 26).lineTo(xb + 36, DESIGN_H - 26).stroke({ width: 2, color: COLORS.MAGENTA, alpha: 0.38 * dimMul, alignment: 1, pixelLine: true });
       // Corner calibration ticks (the four corners, pulsing on the orbit).
       for (let i = 0; i < 4; i++) {
         const a = 0.16 + 0.1 * Math.sin(t * 2.1 + i * 0.9);
@@ -285,6 +302,30 @@ export function PixiAmbientStage(): React.JSX.Element {
       }
     };
 
+    // Item 2 — live-sync: a settings write (/settings dispatches the
+    // `duelbeat:settings` CustomEvent; other tabs write storage directly)
+    // re-reads the rule and repaints the rails at the new dim.
+    const onStorageSync = (): void => {
+      const fresh = normalizeBackgroundRule(getSetting("backgroundRule"));
+      const freshDim = dimVisibility01(fresh);
+      if (grid) grid.alpha = 0.035 * freshDim;
+      const t = phase;
+      const x = 120 + ((t * 260) % 1680);
+      rail.clear();
+      rail.moveTo(120, 24).lineTo(1800, 24).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.12 * freshDim, alignment: 1, pixelLine: true });
+      rail.moveTo(120, DESIGN_H - 26).lineTo(1800, DESIGN_H - 26).stroke({ width: 1, color: COLORS.CYAN, alpha: 0.1 * freshDim, alignment: 1, pixelLine: true });
+      rail.moveTo(x - 36, 24).lineTo(x + 36, 24).stroke({ width: 2, color: COLORS.CYAN, alpha: 0.58 * freshDim, alignment: 1, pixelLine: true });
+      const xb = 1800 - (x - 120);
+      rail.moveTo(xb - 24, DESIGN_H - 26).lineTo(xb + 36, DESIGN_H - 26).stroke({ width: 2, color: COLORS.MAGENTA, alpha: 0.38 * freshDim, alignment: 1, pixelLine: true });
+      for (let i = 0; i < 4; i++) {
+        const a = 0.16 + 0.1 * Math.sin(t * 2.1 + i * 0.9);
+        rail.rect(120 + i * 9, 34, 4, 4).fill({ color: COLORS.CYAN, alpha: a * freshDim });
+        rail.rect(1768 + i * 9, DESIGN_H - 40, 4, 4).fill({ color: COLORS.MAGENTA, alpha: a * freshDim });
+      }
+    };
+    window.addEventListener("storage", onStorageSync);
+    window.addEventListener("duelbeat:settings", onStorageSync);
+
     // Register the shared surface (a cold-load child effect may have
     // already awaited whenSharedPixiReady — it resolves here). The rAF
     // loop is parked until init settles (`inited`).
@@ -323,6 +364,10 @@ export function PixiAmbientStage(): React.JSX.Element {
     return () => {
       setSharedPixi(null);
       stop();
+      // Item 2 — the settings live-sync listeners (Task 12's /settings dispatch
+      //es `duelbeat:settings`; the storage event covers cross-tab writes).
+      window.removeEventListener("storage", onStorageSync);
+      window.removeEventListener("duelbeat:settings", onStorageSync);
     };
   }, []);
 
@@ -334,7 +379,7 @@ export function PixiAmbientStage(): React.JSX.Element {
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: -1, // behind the route shell; never intercepts a pointer
+        zIndex: 0, // behind the route shell (z-[1]); above the body background
         display: "flex",
         alignItems: "center",
         justifyContent: "center",

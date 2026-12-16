@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+/* Item 1 — expose the design tokens as Tailwind v4 utilities (the `bg-surface`,
+   `text-you`, … classes in components). `inline` keeps var() references
+   resolvable at the point of use. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
+  --color-you: var(--you);
+  --color-opp: var(--opp);
+  --color-warn: var(--warn);
+  --color-energy: var(--energy);
+  --color-green: var(--green);
+}
+
 @font-face {
   font-family: "Space Grotesk";
   src: url("/fonts/SpaceGrotesk-500.woff2") format("woff2");
@@ -58,6 +72,9 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 
+  /* Item 1 — the smallest text step (the HUD's `text-xs` utility). */
+  --text-xs: 0.75rem;
+
   /* Visual-upgrade T1 — design tokens. Fonts are self-hosted @font-face above;
      the vars name them so components (HUD, routes) can reference.
      `--font-mono` is already consumed via fontFamily:"var(--font-mono)"
@@ -90,6 +107,15 @@ body {
    receives focus programmatically and must not show a ring). */
 [tabindex="-1"]:focus:not(:focus-visible) {
   outline: none;
+}
+
+/* Item 1 — the chamfered boxes clip away outline and box-shadow, so their
+   keyboard focus must be an INSET box-shadow inside the cut (the .db-keycap
+   pattern at /settings). */
+.db-chamfer:focus-visible,
+.db-chamfer-sm:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
 }
 
 /* W5 T17 (F-06) — the shared file-input chrome on /import. The native button
@@ -225,6 +251,7 @@ body {
   border: 1px solid var(--line-bright);
   border-radius: 0;
   background: var(--you);
+  transform: rotate(45deg);
   cursor: pointer;
 }
 
@@ -318,15 +345,77 @@ body {
 .db-shockwave {
   animation: db-shockwave 1.6s ease-out infinite;
 }
-.db-eq-bar {
-  animation: db-pulse-rail 1100ms ease-in-out infinite;
+/* Item 1 — the rail pulse CLASS (the keyframe existed but had no class
+   consumer). */
+.db-pulse-rail {
+  animation: db-pulse-rail 1400ms ease-in-out infinite;
 }
+/* ============================================================
+   UNIFIED SPACING TOKEN SYSTEM — Single source of truth for all
+   layout gaps, paddings, and margins. Replaces ad-hoc tailwind
+   spacing classes to eliminate uneven/tight/loose spacing.
+   ============================================================ */
+:root {
+  /* Base unit: 4px — all tokens are multiples of this */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Semantic layout tokens — use these instead of raw tailwind classes */
+  --layout-page-padding: var(--space-10) var(--space-6);    /* 40px 24px — page main padding */
+  --layout-page-gap: var(--space-5);                         /* 20px — page main gap */
+  --layout-header-gap: var(--space-4);                       /* 16px — route shell header gap */
+  --layout-shell-padding: var(--space-5) var(--space-7);     /* 20px 28px — route shell panel padding */
+  --layout-shell-gap: var(--space-4);                        /* 16px — route shell panel internal gap */
+  --layout-grid-gap: var(--space-6);                         /* 24px — outer grid (md:grid-cols-2) */
+  --layout-card-padding: var(--space-6);                     /* 24px — card internal padding */
+  --layout-card-gap: var(--space-3);                         /* 12px — card internal gap */
+  --layout-inner-grid-gap: var(--space-4);                   /* 16px — nested grids inside cards */
+  --layout-section-gap: var(--space-4);                      /* 16px — section gap (replaces mt-5/gap-6 mix) */
+  --layout-control-gap: var(--space-3);                      /* 12px — form control gap */
+  --layout-input-padding: var(--space-3) var(--space-4);     /* 12px 16px — input/button padding */
+  --layout-button-padding: var(--space-3) var(--space-6);    /* 12px 24px — button padding */
+}
+
+/* Utility classes for the token system (optional — prefer CSS vars in style=) */
+.db-page { padding: var(--layout-page-padding); gap: var(--layout-page-gap); }
+.db-header { gap: var(--layout-header-gap); }
+.db-shell { padding: var(--layout-shell-padding); gap: var(--layout-shell-gap); }
+.db-grid { gap: var(--layout-grid-gap); }
+.db-card { padding: var(--layout-card-padding); gap: var(--layout-card-gap); }
+.db-inner-grid { gap: var(--layout-inner-grid-gap); }
+.db-section { gap: var(--layout-section-gap); }
+.db-controls { gap: var(--layout-control-gap); }
+
+/* Item 1 — mobile: the layout tokens tighten below 640px (phone portrait). */
+@media (max-width: 640px) {
+  :root {
+    --layout-page-padding: var(--space-4) var(--space-4);
+    --layout-page-gap: var(--space-4);
+    --layout-shell-padding: var(--space-4) var(--space-4);
+    --layout-shell-gap: var(--space-3);
+    --layout-grid-gap: var(--space-4);
+    --layout-card-padding: var(--space-4);
+    --layout-card-gap: var(--space-2);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .db-ready-pulse,
   .db-radar-sweep,
   .db-shockwave,
   .db-ping,
   .db-eq-bar,
+  /* Item 1 — the rail pulse freezes at its t=0 frame (opacity 1, C10 static
+     equivalent). */
+  .db-pulse-rail,
   /* Task 9b — the restyle loops join the freeze; their static frames are the
      plain element (no ring contraction, flat waveform bars). */
   .db-pulse-ring,

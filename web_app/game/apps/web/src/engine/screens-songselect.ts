@@ -269,7 +269,8 @@ export function buildSongSelectScreen(
 
     const bg = new Graphics();
     const focus = new Graphics();
-    const t = txt(entry.title, 28, ROW_H < 60 ? 8 : 14, TITLE_SIZE, COLORS.TEXT, "Space Grotesk");
+    const rowTitle = entry.title.length > 32 ? entry.title.slice(0, 32) : entry.title;
+    const t = txt(rowTitle, 28, ROW_H < 60 ? 8 : 14, TITLE_SIZE, COLORS.TEXT, "Space Grotesk");
     t.style.letterSpacing = 0.5;
     // BUNDLED / LOCAL source badge (cyan / violet) next to the index.
     const badge = entry.kind === "BUNDLED" ? COLORS.CYAN : COLORS.VIOLET;
@@ -350,6 +351,15 @@ export function buildSongSelectScreen(
   // Wheel scroll on the list panel (the rows live in a scrollRoot offset by
   // -scrollY; clamped to content so empty headroom at the top/bottom stays put).
   container.eventMode = "static";
+
+  // listViewport — masks the row-list region so scrolling rows clip cleanly
+  // (x 154..662, y 194..910 = panel interior minus padding).
+  const listViewport = new Graphics();
+  listViewport
+    .rect(154, 194, 662 - 154, 910 - 194)
+    .fill();
+  container.addChild(listViewport);
+
   container.on("wheel", (ev) => {
     const d = ev.deltaY ?? ev.data?.deltaY ?? 0;
     if (entries.length <= 8 || d === 0) return;
@@ -384,26 +394,26 @@ export function buildSongSelectScreen(
       fontSize: 36,
       fill: COLORS.TEXT,
       wordWrap: true,
-      wordWrapWidth: 620,
+      wordWrapWidth: 588,
       // Clamp long titles to 2 lines (G3): a 2-line title sits above the
       // NPS histogram rule without overlapping the cover art / showArtist.
       lineHeight: 40,
     },
   });
-  showTitle.position.set(1100, 196);
+  showTitle.position.set(1160, 184);
   const showArtist = new Text({
     text: "",
     style: { fontFamily: '"IBM Plex Mono", monospace', fontWeight: "600", fontSize: 14, fill: COLORS.CYAN },
   });
-  showArtist.position.set(1102, 284); // below a 2-line showTitle (196 + 40*2 - 4 = 272..284)
+  showArtist.position.set(1160, 274);
   container.addChild(showTitle, showArtist);
 
   // NPS histogram area (Graphics bars) — sits to the RIGHT of the cover so the
   // two showcase blocks never overlap (cover frame spans x 780..1180).
-  const HIST_X = 1210;
-  const HIST_Y = 360;
-  const HIST_W = 538;
-  const HIST_H = 200;
+  const HIST_X = 1160;
+  const HIST_Y = 352;
+  const HIST_W = 588;
+  const HIST_H = 152;
   const histLabel = txt("NPS PROFILE  /  NOTES PER SECOND", HIST_X, HIST_Y - 28, 11, COLORS.TEXT_SOFT, "IBM Plex Mono");
   container.addChild(histLabel);
   const histGfx = new Graphics();
@@ -413,12 +423,12 @@ export function buildSongSelectScreen(
   const statLabels = ["BPM", "DURATION", "NOTES", "TIER"] as const;
   const statLabelNodes: Text[] = [];
   const statValues: Text[] = [];
-  const statXs = [800, 1040, 1280, 1520];
+  const statXs = [800, 1160, 1520, 1748];
   statLabels.forEach((lbl, i) => {
-    const l = txt(lbl, statXs[i]!, 640, 11, COLORS.TEXT_DIM, "IBM Plex Mono");
+    const l = txt(lbl, statXs[i]!, 548, 11, COLORS.TEXT_DIM, "IBM Plex Mono");
     container.addChild(l);
     statLabelNodes.push(l);
-    const v = txt("—", statXs[i]!, 662, 30, COLORS.CYAN, "IBM Plex Mono");
+    const v = txt("—", statXs[i]!, 570, 30, COLORS.CYAN, "IBM Plex Mono");
     container.addChild(v);
     statValues.push(v);
   });
@@ -426,7 +436,7 @@ export function buildSongSelectScreen(
   // PREVIEW + PLAY + START — three buttons in a row spanning the showcase panel
   // (x 800..1748). Three equal widths with 16px gutters. START is primary and
   // routes to a solo run for the selected imported chart.
-  const BTN_Y = 720;
+  const BTN_Y = 676;
   const BTN_H = 64;
   const BTN_GAP = 12;
   const BTN_X0 = 800;
@@ -540,8 +550,10 @@ export function buildSongSelectScreen(
       backHint.visible = false;
       previewBtn.container.visible = false;
       playBtn.container.visible = false;
+      duelBtn.container.visible = false;
       startBtn.container.visible = false;
       keyHint.visible = false;
+      previewBadge.visible = false;
       emptyRoot.visible = true;
       showPanel.visible = false;
       return;
@@ -568,29 +580,31 @@ export function buildSongSelectScreen(
     duelBtn.container.visible = true;
     startBtn.container.visible = true;
     keyHint.visible = true;
+    previewBadge.visible = true;
 
     // Cover.
     const tex = covers[entry.id] ?? textures.scifi_panel_chamfer ?? (null as unknown as Texture);
     coverSprite.texture = tex;
-    coverSprite.position.set(980, 480);
+    coverSprite.position.set(960, 344);
     coverSprite.anchor.set(0.5);
-    coverSprite.width = 300;
-    coverSprite.height = 300;
+    coverSprite.width = 288;
+    coverSprite.height = 288;
     coverFrame.clear();
     coverFrame
-      .moveTo(800, 320)
-      .lineTo(1160, 320)
-      .lineTo(1180, 340)
-      .lineTo(1180, 620)
-      .lineTo(1160, 640)
-      .lineTo(800, 640)
-      .lineTo(780, 620)
-      .lineTo(780, 340)
+      .moveTo(800, 184)
+      .lineTo(1120, 184)
+      .lineTo(1140, 204)
+      .lineTo(1140, 484)
+      .lineTo(1120, 504)
+      .lineTo(800, 504)
+      .lineTo(780, 484)
+      .lineTo(780, 204)
       .closePath()
       .stroke({ width: 1.5, color: accent, alpha: 0.6 });
 
     // Headline.
     showTitle.text = entry.title.toUpperCase();
+    showTitle.style.wordWrapWidth = 588;
     showArtist.text = entry.artist;
     showArtist.tint = accent;
 

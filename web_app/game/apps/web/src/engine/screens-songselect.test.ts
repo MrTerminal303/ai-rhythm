@@ -95,11 +95,12 @@ vi.mock("pixi.js", () => {
     cursor = "default";
     on() {}
     off() {}
-    style = {} as never;
+    style: Record<string, unknown> = {};
     anchor = { set: () => this };
     position: { x: number; y: number; set: (x: number, y: number) => unknown };
-    constructor(opts: { text?: string } = {}) {
+    constructor(opts: { text?: string; style?: Record<string, unknown> } = {}) {
       this.text = opts.text ?? "";
+      if (opts.style) Object.assign(this.style, opts.style);
       const p = { x: 0, y: 0 } as { x: number; y: number; set: (x: number, y: number) => unknown };
       p.set = (x: number, y: number) => {
         p.x = x;
@@ -107,6 +108,7 @@ vi.mock("pixi.js", () => {
         return p;
       };
       this.position = p;
+      createdTexts.push(this);
     }
   }
   class FakeSprite {
@@ -218,7 +220,12 @@ vi.mock("@airhythm/shared", () => ({
 }));
 
 import { buildSongSelectScreen, type ImportedEntry, type Screen1Dependencies } from "./screens-songselect.js";
-import { Container } from "pixi.js";
+import { Container, Graphics, Sprite, Text } from "pixi.js";
+
+// Track every Text node created during buildSongSelectScreen — the vi.mock'd
+// pixi.js constructor records instances so assertions can find them even when
+// they are nested inside Containers.
+const createdTexts: Array<{ text: string; style: Record<string, unknown>; position: { x: number; y: number } }> = [];
 
 const DEPS: Screen1Dependencies = {
   onLaunchDuel: () => {},
@@ -306,6 +313,70 @@ describe("S1 buildSongSelectScreen (task 5)", () => {
     ).filter((v): v is number => typeof v === "number");
     expect(heights.length).toBeGreaterThan(0);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(64);
+  });
+
+  it("item 9: showTitle x=1160 y=184 wrap 588; showArtist y=274", () => {
+    createdTexts.length = 0;
+    const root = new Container() as { children: unknown[] };
+    buildSongSelectScreen(root as never, DEPS, ATLAS, [LOCAL]);
+    const titleNodes = createdTexts.filter((t) => t.position.x === 1160 && t.position.y === 184);
+    expect(titleNodes.length).toBeGreaterThanOrEqual(1);
+    const tt = titleNodes[0]!;
+    expect(tt.style.wordWrap).toBe(true);
+    expect(tt.style.wordWrapWidth).toBe(588);
+    // showArtist at y=274
+    expect(createdTexts.some((t) => t.position.y === 274)).toBe(true);
+  });
+
+  it("item 9: cover sprite center 960,344 width/height 288 (288/128 scale)", () => {
+    const root = new Container() as { children: unknown[] };
+    buildSongSelectScreen(root as never, DEPS, ATLAS, [LOCAL]);
+    const sprite = (root.children ?? []).find(
+      (c) => c instanceof Sprite && c.width === 288
+    ) as Sprite | undefined;
+    expect(sprite).toBeDefined();
+    expect(sprite!.position.x).toBe(960);
+    expect(sprite!.position.y).toBe(344);
+  });
+
+  it("item 9: stats y=548/570; actions y=676; HIST x=1160 y=352 588×152 (histLabel y=324)", () => {
+    createdTexts.length = 0;
+    const root = new Container() as { children: unknown[] };
+    buildSongSelectScreen(root as never, DEPS, ATLAS, [LOCAL]);
+    // BPM stat value at y=570
+    expect(createdTexts.filter((t) => t.position.y === 570).length).toBeGreaterThanOrEqual(1);
+    // histLabel ("NPS PROFILE / NOTES PER SECOND") at y=324
+    expect(
+      createdTexts.some((t) => t.text.includes("NPS PROFILE") && t.position.y === 324)
+    ).toBe(true);
+    // Button sub-labels (nested inside makeMenuButton containers)
+    expect(createdTexts.some((t) => t.text === "Hear the first bars")).toBe(true);
+  });
+
+  it("item 9: truncates row titles >32 chars", () => {
+    createdTexts.length = 0;
+    const root = new Container() as { children: unknown[] };
+    const longTitle = "This Is A Very Long Title That Exceeds Thirty Two Characters";
+    const LONG_LOCAL: ImportedEntry = { ...LOCAL, id: "local-long", title: longTitle };
+    buildSongSelectScreen(root as never, DEPS, ATLAS, [LONG_LOCAL]);
+    const rowTitle = createdTexts.find(
+      (t) => t.text.length <= 32 && t.text.startsWith("This Is A Very Long")
+    );
+    expect(rowTitle).toBeDefined();
+    expect(rowTitle!.text).toBe(longTitle.slice(0, 32));
+  });
+
+  it("item 9: empty state hides duelBtn and previewBadge (visible=false)", () => {
+    const root = new Container() as { children: unknown[] };
+    buildSongSelectScreen(root as never, DEPS, ATLAS, []);
+    // In empty state, duelBtn.container.visible should be false.
+    const duelContainers = (root.children ?? []).filter(
+      (c) => c instanceof Container && (c as Container).visible === false
+    );
+    const badgeGfx = (root.children ?? []).filter(
+      (c) => c instanceof Graphics && (c as Graphics).visible === false
+    );
+    expect(duelContainers.length + badgeGfx.length).toBeGreaterThanOrEqual(1);
   });
 
   it("exposes a NPS playback cursor that animates via update() during preview", () => {

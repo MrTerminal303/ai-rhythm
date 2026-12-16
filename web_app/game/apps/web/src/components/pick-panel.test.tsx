@@ -169,7 +169,11 @@ describe("PickPanel trust boundary (P1-6 R29)", () => {
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: /Upload audio/ }));
-    expect((screen.getByTestId("pick-upload-progress") as HTMLElement).style.width).not.toBe("");
+    // Item 5 — the upload-progress track is full width; the fill (the inner
+    // element) rides at 40%. The outer bar keeps w-full (the "track w-full +
+    // inner 40%" spec), so the width assertion targets the fill now.
+    const fill = (screen.getByTestId("pick-upload-progress") as HTMLElement).firstElementChild as HTMLElement;
+    expect(fill.style.width).toBe("40%");
     unmount();
   });
 });

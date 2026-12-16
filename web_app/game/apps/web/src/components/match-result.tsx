@@ -61,6 +61,7 @@ export function MatchResult(p: MatchResultProps): ReactElement {
   return (
     <Dialog
       open
+      size="lg"
       labelledBy="match-result-title"
       data-testid="match-result-overlay"
       inertHost={p.inertHost}
@@ -74,7 +75,8 @@ export function MatchResult(p: MatchResultProps): ReactElement {
       <p className="text-xs" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
         {p.format} · {p.player1Wins}–{p.player2Wins}
       </p>
-      <table data-testid="match-result-table" style={{ fontFamily: "var(--font-mono)", color: "var(--text)", borderCollapse: "collapse" }}>
+      <div className="w-full overflow-x-auto">
+        <table data-testid="match-result-table" style={{ fontFamily: "var(--font-mono)", color: "var(--text)", borderCollapse: "collapse" }}>
         <caption className="sr-only">Per-round results</caption>
         <thead>
           <tr style={{ color: "var(--text-dim)", fontSize: "0.75rem", textAlign: "left" }}>
@@ -101,13 +103,14 @@ export function MatchResult(p: MatchResultProps): ReactElement {
           ))}
         </tbody>
       </table>
-      <div className="flex gap-4">
+      </div>
+      <div className="flex" style={{ gap: "var(--layout-control-gap)" }}>
         <button
           type="button"
           data-testid="match-result-rematch"
           onClick={p.onRematch}
-          className="cursor-pointer rounded-[10px] border px-6 py-3 text-sm"
-          style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
+          className="cursor-pointer rounded-[10px] border text-sm"
+          style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
         >
           Rematch
         </button>
@@ -115,8 +118,8 @@ export function MatchResult(p: MatchResultProps): ReactElement {
           type="button"
           data-testid="match-result-leave"
           onClick={p.onLeave}
-          className="cursor-pointer rounded-[10px] border px-6 py-3 text-sm"
-          style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}
+          className="cursor-pointer rounded-[10px] border text-sm"
+          style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}
         >
           Leave room
         </button>

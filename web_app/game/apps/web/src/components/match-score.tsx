@@ -28,7 +28,7 @@ export function MatchScore(p: MatchScoreProps) {
         const n = slot === "p1" ? p.player1Wins : p.player2Wins;
         return (
           <div key={slot} className="flex items-center gap-2" data-testid={`match-score-${slot}`}>
-            <span className="text-xs" style={{ color: slot === "p1" ? "var(--you)" : "var(--opp)" }}>
+            <span className="text-xs min-w-[88px] truncate" style={{ color: slot === "p1" ? "var(--you)" : "var(--opp)" }}>
               {p.slotNames[slot]}
             </span>
             <span className="text-xs font-mono" data-testid={`wins-${slot}`}>
@@ -39,8 +39,12 @@ export function MatchScore(p: MatchScoreProps) {
                 <span
                   key={i}
                   data-testid={`pip-${slot}-${i}`}
-                  className="h-2 w-2 rotate-45"
-                  style={{ background: i < n ? "var(--judge-perfect)" : "var(--line)" }}
+                  className="h-2 w-2 rotate-45 border"
+                  style={
+                    i < n
+                      ? { borderStyle: "none", background: slot === "p1" ? "var(--you)" : "var(--opp)" }
+                      : { background: "transparent", borderColor: "var(--line-bright)" }
+                  }
                 />
               ))}
             </div>

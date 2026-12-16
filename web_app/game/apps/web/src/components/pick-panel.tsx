@@ -167,7 +167,7 @@ export function PickPanel(p: PickPanelProps) {
       <h2 id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
         Pick a track
       </h2>
-      <div role="tablist" aria-label="Pick a track" className="flex gap-1">
+      <div role="tablist" aria-label="Pick a track" className="flex flex-wrap gap-1.5">
         {TABS.filter((t) => !(isPreparing && t.id === "pool")).map((t) => (
           <button
             key={t.id}
@@ -193,7 +193,7 @@ export function PickPanel(p: PickPanelProps) {
           aria-selected={false}
           disabled
           className="db-chamfer-sm flex-1 border px-2 py-2 text-xs"
-          style={{ borderColor: "var(--line)", color: "var(--text-dim)", background: "var(--bg)", opacity: 0.4 }}
+          style={{ borderColor: "var(--line)", color: "var(--text-dim)", background: "var(--bg)", opacity: 0.65 }}
         >
           YouTube <span style={{ color: "var(--text-dim)" }}>(W10)</span>
         </button>
@@ -205,7 +205,7 @@ export function PickPanel(p: PickPanelProps) {
        *  guard with `stale_selection` — the re-pick path is the upload-audio
        *  tab's `submitPick` + the upload-beatmap tab's submit). */}
       {tab === "pool" && !isPreparing && (
-        <div className="flex gap-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {POOL.map((slot) => (
             <button
               key={slot.id}
@@ -218,7 +218,7 @@ export function PickPanel(p: PickPanelProps) {
                   poolBeatmapKey: slot.id,
                 })
               }
-              className="flex-1 rounded-[10px] border px-4 py-3 text-sm"
+              className="db-chamfer-sm border px-4 py-3 text-sm"
               style={{
                 borderColor: "var(--line)",
                 background: "var(--surface)",
@@ -265,13 +265,13 @@ export function PickPanel(p: PickPanelProps) {
             <div
               data-testid="pick-upload-progress"
               aria-label="Uploading audio"
-              className="h-2 w-full overflow-hidden rounded-full"
-              style={{ width: "40%", background: "var(--surface)" }}
+              className="relative h-2 w-full"
+              style={{ background: "var(--surface_alt)" }}
             >
               <div
-                className="db-pulse-rail h-full rounded-full"
+                className="db-pulse-rail absolute left-0 h-full rounded-full"
                 style={{
-                  width: "100%",
+                  width: "40%",
                   background: "var(--you)",
                   transition: "width 180ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
@@ -304,6 +304,12 @@ export function PickPanel(p: PickPanelProps) {
             type="button"
             data-testid="pick-upload-beatmap-submit"
             disabled={beatmapInline === null}
+            className="db-chamfer-sm border px-4 py-3 text-sm cursor-pointer"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--surface)",
+              color: beatmapInline !== null ? "var(--you)" : "var(--text-dim)",
+            }}
             onClick={() => {
               if (beatmapInline === null) return;
               if (p.uploadedAudio != null) {

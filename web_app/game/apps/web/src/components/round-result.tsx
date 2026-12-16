@@ -100,7 +100,7 @@ export function RoundResult(p: RoundResultProps): ReactElement {
   const forfeited = p.forfeitBy !== null ? p.slotNames[p.forfeitBy] : null;
 
   const row = (testId: string, label: string, pl: RoundResultPlayer, accent: string): ReactElement => (
-    <div className="flex flex-col gap-1" data-testid={testId} style={{ color: accent, fontFamily: "var(--font-mono)" }}>
+    <div className="flex flex-col" data-testid={testId} style={{ gap: "var(--layout-control-gap)", color: accent, fontFamily: "var(--font-mono)" }}>
       <span className="text-sm" style={{ color: "var(--text-dim)" }}>{label}</span>
       <span className="text-2xl">{pl.score}</span>
       <span className="text-xs" style={{ color: "var(--text-dim)" }}>
@@ -135,7 +135,7 @@ export function RoundResult(p: RoundResultProps): ReactElement {
           {forfeited} forfeited
         </p>
       )}
-      <div className="flex gap-10">
+      <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2">
         {row("round-result-p1", p.slotNames.p1, a, "var(--you)")}
         {row("round-result-p2", p.slotNames.p2, b, "var(--opp)")}
       </div>

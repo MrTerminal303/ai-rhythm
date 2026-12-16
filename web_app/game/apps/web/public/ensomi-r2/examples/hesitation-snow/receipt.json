@@ -1,0 +1,173 @@
+{
+  "audio": "audio.ogg",
+  "star": 2.5,
+  "band": 2,
+  "seed": 0,
+  "r2_seed": 954,
+  "setting": "P1",
+  "config": {
+    "rows_model": "rows/model.pt",
+    "beatthis": "final0",
+    "r2": "r2/model.pt",
+    "calibration": "calibration.json",
+    "prior": "prior.json"
+  },
+  "rows": {
+    "model": "rows/model.pt",
+    "model_sha256": "46b6ca37870120fda4d5de632949921fc26e020cf80abe44b4ba7f6f9557dda4",
+    "request": 1.8615864161100935,
+    "sections": [],
+    "K": 897,
+    "dropped_close_heads": 0,
+    "segments": [
+      [
+        977.7706283507986,
+        444.44444444444446,
+        4.0
+      ]
+    ]
+  },
+  "r2": {
+    "checkpoint": "r2/model.pt",
+    "sha256": "e67f388d2f10bd272d0e0f7ff3a343f5be33e30c0934b4c5770baeb251cee953",
+    "kappa": [
+      3.0,
+      3.0,
+      3.0
+    ],
+    "concept_loop": "new"
+  },
+  "prior": {
+    "path": "prior.json",
+    "sha256": "be5741d520120aaeb7ecf9126c2c12401015095b107b025584802f8e715590af",
+    "method": "knn",
+    "features": {
+      "log_rows_s": 1.68900430944724,
+      "log_gap_ms": 4.718498871295094,
+      "log_wh_s": 2.071634029035257,
+      "log_bpm": 4.90527477843843
+    },
+    "predicted": {
+      "held": 0.05473589645634587,
+      "heads": 1.3324351804778851,
+      "busy_free": 0.006514964549390333,
+      "quad": 0.0,
+      "log_r": 0.28244103556217676
+    }
+  },
+  "copy": {
+    "on": false,
+    "strength": null,
+    "weights": null,
+    "sha256": null,
+    "default": "off",
+    "reason": "off by default: no candidate raised recurrence beyond seed noise (0.013): C1 +0.007 [-0.001, +0.015]; C2 +0.008 [+0.002, +0.013]; C3 +0.009 [+0.002, +0.016]; C4 +0.004 [-0.002, +0.010]",
+    "max_abs_bias": null
+  },
+  "controls": {
+    "ln": {
+      "mode": "natural",
+      "fraction": 1.0,
+      "natural_held_share": 0.05473589645634587,
+      "target_held_share": 0.05473589645634587,
+      "achieved_held_share": 0.0033444816053511705,
+      "ln_heads": 7,
+      "target_human_quantile": 0.4100336322869955,
+      "renamed": "the demo's \"mapped\" (the source chart's level) is \"natural\" (the prior's level)"
+    },
+    "difficulty": {
+      "q": 0.5,
+      "target_r": 1.366950117007069,
+      "band": [
+        1.1591784806125116,
+        1.6422227765154884
+      ],
+      "map_band": 2,
+      "base_r": 1.3263635645090197,
+      "base_r_source": "prior",
+      "fit": {
+        "alpha": 0.07220381552838441,
+        "beta": 0.7485172196989105,
+        "gamma": 0.8205322047537059,
+        "observations": 40,
+        "charts": 4,
+        "log_r_rmse": 0.036460588011068405,
+        "log_r_r2": 0.9380078681503474,
+        "r_rmse": 0.05229401108064494,
+        "seed_sd": 0.038769815579818824,
+        "noise_pairs": 4
+      },
+      "m_requested": 1.0115911606943524,
+      "domain": [
+        0.8,
+        1.2
+      ],
+      "clamped": false,
+      "m_final": 1.0115911606943524,
+      "achieved_r": 1.3455830579580628,
+      "error": -0.021367059049006265,
+      "within_seed_sd": true,
+      "passes": [
+        {
+          "multiplier": 1.0115911606943524,
+          "achieved": 1.3455830579580628,
+          "fallback_count": 0,
+          "wall_seconds": 3.0514180830214173
+        }
+      ],
+      "tested_band_q": [
+        0.1,
+        0.75
+      ],
+      "above_tested_band": false,
+      "default": true
+    },
+    "sections": []
+  },
+  "targets": [
+    0.05473589645634587,
+    1.3478796507696127,
+    0.006514964549390333
+  ],
+  "achieved": {
+    "held_share": 0.0033444816053511705,
+    "heads_per_row": 1.3534002229654403,
+    "busy_share": 0.0,
+    "r": 1.3455830579580628
+  },
+  "requests": [],
+  "bookmarks": [],
+  "fallback_count": 0,
+  "fallbacks": [],
+  "mask_firings_total": {
+    "reattack": 459,
+    "quad": 897,
+    "jack": 19
+  },
+  "quad_guard": {
+    "generated": 0,
+    "source_expected": 0.0,
+    "source": "prior quad share x rows",
+    "head_rows": 897,
+    "band_p95_share": 0.0,
+    "violates": false
+  },
+  "seconds": {
+    "listener": 12.975904375081882,
+    "rows": 0.48087912518531084,
+    "r2": 3.0519166248850524,
+    "total": 16.714890416013077
+  },
+  "claims": "Characterisation only; no statistic here is validated against the human.",
+  "metadata": {
+    "title": "Hesitation Snow -version 2024- (Cut Ver.)",
+    "artist": "fripSide"
+  },
+  "export": {
+    "legal": true,
+    "head_rows_equal": true,
+    "replay_finalized": true,
+    "objects": 1214,
+    "bookmarks_ms": []
+  }
+}

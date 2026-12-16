@@ -6,31 +6,48 @@
 //
 // Q10 in one sentence: when a generation FAILS or runs OVER ITS BUDGET, the user
 // is offered Retry and Cancel — and the app NEVER silently switches to another
-// generator. `flux-v1` is the only generator, so every decision carries it.
+// generator. W7 T29: the generator is now `ensomi-r2` (flux-v1 retired from
+// this page; packages/chartgen/flux-v1.ts stays in the tree untouched).
 //
 // This module owns NO React state and NO I/O: it maps a run's OUTCOME to a
 // rendering DECISION. The page applies the decision.
 
-import { FluxGenerateError, FLUX_GENERATION_TIMEOUT_MS } from "@airhythm/chartgen";
+/** Structured generation failure — mirrors FluxGenerateError's constructor shape
+ * so the decision table's `instanceof` code extraction keeps working. The
+ * adapter (generate-ensomi.ts) rejects with THIS, never a bare Error. */
+export class EnsomiGenerateError extends Error {
+  constructor(
+    readonly code: "timeout" | "cancelled" | "validation" | "internal",
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = "EnsomiGenerateError";
+  }
+}
 
 /** The generator that produced the chart. The ONLY one (Q10: no silent switch). */
-export const GENERATOR_ID = "flux-v1" as const;
+export const GENERATOR_ID = "ensomi-r2" as const;
 
 /**
- * The Q10 generation budget — DERIVED from the generator's own constant, never
- * restated (the repo's single-source-of-truth rule: the engine does the same for
- * `JUDGE_WINDOWS.good`). The app passes this value to the generator; the
- * generator's own `FLUX_GENERATION_TIMEOUT_MS` is the fallback when no budget is
- * supplied, so the two can never disagree.
+ * The Q10 request budget. @ensomi/runtime@0.4.0 exports NO timeout constant
+ * (checked: src/index.d.ts + src/*.js — its API is callback/await based with
+ * no built-in budget), so the budget is APP-LEVEL. The name is *request*, not
+ * *generation*, because the clock covers Worker startup + model load +
+ * generate (a fresh Worker per request — see generate-ensomi.ts). 2026-12-12
+ * operator measurement: a real track's generation takes 3–4 min, so 10 min
+ * gives ~2.5× headroom (the old 20 s budget killed good runs).
  */
-export const GENERATE_TIMEOUT_MS = FLUX_GENERATION_TIMEOUT_MS;
+export const ENSOMI_REQUEST_TIMEOUT_MS = 600_000;
+
+/** The Q10 budget the page passes to the generator (T29 R2 keeps the export name). */
+export const GENERATE_TIMEOUT_MS = ENSOMI_REQUEST_TIMEOUT_MS;
 
 /** What ended a generation run. */
 export interface GenerateOutcome {
   /**
    * The AbortSignal fired — the USER cancelled. A user cancel is NOT a failure:
-   * the run just stops and the page re-enables Generate. The generator's own
-   * budget timeout does NOT set the abort flag, so an over-budget run arrives
+   * the run just stops and the page re-enables Generate. The request budget
+   * timeout does NOT set the abort flag, so an over-budget run arrives
    * here as a `timeout` ERROR and DOES get the Retry/Cancel surface.
    */
   cancelled: boolean;
@@ -54,7 +71,7 @@ export interface GenerateUiDecision {
    */
   code: string | null;
   /**
-   * The generator the run used. It is ALWAYS `flux-v1`: Q10 forbids a silent
+   * The generator the run used. It is ALWAYS `ensomi-r2`: Q10 forbids a silent
    * generator switch, so no decision may name a different generator.
    */
   generatorId: typeof GENERATOR_ID;
@@ -81,13 +98,13 @@ const NO_ERROR: GenerateUiDecision = {
  * | internal failure              | YES         | YES   | YES    | "internal"  |
  * | any other failure             | YES         | YES   | YES    | null        |
  *
- * Every row keeps the SAME generator (`flux-v1`) — a failure never switches it.
+ * Every row keeps the SAME generator (`ensomi-r2`) — a failure never switches it.
  */
 export function decideGenerateUi(outcome: GenerateOutcome): GenerateUiDecision {
   if (outcome.cancelled) return { ...NO_ERROR };
   if (outcome.error === undefined || outcome.error === null) return { ...NO_ERROR };
   const err = outcome.error;
-  const code = err instanceof FluxGenerateError ? err.code : null;
+  const code = err instanceof EnsomiGenerateError ? err.code : null;
   const detail = err instanceof Error ? err.message : String(err);
   return {
     showError: true,

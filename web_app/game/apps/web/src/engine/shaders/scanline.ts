@@ -33,14 +33,15 @@ uniform float uScanlinePx;
 
 void main() {
   vec4 color = texture(uTexture, vTextureCoord);
-  // Scanline band: a smooth sinusoid across the vertical screen coordinate
-  // (vTextureCoord.y is 0..1 over the filter area). uScanlinePx converts the
-  // band period into a pixel-space wobble so the effect is resolution-stable.
-  float bands = sin(vTextureCoord.y * 3.14159265 * uScanlinePx) * 0.5 + 0.5;
-  // Shimmer: a slow brightness drift driven by song time, NOT wall-clock time —
-  // the same tNow always produces the same value (pure, C4).
+  /* Item 7: resolution-stable pixel-space scanline period. The band period is
+     derived from gl_FragCoord.y (device-space y) divided by the scanline
+     pixel period uScanlinePx, not from the normalized vTextureCoord.y.
+     This keeps the scanline band count identical across resolutions. */
+  float bands = sin(gl_FragCoord.y / max(1.0, uScanlinePx) * 3.14159265) * 0.5 + 0.5;
+  /* Shimmer: a slow brightness drift driven by song time, NOT wall-clock time.
+     The same tNow always produces the same value (pure, C4). */
   float shimmer = 0.5 + 0.5 * sin(uTime * 0.002 + vTextureCoord.y * 6.28318);
-  float amount = uShimmer * (0.08 + 0.12 * shimmer); // subtle: 8–20% darkening
+  float amount = uShimmer * (0.08 + 0.12 * shimmer); /* subtle: 8-20% darkening */
   color.rgb *= mix(1.0, bands, amount);
   finalColor = color;
 }`;

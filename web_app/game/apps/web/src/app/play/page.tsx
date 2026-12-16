@@ -146,10 +146,30 @@ export default function PlayPage() {
 function PlayRoute() {
   const roomCode = useSearchParams().get("room");
   if (roomCode !== null && roomCode.trim() !== "") return <RoomPlayPage code={roomCode.trim()} />;
+  // W5 T24 (R6): dev/test fixture route — freezes song time + server state at a named fixture
+  const search = useSearchParams();
+  const hudState = search.get("hud");
+  const gaze = search.get("gaze");
+  const gray = search.get("gray");
+  // M7: the fixture route ships ONLY in E2E builds — the branch was previously
+  // ungated and reachable from production. Same env var the `__roomStore` and
+  // `e2eRoom` seams use; the prod build never sets NEXT_PUBLIC_E2E.
+  if (hudState === "fixture" && process.env.NEXT_PUBLIC_E2E === "1") {
+    // Freeze at the named fixture for dev/testing
+    // gaze=1: draws 150px and 300px rings around each hit-line gaze origin
+    // gray=1: applies grayscale to the HUD canvas
+    return (
+      <SoloPlayPage
+        gaze={gaze === "1"}
+        gray={gray === "1"}
+        fixtureMode={true}
+      />
+    );
+  }
   return <SoloPlayPage />;
 }
 
-function SoloPlayPage() {
+function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaze?: boolean; gray?: boolean; fixtureMode?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // M-03 (fix round 2): the interactive surface — canvas + HUD + the pause
   // control — wrapped so the overlays' Dialog has a SIBLING to inert. The
@@ -167,6 +187,11 @@ function SoloPlayPage() {
   const [resuming, setResuming] = useState(false); // true only during the resume 3-2-1 (hides the start button)
   const [deviceToast, setDeviceToast] = useState(false); // output-device change hint (T12)
   const [libraryError, setLibraryError] = useState(false); // W3 T19 (B2): ?libraryChartId unresolvable/corrupt
+  // T24 (R6): the approach-time preset is read ONCE at mount — the /settings
+  // route edits it, not the play run; a per-render localStorage read would
+  // run on every HUD frame.
+  const approachTimePreset = useRef<import("../../settings/settings.js").DefaultSettings["approachTime"] | null>(null);
+  if (approachTimePreset.current === null) approachTimePreset.current = getSetting("approachTime");
   const [startError, setStartError] = useState<string | null>(null); // startGame failure surfaced in the start overlay
   const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
   const [preloadPct, setPreloadPct] = useState(0); // T11: real preload progress (atlas + renderer init)
@@ -480,6 +505,11 @@ function SoloPlayPage() {
       rendererRefLocal.current = r;
       rendererRef.current = r; // the shared ref the rest of the page reads through
       canvas.dataset.webglReady = "true"; // the B6 e2e gate — set ONLY after init resolves
+      // T24 (R6): dev/test fixture route. When the ?hud=fixture route is active the
+      // clock never starts (song time frozen at t=0), and the gaze / grayscale
+      // visual fixtures are applied to the concrete Pixi renderer. The seam is
+      // itself E2E-gated (no-op in production builds).
+      if (fixtureMode) r.applyGazeAndGrayscale(gaze, gray);
     }).catch((err: unknown) => {
       // Mark the canvas failed so e2e races ready/failed (fails in 20 s, not 3 min).
       canvas.dataset.webglFailed = "true";
@@ -863,6 +893,9 @@ function SoloPlayPage() {
         deviceCalibrationOffsetMs: loadCalibration(),
       });
       store.set(engine.snapshot()); // HUD shows 0s once the game is built
+      // T23: push the first snapshot into the BitmapText HUD (concrete Pixi
+      // method — `updateHUD` is not on the frozen Renderer interface).
+      (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.updateHUD(engine.snapshot()!);
       engineRef.current = engine;
       heldLanesRef.current = new Set();
 
@@ -892,6 +925,12 @@ function SoloPlayPage() {
         clock.start(0);
         pairKeeper.invalidate(); // after clock.start() (start path — round 5 P0-1)
         applyPhase("playing");
+        // T24 (R6): the ?hud=fixture route freezes song time + state at a named
+        // fixture. Pausing the clock right after start pins chartTime at 0, so
+        // the frame loop re-renders one deterministic frame (no notes due, no
+        // misses, HUD + gaze rings + grayscale all stable). E2E-only — the
+        // fixture props are only set on the ?hud=fixture branch.
+        if (fixtureMode) clock.pause();
         // Per-event probe state: the handler's inputChartTime closure records the EXACT
         // pair it mapped through, and the onKey wrapper's recorder reads that same pair
         // (one keeper.get per event, shared by conversion and recorder — round 9 P1-2).
@@ -953,6 +992,9 @@ function SoloPlayPage() {
             release: (lane, time) => {
               engine.release(lane, time);
               store.set(engine.snapshot()); // HUD updates at keyup, same as keydown
+              // T23: push the snapshot into the BitmapText HUD (concrete Pixi
+              // method — `updateHUD` is not on the frozen Renderer interface).
+              (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.updateHUD(engine.snapshot()!);
             },
           },
         });
@@ -1045,6 +1087,9 @@ function SoloPlayPage() {
             emitPerfReport("natural");
             const finalSnap = engine.snapshot(); // frozen snapshot — single source of truth for B4 results
             store.set(finalSnap); // final frozen snapshot reaches HUD + results overlay
+            // T23: push the final snapshot into the BitmapText HUD (concrete
+            // Pixi method — `updateHUD` is not on the frozen Renderer interface).
+            (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.updateHUD(finalSnap);
             // W3 T21 (B4): mint the RunResult ONCE at completion (round 3 P1-4) and hand it
             // to B6's store. W3 T23 (B6): sessionOnly now reflects REAL auth state, so a
             // signed-in completion is eligible for score sync.
@@ -1089,8 +1134,14 @@ function SoloPlayPage() {
   };
 
   const router = useRouter();
+  // Task 7 shared-app mode: the playfield renders into the global ambient
+  // stage's canvas (zIndex:-1, behind the route shell) — PixiRenderer rides
+  // sharedApp.renderer + sharedApp.stage (renderer-pixi.ts:391). This <main>
+  // must stay transparent or it paints var(--bg) over that canvas and hides
+  // the lanes/notes (HUD DOM still shows, on black). Same transparent-main
+  // pattern as / and /library.
   return (
-    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main className="fixed inset-0" style={{ background: "transparent" }}>
       {graphicsUnsupported ? (
         <UnsupportedDevice onLeave={() => router.push("/library")} />
       ) : (
@@ -1100,7 +1151,17 @@ function SoloPlayPage() {
           so their Dialog inerts this node and the panel stays focusable. */}
       <div ref={playSurfaceRef} className="absolute inset-0">
       <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
-      <Hud snapshot={snapshot} activeLanes={activeLanes} />
+      {/* T24 (R6): solo gets the hit-error bar (±110 ms, redrawn on hit only);
+          the approach-time preset is read ONCE at mount (settings are edited on a
+          separate route, not mid-run — a per-render localStorage read would run
+          every HUD frame). */}
+      <Hud
+        snapshot={snapshot}
+        activeLanes={activeLanes}
+        showHitErrorBar
+        approachTime={approachTimePreset.current ?? undefined}
+        keyLabels={getSetting("keybinds").lanes}
+      />
       {/* F-04: visible pause control while playing — top-left, clear of the centered readouts
           (they pad left below 584px, hud.tsx) and of the key strip (reflows below 848px) */}
       {phase === "playing" && (
@@ -1122,7 +1183,7 @@ function SoloPlayPage() {
         <div
           role="status"
           data-testid="device-toast"
-          className="absolute top-4 left-1/2 -translate-x-1/2 rounded-[6px] border px-4 py-2 text-center"
+          className="absolute bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-[6px] border px-4 py-2 text-center"
           style={{
             borderColor: "var(--line)",
             background: "var(--surface)",
@@ -1138,8 +1199,8 @@ function SoloPlayPage() {
           is excluded from "completed" so the two never share a block. */}
       {libraryError && (
         <div
-          className="absolute inset-0 flex flex-col items-center justify-center gap-4"
-          style={{ background: "var(--bg)" }}
+          className="absolute inset-0 flex flex-col items-center justify-center"
+          style={{ background: "var(--bg)", gap: "var(--layout-section-gap)" }}
           data-testid="library-error"
         >
           <p role="alert" style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
@@ -1147,8 +1208,8 @@ function SoloPlayPage() {
           </p>
           <Link
             href="/library"
-            className="rounded-[10px] border px-6 py-3 text-sm"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+            className="rounded-[10px] border text-sm"
+            style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
           >
             Back to library
           </Link>
@@ -1161,7 +1222,7 @@ function SoloPlayPage() {
           resolves against `<main>` (its nearest positioned ancestor), not this
           wrapper. */}
       {!libraryError && phase === "completed" && (
-        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={playSurfaceRef}>
+        <Dialog open labelledBy="results-title" data-testid="results-overlay" inertHost={playSurfaceRef} size="lg">
           <h2
             id="results-title"
             data-testid="results-title"
@@ -1169,15 +1230,17 @@ function SoloPlayPage() {
           >
             Run complete
           </h2>
-          <p data-testid="results-score" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
-            Score {snapshot?.score ?? 0}
-          </p>
-          <p data-testid="results-max-combo" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-            Max combo {snapshot?.maxCombo ?? 0}
-          </p>
-          <p data-testid="results-accuracy" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-            Accuracy {((snapshot?.accuracy ?? 0) * 100).toFixed(1)}%
-          </p>
+          <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-3">
+            <p data-testid="results-score" style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
+              Score {snapshot?.score ?? 0}
+            </p>
+            <p data-testid="results-max-combo" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+              Max combo {snapshot?.maxCombo ?? 0}
+            </p>
+            <p data-testid="results-accuracy" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+              Accuracy {((snapshot?.accuracy ?? 0) * 100).toFixed(1)}%
+            </p>
+          </div>
           <p data-testid="results-rank" style={{ color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: "2rem" }}>
             {rankFor(snapshot?.accuracy ?? 0)}
           </p>
@@ -1198,13 +1261,24 @@ function SoloPlayPage() {
               {runSyncError.message} (unverified personal history)
             </p>
           )}
-          <Link
-            href="/"
-            className="rounded-[10px] border px-6 py-3 text-sm"
-            style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
-          >
-            Back to library
-          </Link>
+          <div className="flex w-full gap-3">
+            <Link
+              href="/library"
+              data-testid="results-back-to-library"
+              className="db-chamfer-sm flex-1 border text-sm"
+              style={{ padding: "var(--layout-button-padding)", borderColor: "var(--you)", background: "var(--surface)", color: "var(--you)", fontFamily: "var(--font-mono)", textAlign: "center" }}
+            >
+              Back to library
+            </Link>
+            <Link
+              href="/"
+              data-testid="results-main-menu"
+              className="db-chamfer-sm flex-1 border text-sm"
+              style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--bg)", color: "var(--text-dim)", fontFamily: "var(--font-mono)", textAlign: "center" }}
+            >
+              Main menu
+            </Link>
+          </div>
         </Dialog>
       )}
       {!libraryError && phase === "context-lost" && (
@@ -1223,8 +1297,9 @@ function SoloPlayPage() {
           <button
             type="button"
             onClick={resumeGame}
-            className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
+            className="cursor-pointer rounded-[6px] border text-lg"
             style={{
+              padding: "var(--layout-button-padding)",
               borderColor: "var(--line)",
               background: "var(--surface)",
               color: "var(--text)",
@@ -1277,20 +1352,59 @@ function SoloPlayPage() {
               >
                 {phase === "recovering" ? "Recovering" : "Paused"}
               </h2>
-              <button
-                type="button"
-                onClick={resumeGame}
-                data-testid={phase === "recovering" ? "recovering-resume-button" : undefined}
-                className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
+              <div
                 style={{
-                  borderColor: "var(--line)",
-                  background: "var(--surface)",
-                  color: "var(--text)",
-                  fontFamily: "var(--font-mono)",
+                  display: "flex",
+                  gap: "var(--layout-control-gap)",
+                  justifyContent: "center",
+                  flexWrap: "wrap",
+                  marginTop: "var(--layout-section-gap)",
                 }}
               >
-                {phase === "recovering" ? "Recovering — click to resume" : "Paused — click to resume"}
-              </button>
+                <button
+                  type="button"
+                  onClick={resumeGame}
+                  data-testid={phase === "recovering" ? "recovering-resume-button" : undefined}
+                  className="cursor-pointer rounded-[6px] border text-lg"
+                  style={{
+                    padding: "var(--layout-button-padding)",
+                    borderColor: "var(--line)",
+                    background: "var(--surface)",
+                    color: "var(--text)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  {phase === "recovering" ? "Recovering — click to resume" : "Paused — click to resume"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void router.push("/settings")}
+                  className="cursor-pointer rounded-[6px] border text-lg"
+                  style={{
+                    padding: "var(--layout-button-padding)",
+                    borderColor: "var(--line)",
+                    background: "var(--surface)",
+                    color: "var(--text)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  ⚙ Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void router.push("/")}
+                  className="cursor-pointer rounded-[6px] border text-lg"
+                  style={{
+                    padding: "var(--layout-button-padding)",
+                    borderColor: "var(--line)",
+                    background: "var(--surface)",
+                    color: "var(--text)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  Exit to arena
+                </button>
+              </div>
             </>
           )}
           {startError && (
@@ -1309,8 +1423,9 @@ function SoloPlayPage() {
             <button
               type="button"
               onClick={() => void startGame()}
-              className="cursor-pointer rounded-[6px] border px-6 py-3 text-lg"
+              className="cursor-pointer rounded-[6px] border text-lg"
               style={{
+                padding: "var(--layout-button-padding)",
                 borderColor: "var(--line)",
                 background: "var(--surface)",
                 color: "var(--text)",
@@ -1394,6 +1509,11 @@ function RoomPlayPage({ code }: { code: string }) {
   const [fatal, setFatal] = useState<ErrorCode | null>(null);
   const [graphicsUnsupported, setGraphicsUnsupported] = useState(false); // W5 T8: probe said WebGL unusable
   const [preloadPct, setPreloadPct] = useState(0); // T11: real preload progress
+  // Item 6 — the duel path's key-beam illumination state (mirrors the solo
+  // page's `activeLanes` + `setActiveLanes` + `rendererRef` pattern). The
+  // renderer's `setActiveLanes` lights the lane in the "own" pane; the
+  // "opp" pane is driven by the server's `opp_judge`/`opp_miss` flashes.
+  const [activeLanes, setActiveLanes] = useState<number[]>([]);
 
   // W5 T15 — the results overlays. The `round_result` frame opens the round
   // overlay; the `match_result` frame replaces it on the terminal phase. A
@@ -1920,24 +2040,47 @@ function RoomPlayPage({ code }: { code: string }) {
         if (pending.length === 0) return;
         conn.enqueueEvents(pending.splice(0, pending.length));
       }, BATCH_INTERVAL_MS);
+      const laneKeyMap = lanesToKeyMap(getSetting("keybinds").lanes);
       const onKey = createKeyHandler({
         inputChartTime: (ts) => clock.chartTimeAt(asPerfMs(ts)),
-        lanes: lanesToKeyMap(getSetting("keybinds").lanes),
+        lanes: laneKeyMap,
         engine: { isFrozen: () => engine.isFrozen(), judge: (lane, time) => engine.judge(lane, time) },
-        onAccepted: () => {},
+        onAccepted: (lane) => {
+          // Item 6 — the duel path mirrors solo's key-beam illumination.
+          setActiveLanes((cur) => {
+            const next = cur.includes(lane) ? cur : [...cur, lane];
+            (renderer as PixiRenderer | null)?.setActiveLanes(next);
+            return next;
+          });
+        },
       });
       // Hold TAILS resolve on keyup (the engine's release path); without it a hold's tail can
       // never be judged and the DO would sweep it as a Miss.
       const onRelease = createReleaseHandler({
         inputChartTime: (ts) => clock.chartTimeAt(asPerfMs(ts)),
-        lanes: lanesToKeyMap(getSetting("keybinds").lanes),
+        lanes: laneKeyMap,
         engine: { isFrozen: () => engine.isFrozen(), release: (lane, time) => engine.release(lane, time) },
       });
+      const onKeyUpDuel = (e: KeyboardEvent): void => {
+        onRelease(e);
+        const pressedKey = e.key.toLowerCase();
+        const lane = (Object.entries(laneKeyMap) as [string, number][]).find(
+          ([k, l]) => k === pressedKey,
+        )?.[1];
+        if (lane !== undefined) {
+          setActiveLanes((cur) => {
+            if (!cur.includes(lane)) return cur;
+            const next = cur.filter((l) => l !== lane);
+            (renderer as PixiRenderer | null)?.setActiveLanes(next);
+            return next;
+          });
+        }
+      };
       window.addEventListener("keydown", onKey);
-      window.addEventListener("keyup", onRelease);
+      window.addEventListener("keyup", onKeyUpDuel);
       removeKey = () => {
         window.removeEventListener("keydown", onKey);
-        window.removeEventListener("keyup", onRelease);
+        window.removeEventListener("keyup", onKeyUpDuel);
       };
       const frame = (rafMs: number): void => {
         if (cancelled) return;
@@ -2028,8 +2171,12 @@ function RoomPlayPage({ code }: { code: string }) {
   const ownRule = room.getBackgroundRule();
   const router = useRouter();
 
+  // Task 7 shared-app mode: the duel playfield renders into the global
+  // ambient stage's canvas (zIndex:-1) — same as the solo path. An opaque
+  // var(--bg) <main> (or the .db-bg base wash) would paint over it and
+  // hide the lanes/notes; the CSS field layers stay see-through.
   return (
-    <main className="fixed inset-0" style={{ background: "var(--bg)" }}>
+    <main className="fixed inset-0" style={{ background: "transparent" }}>
       {/* W5 T16 (D42) — the in-match field. NOT the living menù field: the
           gameplay background is a separate, quieter layer (§3.3). Each pane
           renders from the SENDER's OWN rule (P1-2) — the sender's rule is
@@ -2084,25 +2231,25 @@ function RoomPlayPage({ code }: { code: string }) {
       {/* §6.2 two-pane HUD: opponent left (magenta `--opp`), you right (`--you`). Every number
           is the DO's ACKED value from `state` — never the local engine's. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-4">
-        <div data-testid="opp-hud" className="flex flex-col" style={{ color: "var(--opp)", fontFamily: "var(--font-mono)" }}>
-          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+        <div data-testid="opp-hud" className="flex min-w-0 max-w-[45%] flex-col" style={{ color: "var(--opp)", fontFamily: "var(--font-mono)" }}>
+          <span className="truncate text-xs" style={{ color: "var(--text-dim)" }}>
             {opp?.displayName ?? "opponent"}
           </span>
           <span data-testid="opp-score" className="text-2xl">
             {opp?.score ?? 0}
           </span>
-          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+          <span className="truncate text-xs" style={{ color: "var(--text-dim)" }}>
             {((opp?.accuracy ?? 0) * 100).toFixed(2)}% · combo {opp?.combo ?? 0}
           </span>
         </div>
-        <div data-testid="own-hud" className="flex flex-col items-end" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
-          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+        <div data-testid="own-hud" className="flex min-w-0 max-w-[45%] flex-col items-end" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
+          <span className="truncate text-xs" style={{ color: "var(--text-dim)" }}>
             {own?.displayName ?? "you"}
           </span>
           <span data-testid="own-score" className="text-2xl">
             {own?.score ?? 0}
           </span>
-          <span className="text-xs" style={{ color: "var(--text-dim)" }}>
+          <span className="truncate text-xs" style={{ color: "var(--text-dim)" }}>
             {((own?.accuracy ?? 0) * 100).toFixed(2)}% · combo {own?.combo ?? 0}
           </span>
         </div>
@@ -2165,8 +2312,8 @@ function RoomPlayPage({ code }: { code: string }) {
               type="button"
               data-testid="room-enable-audio"
               onClick={() => void onEnableAudio()}
-              className="cursor-pointer rounded-[10px] border px-6 py-3 text-base"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
+              className="cursor-pointer rounded-[10px] border text-base"
+              style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", fontFamily: "var(--font-mono)" }}
             >
               Enable audio to play
             </button>
@@ -2193,7 +2340,7 @@ function RoomPlayPage({ code }: { code: string }) {
           hidden during a live round. The 20 s is the FORFEIT, not a pause —
           misses still accrue; the banner is a UI hint, never a contract. */}
         {returnBanner && room.phase === "PLAYING" && (
-          <div data-testid="visibility-return-banner" className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-center" role="status">
+          <div data-testid="visibility-return-banner" className="absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 pointer-events-none flex items-center justify-center px-4" role="status">
             <div className="rounded-[10px] border px-6 py-4 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)", fontFamily: "var(--font-mono)" }}>
               <p className="text-base" style={{ color: "var(--text)" }}>Tab hidden — the round keeps running</p>
               <p className="mt-1 text-xs" style={{ color: "var(--text-dim)" }}>Return within 20 s or the round is forfeited</p>

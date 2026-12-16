@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_BATCH_EVENTS } from "./constants.js";
+import { SKILLS, type SkillId } from "./skills.js";
 import { canonicalSelectionSchema, pickSelectionInputSchema, type Selection } from "./multiplayer/selection.js";
 
 export type { Selection };
@@ -180,6 +181,8 @@ const snapshotSchema = z.strictObject({
       maxCombo: z.number(),
       accuracy: z.number(),
       weightsSum: z.number(),
+      // W7 I2 — the live D64 energy (0–100) for the skill dock.
+      energy: z.number(),
     }),
   ),
   deadlineMs: z.number().nullable(),
@@ -278,6 +281,20 @@ const pingSchema = z.strictObject({
   t: z.number(),
 });
 
+// W7 T18 — cast frame: client requests a skill cast into a loadout slot.
+// `skillId` is a registry key (the SKILLS registry is the single source of the
+// enum — never hand-typed strings); the DO resolves cost/cooldown from it.
+// `seq` is the client's per-socket monotonically-increasing cast sequence;
+// the DO uses it for replay idempotency (a re-sent seq is a no-op).
+// Exported: the worker's cast handler (room-do.ts handleCast) parses with it
+// directly for cast-specific narrowing + the `bad_batch` rejection frame.
+export const castSchema = z.strictObject({
+  type: z.literal("cast"),
+  skillId: z.enum(Object.keys(SKILLS) as [SkillId, ...SkillId[]]),
+  loadoutSlot: z.enum(["p1", "p2"]),
+  seq: z.number(),
+});
+
 export const clientMessageSchema = z.discriminatedUnion("type", [
   joinSchema,
   setSettingsSchema,
@@ -322,6 +339,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   requestUploadIntentSchema,
   requestDownloadUrlSchema,
   pingSchema,
+  castSchema,
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -486,6 +504,64 @@ const audioVerifyErrorSchema = z.strictObject({
   message: z.string(),
 });
 
+// ---------------------------------------------------------------------------
+// W7 T18 — skill-cast lifecycle frames (server -> client).
+// The six D18 cast-rejection reasons, fixed order
+// wrong_phase > cooldown > insufficient_energy > immune > overlap > unsupported_in_v1.
+// ---------------------------------------------------------------------------
+const CAST_REJECTION_CODES = [
+  "wrong_phase",
+  "cooldown",
+  "insufficient_energy",
+  "immune",
+  "overlap",
+  "unsupported_in_v1",
+] as const;
+export type CastRejectionCode = (typeof CAST_REJECTION_CODES)[number];
+
+// `fx_start`: a cast resolved successfully; broadcast to all recipients.
+// Carries `skillId` (M5): even the visual layer must know which effect to render.
+const fxStartSchema = z.strictObject({
+  type: z.literal("fx_start"),
+  loadoutSlot: slotSchema,
+  seq: z.number(),
+  skillId: z.string(),
+  playerId: z.string(),
+});
+
+// `fx_telegraph`: 1000 ms tell window before the effect lands on the target.
+const fxTelegraphSchema = z.strictObject({
+  type: z.literal("fx_telegraph"),
+  loadoutSlot: slotSchema,
+  seq: z.number(),
+  skillId: z.string(),
+  targetSlot: slotSchema,
+});
+
+// `fx_blocked`: the target's Shield consumed the incoming cast. `fx_blocked` is
+// a SUCCESS for the attacker (still costs energy); it is NOT `fx_start`.
+const fxBlockedSchema = z.strictObject({
+  type: z.literal("fx_blocked"),
+  loadoutSlot: slotSchema,
+  seq: z.number(),
+});
+
+// `fx_rejected`: the cast was refused before any cost; carries the rejection
+// code in fixed precedence. A rejected cast spends nothing.
+const fxRejectedSchema = z.strictObject({
+  type: z.literal("fx_rejected"),
+  loadoutSlot: slotSchema,
+  seq: z.number(),
+  code: z.enum(CAST_REJECTION_CODES),
+});
+
+// `fx_end`: the effect window closed (immunity expires ~4 s after cleanse).
+const fxEndSchema = z.strictObject({
+  type: z.literal("fx_end"),
+  loadoutSlot: slotSchema,
+  seq: z.number(),
+});
+
 export { roundResultPlayerSchema, snapshotSchema, stateSelfSchema, restoreSchema, roundResultSchema };
 
 export const serverMessageSchema = z.discriminatedUnion("type", [
@@ -502,6 +578,11 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   downloadUrlSchema,
   audioUrlErrorSchema,
   audioVerifyErrorSchema,
+  fxStartSchema,
+  fxTelegraphSchema,
+  fxBlockedSchema,
+  fxRejectedSchema,
+  fxEndSchema,
   pongSchema,
   errorSchema,
 ]);

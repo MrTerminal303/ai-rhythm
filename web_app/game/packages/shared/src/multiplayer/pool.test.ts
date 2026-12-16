@@ -1,9 +1,24 @@
 import { expect, it } from "vitest";
 import { POOL, poolSlot, targetList, totalTargets } from "./pool.js";
-import { TAIL_WINDOW_MS, JUDGE_WINDOWS } from "../constants.js";
+import { TAIL_WINDOW_MS, JUDGE_WINDOWS, MIN_POOL_SONGS } from "../constants.js";
 
-it("pool has exactly the two bundled slots", () => {
-  expect(POOL.map((s) => s.id)).toEqual(["short", "taps"]);
+it("the bundled pool meets the floor: POOL.length >= MIN_POOL_SONGS (6)", () => {
+  expect(MIN_POOL_SONGS).toBe(6);
+  expect(POOL.length).toBeGreaterThanOrEqual(MIN_POOL_SONGS);
+  // The 6-slot pool: the original 2 + the 4 W1 T7 CC0 pool songs.
+  expect(POOL.map((s) => s.id)).toEqual([
+    "short",
+    "taps",
+    "pool-ascend",
+    "pool-starting-over",
+    "pool-lost-utopia",
+    "pool-extended",
+  ]);
+});
+
+it("every pool song key is unique (POOL_BY_SONGKEY integrity)", () => {
+  const keys = POOL.map((s) => s.songKey);
+  expect(new Set(keys).size).toBe(keys.length);
 });
 
 it("short carries a real hold: one head and one tail 1000 ms apart", () => {

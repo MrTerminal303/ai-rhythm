@@ -13,9 +13,25 @@ import { candidateFromParsed, parseOsu } from "./osu-import.js";
 // packages/beatmap-formats/src — `../../..` is the game/ root; apps/web lives under it.
 const APPS_WEB = path.join(fileURLToPath(new URL("../../..", import.meta.url)), "apps/web");
 
-const SLOTS: { id: "short" | "taps"; file: string; songKey: string; audioName: string; kind: "osu" | "json" }[] = [
+// The 6-slot pool (W1 T8): the original 2 + the 4 T7 flux-v1 CC0 pool songs.
+// The id union is emitted verbatim into GeneratedSlot.id in pool.generated.ts
+// (the DO's `poolSlot`/`findPoolSlot` read it data-driven, no per-slot `if`).
+type SlotId = "short" | "taps" | "pool-ascend" | "pool-starting-over" | "pool-lost-utopia" | "pool-extended";
+// Emitted verbatim into GeneratedSlot.id in pool.generated.ts (the DO's
+// `poolSlot`/`findPoolSlot` read it data-driven, no per-slot `if`).
+const SLOT_ID_UNION = `id: "short" | "taps" | "pool-ascend" | "pool-starting-over" | "pool-lost-utopia" | "pool-extended"`;
+
+const SLOTS: { id: SlotId; file: string; songKey: string; audioName: string; kind: "osu" | "json" }[] = [
   { id: "short", file: path.join(APPS_WEB, "public/songs/short.osu"), songKey: "file:w4-short", audioName: "short", kind: "osu" },
   { id: "taps", file: path.join(APPS_WEB, "fixtures/w1-chart.json"), songKey: "file:w1-fixture", audioName: "medium", kind: "json" },
+  // W1 T7: the 4 flux-v1 pool charts (CC0 Opus webm, apps/web/public/songs/).
+  // Operator ask (2026-11-24): commit as osu!mania .osu (importable via /import +
+  // playable in external osu!mania), not the flux-v1 JSON. The .osu files are
+  // derived from the same canonical JSON fixtures via exportOsu (scripts/export-pool-osu.test.ts).
+  { id: "pool-ascend", file: path.join(APPS_WEB, "public/songs/pool-ascend.osu"), songKey: "file:w1-pool-ascend", audioName: "pool-ascend", kind: "osu" },
+  { id: "pool-starting-over", file: path.join(APPS_WEB, "public/songs/pool-starting-over.osu"), songKey: "file:w1-pool-starting-over", audioName: "pool-starting-over", kind: "osu" },
+  { id: "pool-lost-utopia", file: path.join(APPS_WEB, "public/songs/pool-lost-utopia.osu"), songKey: "file:w1-pool-lost-utopia", audioName: "pool-lost-utopia", kind: "osu" },
+  { id: "pool-extended", file: path.join(APPS_WEB, "public/songs/pool-extended.osu"), songKey: "file:w1-pool-extended", audioName: "pool-extended", kind: "osu" },
 ];
 
 export async function generatePoolSource(): Promise<string> {
@@ -24,7 +40,7 @@ export async function generatePoolSource(): Promise<string> {
     `// \`contentHash\` is a drift GUARD: the DO and the client each recompute it at round start`,
     `// (§5.4b), so a wrong value here fails a test rather than being trusted.`,
     `import type { Beatmap } from "../beatmap.js";`,
-    `export interface GeneratedSlot { id: "short" | "taps"; songKey: string; audioName: string; contentHash: string; chart: Beatmap }`,
+    `export interface GeneratedSlot { ${SLOT_ID_UNION}; songKey: string; audioName: string; contentHash: string; chart: Beatmap }`,
     `export const SLOTS: readonly GeneratedSlot[] = [`,
   ];
 

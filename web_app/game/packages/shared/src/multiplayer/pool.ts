@@ -16,7 +16,13 @@ import { TAIL_WINDOW_MS, JUDGE_WINDOWS } from "../constants.js";
 import { SLOTS } from "./pool.generated.js";
 import { canonicalJson, hashBeatmap } from "../canonical.js";
 
-export type PoolId = "short" | "taps";
+export type PoolId =
+  | "short"
+  | "taps"
+  | "pool-ascend"
+  | "pool-starting-over"
+  | "pool-lost-utopia"
+  | "pool-extended";
 
 // W5 F3 fix — the REAL sha256 pipeline for the audio hash. The beatmap hash
 // is the manifest's `contentHash` (the generator's sha256-of-canonical-chart,

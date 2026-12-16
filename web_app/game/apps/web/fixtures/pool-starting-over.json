@@ -1,0 +1,5934 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Generated chart",
+    "artist": "flux-v1",
+    "creator": "flux-v1",
+    "difficulty": "auto",
+    "tags": [
+      "flux-v1"
+    ],
+    "previewMs": 0
+  },
+  "song": {
+    "songKey": "file:970964dce0e0bc38f53b71c5aab71596646ca94e6cbbbc2d300c51657f3ebe9f",
+    "durationMs": 289404,
+    "audioOffsetMs": 0
+  },
+  "timing": [
+    {
+      "t": 0,
+      "bpm": 62,
+      "meter": 4
+    }
+  ],
+  "keys": 4,
+  "notes": [
+    {
+      "id": 0,
+      "t": 0,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 1,
+      "t": 484,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 2,
+      "t": 968,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 3,
+      "t": 1452,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 4,
+      "t": 1935,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 5,
+      "t": 2419,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 6,
+      "t": 2661,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 7,
+      "t": 2903,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 8,
+      "t": 3387,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 9,
+      "t": 3629,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 10,
+      "t": 3871,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 11,
+      "t": 4355,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 12,
+      "t": 4597,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 13,
+      "t": 4839,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 14,
+      "t": 5323,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 15,
+      "t": 5565,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 16,
+      "t": 5806,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 17,
+      "t": 6290,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 18,
+      "t": 6774,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 19,
+      "t": 7258,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 20,
+      "t": 7742,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 21,
+      "t": 7984,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 22,
+      "t": 8226,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 23,
+      "t": 8710,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 24,
+      "t": 8952,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 25,
+      "t": 9194,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 26,
+      "t": 9677,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 27,
+      "t": 9919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 28,
+      "t": 10161,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 29,
+      "t": 10645,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 30,
+      "t": 10887,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 31,
+      "t": 11129,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 32,
+      "t": 11613,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 33,
+      "t": 11855,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 34,
+      "t": 12097,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 35,
+      "t": 12581,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 36,
+      "t": 12823,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 37,
+      "t": 13065,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 38,
+      "t": 13548,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 39,
+      "t": 13790,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 40,
+      "t": 14032,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 41,
+      "t": 14516,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 42,
+      "t": 14758,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 43,
+      "t": 15000,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 44,
+      "t": 15484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 45,
+      "t": 15726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 46,
+      "t": 16210,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 47,
+      "t": 16452,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 48,
+      "t": 16694,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 49,
+      "t": 17177,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 50,
+      "t": 17419,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 51,
+      "t": 17661,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 52,
+      "t": 18145,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 53,
+      "t": 18387,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 54,
+      "t": 19113,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 55,
+      "t": 19355,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 56,
+      "t": 19355,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 57,
+      "t": 20081,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 58,
+      "t": 20323,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 59,
+      "t": 20565,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 60,
+      "t": 21048,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 61,
+      "t": 21290,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 62,
+      "t": 21532,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 63,
+      "t": 22016,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 64,
+      "t": 22258,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 65,
+      "t": 22500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 66,
+      "t": 22984,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 67,
+      "t": 23226,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 68,
+      "t": 23468,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 69,
+      "t": 23710,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 70,
+      "t": 24194,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 71,
+      "t": 24677,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 72,
+      "t": 25161,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 73,
+      "t": 25645,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 74,
+      "t": 26129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 75,
+      "t": 26129,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 76,
+      "t": 26613,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 77,
+      "t": 27097,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 78,
+      "t": 27339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 79,
+      "t": 27581,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 80,
+      "t": 28065,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 81,
+      "t": 28548,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 82,
+      "t": 28548,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 83,
+      "t": 29032,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 84,
+      "t": 29516,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 85,
+      "t": 30000,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 86,
+      "t": 30242,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 87,
+      "t": 30484,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 88,
+      "t": 30968,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 89,
+      "t": 31452,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 90,
+      "t": 31452,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 91,
+      "t": 31694,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 92,
+      "t": 32419,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 93,
+      "t": 32661,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 94,
+      "t": 33145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 95,
+      "t": 33145,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 96,
+      "t": 33629,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 97,
+      "t": 33871,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 98,
+      "t": 34355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 99,
+      "t": 35081,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 100,
+      "t": 35323,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 101,
+      "t": 35565,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 102,
+      "t": 35806,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 103,
+      "t": 36290,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 104,
+      "t": 36532,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 105,
+      "t": 36774,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 106,
+      "t": 37258,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 107,
+      "t": 37500,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 108,
+      "t": 37984,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 109,
+      "t": 38226,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 110,
+      "t": 38468,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 111,
+      "t": 38710,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 112,
+      "t": 39194,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 113,
+      "t": 39435,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 114,
+      "t": 39677,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 115,
+      "t": 40161,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 116,
+      "t": 40403,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 117,
+      "t": 40645,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 118,
+      "t": 41129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 119,
+      "t": 41371,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 120,
+      "t": 41613,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 121,
+      "t": 41855,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 122,
+      "t": 42339,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 123,
+      "t": 42581,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 124,
+      "t": 42823,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 125,
+      "t": 43306,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 126,
+      "t": 43548,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 127,
+      "t": 44032,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 128,
+      "t": 44516,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 129,
+      "t": 44758,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 130,
+      "t": 45242,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 131,
+      "t": 45484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 132,
+      "t": 45726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 133,
+      "t": 45968,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 134,
+      "t": 46452,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 135,
+      "t": 46935,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 136,
+      "t": 47177,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 137,
+      "t": 47661,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 138,
+      "t": 47903,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 139,
+      "t": 48387,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 140,
+      "t": 48629,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 141,
+      "t": 49113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 142,
+      "t": 49355,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 143,
+      "t": 49839,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 144,
+      "t": 50081,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 145,
+      "t": 50323,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 146,
+      "t": 50806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 147,
+      "t": 51048,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 148,
+      "t": 51290,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 149,
+      "t": 51532,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 150,
+      "t": 52258,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 151,
+      "t": 52500,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 152,
+      "t": 52742,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 153,
+      "t": 52984,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 154,
+      "t": 53468,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 155,
+      "t": 53710,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 156,
+      "t": 53952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 157,
+      "t": 54435,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 158,
+      "t": 54677,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 159,
+      "t": 54919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 160,
+      "t": 55161,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 161,
+      "t": 55645,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 162,
+      "t": 55887,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 163,
+      "t": 56371,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 164,
+      "t": 56613,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 165,
+      "t": 56855,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 166,
+      "t": 57339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 167,
+      "t": 57823,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 168,
+      "t": 58306,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 169,
+      "t": 58306,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 170,
+      "t": 58548,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 171,
+      "t": 59032,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 172,
+      "t": 59516,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 173,
+      "t": 59758,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 174,
+      "t": 60000,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 175,
+      "t": 60726,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 176,
+      "t": 60968,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 177,
+      "t": 61452,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 178,
+      "t": 62177,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 179,
+      "t": 62177,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 180,
+      "t": 62419,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 181,
+      "t": 62903,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 182,
+      "t": 63387,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 183,
+      "t": 63629,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 184,
+      "t": 64113,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 185,
+      "t": 64597,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 186,
+      "t": 64839,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 187,
+      "t": 65081,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 188,
+      "t": 65565,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 189,
+      "t": 66048,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 190,
+      "t": 66290,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 191,
+      "t": 66532,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 192,
+      "t": 67016,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 193,
+      "t": 67258,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 194,
+      "t": 67742,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 195,
+      "t": 67984,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 196,
+      "t": 68710,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 197,
+      "t": 68952,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 198,
+      "t": 68952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 199,
+      "t": 69194,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 200,
+      "t": 69919,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 201,
+      "t": 70161,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 202,
+      "t": 70403,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 203,
+      "t": 70887,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 204,
+      "t": 71129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 205,
+      "t": 71371,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 206,
+      "t": 71855,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 207,
+      "t": 72339,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 208,
+      "t": 72581,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 209,
+      "t": 72823,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 210,
+      "t": 73306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 211,
+      "t": 73548,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 212,
+      "t": 73790,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 213,
+      "t": 74274,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 214,
+      "t": 74516,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 215,
+      "t": 74758,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 216,
+      "t": 75242,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 217,
+      "t": 75484,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 218,
+      "t": 75726,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 219,
+      "t": 76210,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 220,
+      "t": 76452,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 221,
+      "t": 76694,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 222,
+      "t": 77177,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 223,
+      "t": 77419,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 224,
+      "t": 77661,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 225,
+      "t": 78145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 226,
+      "t": 78387,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 227,
+      "t": 78629,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 228,
+      "t": 79113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 229,
+      "t": 79355,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 230,
+      "t": 79597,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 231,
+      "t": 80081,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 232,
+      "t": 80565,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 233,
+      "t": 80806,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 234,
+      "t": 81048,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 235,
+      "t": 81532,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 236,
+      "t": 81774,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 237,
+      "t": 82016,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 238,
+      "t": 82500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 239,
+      "t": 82742,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 240,
+      "t": 82984,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 241,
+      "t": 83468,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 242,
+      "t": 83952,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 243,
+      "t": 84435,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 244,
+      "t": 84435,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 245,
+      "t": 84919,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 246,
+      "t": 85403,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 247,
+      "t": 85645,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 248,
+      "t": 85887,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 249,
+      "t": 86371,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 250,
+      "t": 86613,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 251,
+      "t": 86855,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 252,
+      "t": 87339,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 253,
+      "t": 87581,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 254,
+      "t": 87823,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 255,
+      "t": 88306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 256,
+      "t": 88548,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 257,
+      "t": 88790,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 258,
+      "t": 89274,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 259,
+      "t": 89516,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 260,
+      "t": 89758,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 261,
+      "t": 90242,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 262,
+      "t": 90484,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 263,
+      "t": 90726,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 264,
+      "t": 91210,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 265,
+      "t": 91452,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 266,
+      "t": 91694,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 267,
+      "t": 92177,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 268,
+      "t": 92419,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 269,
+      "t": 92661,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 270,
+      "t": 93145,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 271,
+      "t": 93387,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 272,
+      "t": 93629,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 273,
+      "t": 94113,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 274,
+      "t": 94355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 275,
+      "t": 94597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 276,
+      "t": 95081,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 277,
+      "t": 95323,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 278,
+      "t": 95565,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 279,
+      "t": 96048,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 280,
+      "t": 96290,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 281,
+      "t": 96532,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 282,
+      "t": 97016,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 283,
+      "t": 97258,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 284,
+      "t": 97500,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 285,
+      "t": 97984,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 286,
+      "t": 98226,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 287,
+      "t": 98468,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 288,
+      "t": 98952,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 289,
+      "t": 99194,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 290,
+      "t": 99435,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 291,
+      "t": 99919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 292,
+      "t": 100403,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 293,
+      "t": 100645,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 294,
+      "t": 100887,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 295,
+      "t": 101371,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 296,
+      "t": 101613,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 297,
+      "t": 101855,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 298,
+      "t": 102339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 299,
+      "t": 102581,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 300,
+      "t": 102823,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 301,
+      "t": 103065,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 302,
+      "t": 103790,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 303,
+      "t": 104274,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 304,
+      "t": 104758,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 305,
+      "t": 105000,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 306,
+      "t": 105242,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 307,
+      "t": 105726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 308,
+      "t": 105968,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 309,
+      "t": 106210,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 310,
+      "t": 106694,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 311,
+      "t": 106935,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 312,
+      "t": 107177,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 313,
+      "t": 107661,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 314,
+      "t": 107903,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 315,
+      "t": 108145,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 316,
+      "t": 108629,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 317,
+      "t": 108871,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 318,
+      "t": 109355,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 319,
+      "t": 109597,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 320,
+      "t": 109839,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 321,
+      "t": 110081,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 322,
+      "t": 110565,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 323,
+      "t": 110806,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 324,
+      "t": 111048,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 325,
+      "t": 111532,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 326,
+      "t": 111774,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 327,
+      "t": 112016,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 328,
+      "t": 112500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 329,
+      "t": 112742,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 330,
+      "t": 112984,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 331,
+      "t": 113468,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 332,
+      "t": 113710,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 333,
+      "t": 113952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 334,
+      "t": 114435,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 335,
+      "t": 114677,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 336,
+      "t": 114919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 337,
+      "t": 115403,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 338,
+      "t": 115645,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 339,
+      "t": 115887,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 340,
+      "t": 116371,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 341,
+      "t": 116613,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 342,
+      "t": 116855,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 343,
+      "t": 117339,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 344,
+      "t": 117823,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 345,
+      "t": 118065,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 346,
+      "t": 118306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 347,
+      "t": 118548,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 348,
+      "t": 119032,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 349,
+      "t": 119274,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 350,
+      "t": 119516,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 351,
+      "t": 119758,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 352,
+      "t": 120242,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 353,
+      "t": 120484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 354,
+      "t": 120726,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 355,
+      "t": 121210,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 356,
+      "t": 121452,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 357,
+      "t": 121694,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 358,
+      "t": 122177,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 359,
+      "t": 122419,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 360,
+      "t": 122661,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 361,
+      "t": 123145,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 362,
+      "t": 123387,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 363,
+      "t": 123629,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 364,
+      "t": 124113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 365,
+      "t": 124355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 366,
+      "t": 124597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 367,
+      "t": 125081,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 368,
+      "t": 125323,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 369,
+      "t": 125565,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 370,
+      "t": 126048,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 371,
+      "t": 126290,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 372,
+      "t": 126532,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 373,
+      "t": 127016,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 374,
+      "t": 127500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 375,
+      "t": 127742,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 376,
+      "t": 127984,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 377,
+      "t": 128468,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 378,
+      "t": 128952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 379,
+      "t": 129194,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 380,
+      "t": 129435,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 381,
+      "t": 129919,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 382,
+      "t": 130161,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 383,
+      "t": 130403,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 384,
+      "t": 130887,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 385,
+      "t": 131129,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 386,
+      "t": 131371,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 387,
+      "t": 131855,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 388,
+      "t": 132097,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 389,
+      "t": 132339,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 390,
+      "t": 132823,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 391,
+      "t": 133306,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 392,
+      "t": 133548,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 393,
+      "t": 133790,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 394,
+      "t": 134274,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 395,
+      "t": 134516,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 396,
+      "t": 134758,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 397,
+      "t": 135242,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 398,
+      "t": 135484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 399,
+      "t": 135726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 400,
+      "t": 136210,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 401,
+      "t": 136694,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 402,
+      "t": 136935,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 403,
+      "t": 137177,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 404,
+      "t": 137661,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 405,
+      "t": 137903,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 406,
+      "t": 138145,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 407,
+      "t": 138629,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 408,
+      "t": 138871,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 409,
+      "t": 139113,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 410,
+      "t": 139597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 411,
+      "t": 140081,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 412,
+      "t": 140323,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 413,
+      "t": 140565,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 414,
+      "t": 140806,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 415,
+      "t": 141290,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 416,
+      "t": 141774,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 417,
+      "t": 141774,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 418,
+      "t": 142016,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 419,
+      "t": 142984,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 420,
+      "t": 143226,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 421,
+      "t": 143226,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 422,
+      "t": 143952,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 423,
+      "t": 144194,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 424,
+      "t": 144677,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 425,
+      "t": 144677,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 426,
+      "t": 145645,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 427,
+      "t": 145645,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 428,
+      "t": 146129,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 429,
+      "t": 146613,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 430,
+      "t": 147097,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 431,
+      "t": 147339,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 432,
+      "t": 147581,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 433,
+      "t": 148065,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 434,
+      "t": 148306,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 435,
+      "t": 148790,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 436,
+      "t": 149032,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 437,
+      "t": 149274,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 438,
+      "t": 149758,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 439,
+      "t": 150000,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 440,
+      "t": 150242,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 441,
+      "t": 150726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 442,
+      "t": 150968,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 443,
+      "t": 151210,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 444,
+      "t": 151694,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 445,
+      "t": 151935,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 446,
+      "t": 152177,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 447,
+      "t": 152661,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 448,
+      "t": 152903,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 449,
+      "t": 153145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 450,
+      "t": 153629,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 451,
+      "t": 153871,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 452,
+      "t": 154113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 453,
+      "t": 154597,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 454,
+      "t": 154839,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 455,
+      "t": 155081,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 456,
+      "t": 155565,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 457,
+      "t": 155806,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 458,
+      "t": 156048,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 459,
+      "t": 156532,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 460,
+      "t": 157016,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 461,
+      "t": 157258,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 462,
+      "t": 157500,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 463,
+      "t": 157984,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 464,
+      "t": 158226,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 465,
+      "t": 158710,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 466,
+      "t": 158952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 467,
+      "t": 159194,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 468,
+      "t": 159677,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 469,
+      "t": 159919,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 470,
+      "t": 160161,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 471,
+      "t": 160645,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 472,
+      "t": 160887,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 473,
+      "t": 161129,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 474,
+      "t": 161371,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 475,
+      "t": 161855,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 476,
+      "t": 162097,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 477,
+      "t": 162339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 478,
+      "t": 162823,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 479,
+      "t": 163065,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 480,
+      "t": 163306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 481,
+      "t": 163790,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 482,
+      "t": 164032,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 483,
+      "t": 164274,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 484,
+      "t": 164758,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 485,
+      "t": 165000,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 486,
+      "t": 165242,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 487,
+      "t": 165726,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 488,
+      "t": 165968,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 489,
+      "t": 166210,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 490,
+      "t": 166694,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 491,
+      "t": 166935,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 492,
+      "t": 167177,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 493,
+      "t": 167661,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 494,
+      "t": 167903,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 495,
+      "t": 168387,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 496,
+      "t": 168629,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 497,
+      "t": 168871,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 498,
+      "t": 169113,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 499,
+      "t": 169597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 500,
+      "t": 169839,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 501,
+      "t": 170323,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 502,
+      "t": 170565,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 503,
+      "t": 170806,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 504,
+      "t": 171048,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 505,
+      "t": 172016,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 506,
+      "t": 172016,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 507,
+      "t": 172258,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 508,
+      "t": 172500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 509,
+      "t": 173226,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 510,
+      "t": 173468,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 511,
+      "t": 173710,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 512,
+      "t": 174435,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 513,
+      "t": 174435,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 514,
+      "t": 174919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 515,
+      "t": 175403,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 516,
+      "t": 175645,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 517,
+      "t": 175887,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 518,
+      "t": 176371,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 519,
+      "t": 176613,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 520,
+      "t": 176855,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 521,
+      "t": 177097,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 522,
+      "t": 177581,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 523,
+      "t": 177823,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 524,
+      "t": 178065,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 525,
+      "t": 178306,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 526,
+      "t": 178790,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 527,
+      "t": 179032,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 528,
+      "t": 179274,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 529,
+      "t": 179758,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 530,
+      "t": 180000,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 531,
+      "t": 180242,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 532,
+      "t": 180726,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 533,
+      "t": 180968,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 534,
+      "t": 181694,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 535,
+      "t": 181935,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 536,
+      "t": 182177,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 537,
+      "t": 182419,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 538,
+      "t": 182903,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 539,
+      "t": 183145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 540,
+      "t": 183629,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 541,
+      "t": 183871,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 542,
+      "t": 184113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 543,
+      "t": 184597,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 544,
+      "t": 185081,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 545,
+      "t": 185323,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 546,
+      "t": 185806,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 547,
+      "t": 186290,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 548,
+      "t": 186774,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 549,
+      "t": 187016,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 550,
+      "t": 187500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 551,
+      "t": 187742,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 552,
+      "t": 188226,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 553,
+      "t": 188710,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 554,
+      "t": 188952,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 555,
+      "t": 189194,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 556,
+      "t": 189677,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 557,
+      "t": 189919,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 558,
+      "t": 190403,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 559,
+      "t": 190645,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 560,
+      "t": 190887,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 561,
+      "t": 191371,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 562,
+      "t": 191613,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 563,
+      "t": 191855,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 564,
+      "t": 192581,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 565,
+      "t": 192823,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 566,
+      "t": 193065,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 567,
+      "t": 193306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 568,
+      "t": 193790,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 569,
+      "t": 194032,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 570,
+      "t": 194516,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 571,
+      "t": 194758,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 572,
+      "t": 195000,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 573,
+      "t": 195242,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 574,
+      "t": 195726,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 575,
+      "t": 195968,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 576,
+      "t": 196210,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 577,
+      "t": 196452,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 578,
+      "t": 196935,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 579,
+      "t": 197177,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 580,
+      "t": 197419,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 581,
+      "t": 197903,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 582,
+      "t": 198145,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 583,
+      "t": 198871,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 584,
+      "t": 198871,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 585,
+      "t": 199355,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 586,
+      "t": 199597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 587,
+      "t": 200081,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 588,
+      "t": 200323,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 589,
+      "t": 200565,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 590,
+      "t": 200806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 591,
+      "t": 201290,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 592,
+      "t": 201532,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 593,
+      "t": 201774,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 594,
+      "t": 202258,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 595,
+      "t": 202742,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 596,
+      "t": 202984,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 597,
+      "t": 203468,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 598,
+      "t": 203952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 599,
+      "t": 204194,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 600,
+      "t": 204677,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 601,
+      "t": 205161,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 602,
+      "t": 205403,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 603,
+      "t": 205887,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 604,
+      "t": 206613,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 605,
+      "t": 207581,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 606,
+      "t": 207581,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 607,
+      "t": 207823,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 608,
+      "t": 208065,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 609,
+      "t": 208790,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 610,
+      "t": 209032,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 611,
+      "t": 209758,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 612,
+      "t": 210000,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 613,
+      "t": 210242,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 614,
+      "t": 210968,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 615,
+      "t": 211452,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 616,
+      "t": 211694,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 617,
+      "t": 211935,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 618,
+      "t": 212419,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 619,
+      "t": 212661,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 620,
+      "t": 212903,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 621,
+      "t": 213387,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 622,
+      "t": 213629,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 623,
+      "t": 213871,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 624,
+      "t": 214355,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 625,
+      "t": 214597,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 626,
+      "t": 214839,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 627,
+      "t": 215323,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 628,
+      "t": 215565,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 629,
+      "t": 215806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 630,
+      "t": 216290,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 631,
+      "t": 216532,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 632,
+      "t": 216774,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 633,
+      "t": 217258,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 634,
+      "t": 217742,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 635,
+      "t": 218226,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 636,
+      "t": 218710,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 637,
+      "t": 218952,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 638,
+      "t": 219435,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 639,
+      "t": 219677,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 640,
+      "t": 219919,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 641,
+      "t": 220161,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 642,
+      "t": 220645,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 643,
+      "t": 221129,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 644,
+      "t": 221371,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 645,
+      "t": 221613,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 646,
+      "t": 222097,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 647,
+      "t": 222339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 648,
+      "t": 222581,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 649,
+      "t": 223065,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 650,
+      "t": 223306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 651,
+      "t": 223548,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 652,
+      "t": 224032,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 653,
+      "t": 224274,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 654,
+      "t": 224516,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 655,
+      "t": 225000,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 656,
+      "t": 225242,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 657,
+      "t": 225484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 658,
+      "t": 225968,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 659,
+      "t": 226210,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 660,
+      "t": 226452,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 661,
+      "t": 226935,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 662,
+      "t": 227177,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 663,
+      "t": 227419,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 664,
+      "t": 227903,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 665,
+      "t": 228145,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 666,
+      "t": 228387,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 667,
+      "t": 228871,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 668,
+      "t": 229113,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 669,
+      "t": 229355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 670,
+      "t": 229839,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 671,
+      "t": 230081,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 672,
+      "t": 230323,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 673,
+      "t": 230806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 674,
+      "t": 231048,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 675,
+      "t": 231290,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 676,
+      "t": 231774,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 677,
+      "t": 232016,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 678,
+      "t": 232258,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 679,
+      "t": 232742,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 680,
+      "t": 232984,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 681,
+      "t": 233226,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 682,
+      "t": 233710,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 683,
+      "t": 233952,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 684,
+      "t": 234194,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 685,
+      "t": 234677,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 686,
+      "t": 234919,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 687,
+      "t": 235161,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 688,
+      "t": 235645,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 689,
+      "t": 235887,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 690,
+      "t": 236129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 691,
+      "t": 236613,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 692,
+      "t": 236855,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 693,
+      "t": 237097,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 694,
+      "t": 237581,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 695,
+      "t": 237823,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 696,
+      "t": 238065,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 697,
+      "t": 238548,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 698,
+      "t": 239032,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 699,
+      "t": 239516,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 700,
+      "t": 239516,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 701,
+      "t": 240000,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 702,
+      "t": 240484,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 703,
+      "t": 240726,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 704,
+      "t": 240968,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 705,
+      "t": 241452,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 706,
+      "t": 241694,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 707,
+      "t": 241935,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 708,
+      "t": 242419,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 709,
+      "t": 242903,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 710,
+      "t": 243145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 711,
+      "t": 243387,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 712,
+      "t": 243871,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 713,
+      "t": 244355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 714,
+      "t": 244597,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 715,
+      "t": 244839,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 716,
+      "t": 245323,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 717,
+      "t": 245565,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 718,
+      "t": 245806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 719,
+      "t": 246290,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 720,
+      "t": 246532,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 721,
+      "t": 246774,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 722,
+      "t": 247258,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 723,
+      "t": 247500,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 724,
+      "t": 247742,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 725,
+      "t": 248226,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 726,
+      "t": 248468,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 727,
+      "t": 248710,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 728,
+      "t": 249435,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 729,
+      "t": 249677,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 730,
+      "t": 249919,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 731,
+      "t": 250161,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 732,
+      "t": 250645,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 733,
+      "t": 250887,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 734,
+      "t": 251129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 735,
+      "t": 251371,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 736,
+      "t": 251855,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 737,
+      "t": 252097,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 738,
+      "t": 252339,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 739,
+      "t": 252581,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 740,
+      "t": 253065,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 741,
+      "t": 253306,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 742,
+      "t": 253548,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 743,
+      "t": 254032,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 744,
+      "t": 254274,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 745,
+      "t": 254516,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 746,
+      "t": 255000,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 747,
+      "t": 255242,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 748,
+      "t": 255484,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 749,
+      "t": 255968,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 750,
+      "t": 256210,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 751,
+      "t": 256452,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 752,
+      "t": 256935,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 753,
+      "t": 257177,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 754,
+      "t": 257419,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 755,
+      "t": 257903,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 756,
+      "t": 258145,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 757,
+      "t": 258387,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 758,
+      "t": 258871,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 759,
+      "t": 259113,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 760,
+      "t": 259355,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 761,
+      "t": 259839,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 762,
+      "t": 260081,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 763,
+      "t": 260323,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 764,
+      "t": 260806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 765,
+      "t": 261048,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 766,
+      "t": 261290,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 767,
+      "t": 261774,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 768,
+      "t": 262016,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 769,
+      "t": 262258,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 770,
+      "t": 262742,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 771,
+      "t": 262984,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 772,
+      "t": 263226,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 773,
+      "t": 263710,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 774,
+      "t": 263952,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 775,
+      "t": 264194,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 776,
+      "t": 264677,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 777,
+      "t": 264919,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 778,
+      "t": 265161,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 779,
+      "t": 265645,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 780,
+      "t": 266129,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 781,
+      "t": 266371,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 782,
+      "t": 266613,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 783,
+      "t": 267097,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 784,
+      "t": 267581,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 785,
+      "t": 267823,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 786,
+      "t": 268065,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 787,
+      "t": 268548,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 788,
+      "t": 269032,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 789,
+      "t": 269516,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 790,
+      "t": 269516,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 791,
+      "t": 270000,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 792,
+      "t": 270484,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 793,
+      "t": 270726,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 794,
+      "t": 270968,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 795,
+      "t": 271452,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 796,
+      "t": 271935,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 797,
+      "t": 272177,
+      "lane": 0,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 798,
+      "t": 272419,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 799,
+      "t": 272903,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 800,
+      "t": 273387,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 801,
+      "t": 273629,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 802,
+      "t": 273871,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 803,
+      "t": 274355,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 804,
+      "t": 274597,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 805,
+      "t": 274839,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 806,
+      "t": 275323,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 807,
+      "t": 275565,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 808,
+      "t": 275806,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 809,
+      "t": 276290,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 810,
+      "t": 276532,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 811,
+      "t": 276774,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 812,
+      "t": 277258,
+      "lane": 1,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 813,
+      "t": 277500,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 814,
+      "t": 277742,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 815,
+      "t": 278226,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 816,
+      "t": 278468,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 817,
+      "t": 278710,
+      "lane": 3,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 818,
+      "t": 279194,
+      "lane": 2,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 819,
+      "t": 279435,
+      "lane": 3,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 820,
+      "t": 279677,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 821,
+      "t": 280161,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 822,
+      "t": 280645,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 823,
+      "t": 280887,
+      "lane": 2,
+      "type": "hold",
+      "d": 968,
+      "tier": "primary"
+    },
+    {
+      "id": 824,
+      "t": 281129,
+      "lane": 1,
+      "type": "tap",
+      "tier": "primary"
+    },
+    {
+      "id": 825,
+      "t": 281371,
+      "lane": 0,
+      "type": "tap",
+      "tier": "primary"
+    }
+  ],
+  "pulses": [],
+  "gen": {
+    "source": "ai",
+    "model": "flux-v1",
+    "timingSource": "detected"
+  }
+}

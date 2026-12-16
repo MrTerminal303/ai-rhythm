@@ -1054,11 +1054,25 @@ export class PixiRenderer implements Renderer {
     this.hitLine.rect(x0, lineY + 1, highwayW, 1.5).fill(0xffffff, 0.85);
   }
 
+  /** Item 7: clear the per-frame `notes` container WITHOUT leaking. Every
+   *  per-frame Graphics (beat grid, beams, note capsules) is destroyed; the
+   *  pooled FX sprites (sparkPool/hitFlarePool, round-robin reused across
+   *  frames) are spared — they are re-parented next frame by the emit
+   *  functions. */
+  private _clearNotesContainer(): void {
+    const poolSprites = new Set<unknown>([...this.sparkPool, ...this.hitFlarePool]);
+    for (const child of this.notes.children) {
+      if (poolSprites.has(child)) continue;
+      (child as { destroy?: (o?: unknown) => void }).destroy?.();
+    }
+    this.notes.removeChildren();
+  }
+
   private layoutNotes(chartTimeMs: number, noteStates: readonly NoteState[]): void {
     const width = this.canvas.clientWidth || 800;
     const highwayW = Math.min(480, width * 0.4);
     const x0 = (width - highwayW) / 2;
-    this.notes.removeChildren();
+    this._clearNotesContainer();
     this.layoutNotesInPane(x0, highwayW, chartTimeMs, noteStates, null, false);
   }
 
@@ -1079,7 +1093,7 @@ export class PixiRenderer implements Renderer {
     const paneW = width * PANE_FRAC;
     const gap = width * GAP_FRAC;
     const pairX0 = (width - (2 * paneW + gap)) / 2;
-    this.notes.removeChildren();
+    this._clearNotesContainer();
     this.layoutNotesInPane(pairX0 + paneW + gap, paneW, chartTimeMs, own, null, false); // own right
     this.layoutNotesInPane(pairX0, paneW, chartTimeMs, opp, oppFlash, true); // opp left
   }
@@ -1092,7 +1106,10 @@ export class PixiRenderer implements Renderer {
     oppFlash: readonly OppFlashEntry[] | null,
     isOpp: boolean,
   ): void {
-    const voff = (this.visualOffsetMs / 1000) * this.scrollPxPerMs;
+    // Item 7 voff fix: px = visualOffsetMs × (px per ms). The old
+    // `/1000` hop converted ms→s and then multiplied by px/ms —
+    // dimensionally wrong, shrinking the offset 1000×.
+    const voff = this.visualOffsetMs * this.scrollPxPerMs;
     const height = this.canvas.clientHeight || 600;
     const laneW = paneW / 4;
     const accent = isOpp ? 0xff66cc : 0x5ce1e6; // DUELBEAT: magenta opp, cyan player
@@ -1175,6 +1192,10 @@ export class PixiRenderer implements Renderer {
       const note = this.chart.notes[i]!;
       const state = noteStates[i];
       if (state === "missed") continue;
+      // Item 7: a consumed TAP stops drawing (its head was judged); a HOLD
+      // keeps its remaining body (the tail must still scroll past).
+      const isHold = note.type === "hold" && note.d !== undefined && note.d > 0;
+      if (state === "hit" && !isHold) continue;
       const lane = note.lane;
       const isInner = lane === 1 || lane === 2;
       const noteColor = isOpp ? accent : (isInner ? innerColor : outerColor);

@@ -72,8 +72,10 @@ export const pickSelectionInputSchema = z.union([
 export type PickSelectionInput = z.infer<typeof pickSelectionInputSchema>;
 
 // ---------------------------------------------------------------------------
-// The canonical Selection — DO-constructed, persisted as `selection_json`
-// (round_selections, T6), re-served inside the snapshot. Four combinations:
+// Loadout validation: K=min(3,N) where N=count(§S release=v1).
+// Per the N=4 ruling (Dec 2026), all four V1 skills (flip, blur, shield, cleanse)
+// remain release:v1, so the dock shows exactly 3 skill slots.
+// The December 6 slip rule that would downgrade rows 3–4 to v1.1 is obsolete.
 // ---------------------------------------------------------------------------
 
 /** pool audio (bundled asset, resolved by key) + pool beatmap. */

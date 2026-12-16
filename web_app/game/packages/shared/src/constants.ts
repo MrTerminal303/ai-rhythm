@@ -16,7 +16,31 @@ export const SCORE_WEIGHTS: Record<Grade, number> = {
 
 export const PULSE_DURATION_MS = 80;
 
-export const KEY_COUNT = 4; // lane count — single source for zod literal + renderer geometry
+// D64 energy values under D70 economy governance (single source of truth:
+// D64 supplies numerical values; D70 governs the economy implementation)
+// Energy range 0–100
+export const ENERGY = {
+  // Perfect +0.3, Great +0.2, Good +0.1 (energy gain)
+  gain: {
+    perfect: 0.3,
+    great: 0.2,
+    good: 0.1,
+  },
+  // Miss +4, received-attack +6 (energy damage)
+  damage: {
+    miss: 4,
+    receivedAttack: 6,
+  },
+  // Rolling damage cap ≤20 per rolling 10 seconds
+  rollingDamageCap: 20,
+  // Per-round damage cap ≤80
+  perRoundDamageCap: 80,
+  // Energy range 0–100
+  min: 0,
+  max: 100,
+} as const;
+
+export const KEY_COUNT = 4; // lane count — single source for zod literal + renderer geometry // lane count — single source for zod literal + renderer geometry
 
 // W4 (multiplayer, server-authoritative): timing constants for room lifecycle and
 // server batching. One source for DO + clients (W4 T2).

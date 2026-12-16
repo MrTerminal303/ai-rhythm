@@ -259,6 +259,7 @@ function establishRound(h: Harness, roundId: string, selectionId: string = "sel-
           maxCombo: 0,
           accuracy: 0,
           weightsSum: 0,
+          energy: 0, // I2.4
         },
       ],
       startAt: null,
@@ -866,7 +867,7 @@ describe("ready() — client_ready sourced from the selection (W4 T17)", () => {
         deadlineMs: null,
         startAt: null,
         players: [
-          { playerId: "p1", displayName: "Alice", slot: "p1", ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0.5 },
+          { playerId: "p1", displayName: "Alice", slot: "p1", ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0.5, energy: 0 },
         ],
       },
     });

@@ -74,6 +74,8 @@ export interface RoomSnapshot {
     maxCombo: number;
     accuracy: number;
     weightsSum: number;
+    /** W7 I2.4 — the D64 energy readout (0–100); HUD call-site lands with the W8 skill dock. */
+    energy: number;
   }[];
   mySlot: 1 | 2 | null;
   /** `startAt` is a RAW server-domain timestamp (serverTimeMs) — NOT anchored.
@@ -708,6 +710,7 @@ export class RoomConnection {
       maxCombo: p.maxCombo,
       accuracy: p.accuracy,
       weightsSum: p.weightsSum,
+      energy: p.energy,
     }));
     const mine = this.myPlayerId ? players.find((p) => p.playerId === this.myPlayerId) : undefined;
     // W5 T11 — carry the 7 match-series fields from the wire snapshot. The

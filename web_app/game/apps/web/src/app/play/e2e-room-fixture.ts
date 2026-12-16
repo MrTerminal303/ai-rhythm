@@ -38,8 +38,8 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
   const snapshot: RoomSnapshot = {
     phase: "SYNC_START",
     players: [
-      { playerId: "p1", displayName: "You", slot: 1, ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0 },
-      { playerId: "p2", displayName: "Opponent", slot: 2, ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0 },
+      { playerId: "p1", displayName: "You", slot: 1, ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0, energy: 0 },
+      { playerId: "p2", displayName: "Opponent", slot: 2, ready: true, connected: true, score: 0, combo: 0, maxCombo: 0, accuracy: 0, weightsSum: 0, energy: 0 },
     ],
     mySlot: 1,
     startAt,

@@ -52,7 +52,9 @@ describe("Task 12: settings page", () => {
 
   it("dispatches duelbeat:settings on every write() (live-sync)", () => {
     const events: string[] = [];
-    const onEv = (e: Event): void => events.push(e.type);
+    const onEv = (e: Event): void => {
+      events.push(e.type);
+    };
     window.addEventListener("duelbeat:settings", onEv);
     try {
       render(<SettingsPage />);

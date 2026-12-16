@@ -43,6 +43,11 @@ export interface DefaultSettings {
   // both reach the renderer through PresentationSettings, never the input path.
   dividers: boolean;
   keyIndicators: boolean;
+  // T24 (R6): approach-time preset. PRESENTATION only (C10) — it never touches
+  // the judging windows. Today it drives the HUD approach-preset badge only;
+  // the renderer's scroll/approach-distance wiring is deferred (see T24 fix
+  // report) — setPresentation does not read it.
+  approachTime: "fast" | "normal" | "slow";
 }
 
 export interface SettingEnvelope<T> {
@@ -70,6 +75,8 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   // W5 T17 (M-04) — the playfield's near-field read. Presentation only (C10).
   dividers: true,
   keyIndicators: true,
+  // T24 (R6): approach-time preset — presentation only, default "normal".
+  approachTime: "normal",
 };
 
 function storage(): Storage | null {

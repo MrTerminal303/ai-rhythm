@@ -15,7 +15,14 @@ mkdirSync(dest, { recursive: true });
 // onnxruntime-web's `exports` map does not expose ./package.json, so resolve a
 // known export and take its directory (…/onnxruntime-web/dist/ort.node.min.js).
 const dist = path.dirname(require.resolve("onnxruntime-web"));
-const files = ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
+// ORT 1.30.0's browser build picks the jsep variant by default. Copy all variants
+// so the worker can use whichever ORT requests.
+const files = [
+  "ort-wasm-simd-threaded.mjs",
+  "ort-wasm-simd-threaded.wasm",
+  "ort-wasm-simd-threaded.jsep.mjs",
+  "ort-wasm-simd-threaded.jsep.wasm",
+];
 for (const f of files) {
   const src = path.join(dist, f);
   if (!existsSync(src)) throw new Error(`copy-ort-wasm: missing ${src} (is onnxruntime-web installed?)`);

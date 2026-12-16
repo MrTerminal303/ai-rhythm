@@ -52,6 +52,7 @@ export default function LandingPage() {
         onLibrary: () => router.push("/library"),
         onSelect: () => router.push("/library"),
         openRecords: () => router.push("/library"),
+        onSettings: () => router.push("/settings"),
       };
 
       // The S0 screen builds into the shared sceneRoot: `scene` is the
@@ -85,7 +86,7 @@ export default function LandingPage() {
   return (
     <main
       className="fixed inset-0 flex items-center justify-center"
-      style={{ background: "transparent" }}
+      style={{ background: "transparent", pointerEvents: "none" }}
     />
   );
 }

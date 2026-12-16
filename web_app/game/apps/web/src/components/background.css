@@ -26,7 +26,12 @@
   /* pointer-events:none is declared HERE and re-published inline by the
    * component, so a bare-DOM read (no CSS applied) still sees it. */
   pointer-events: none;
-  background: var(--bg);
+  /* Task 7: the playfield now renders into the global ambient Pixi canvas
+   * (zIndex:-1), which this .db-bg layer sits over in DOM order. An opaque
+   * var(--bg) base wash would paint over it and hide the lanes/notes, so the
+   * base is transparent — the 4–8% grid/gradient texture layers stay, and the
+   * art variant's own veil (.db-bg__art) keeps its dim-controlled wash. */
+  background: transparent;
   --bg-dim: 1;
   --bg-drift: 0deg;
 }

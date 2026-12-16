@@ -75,6 +75,7 @@ describe("useRoom", () => {
           maxCombo: 3,
           accuracy: 0.95,
           weightsSum: 0.5,
+          energy: 0, // I2.4
         },
       ],
       mySlot: 1,

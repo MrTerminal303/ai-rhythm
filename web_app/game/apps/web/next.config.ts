@@ -1,12 +1,4 @@
 import type { NextConfig } from "next";
-
-// I2 (W2 final security review) + A4 (W3 T9, D23): hardening headers on every
-// route, dev/prod script-src split. Production removes 'unsafe-eval' (Next dev
-// tooling / F5 refresh needs it; prod bundles do not) and adds 'wasm-unsafe-eval'
-// narrowly — verified by the /spike-probe route (Worker blob + WebAssembly.compile
-// under prod headers). 'unsafe-inline' is retained ONLY for App Router inline
-// bootstrap scripts. The build-time NODE_ENV decides: Playwright webServer runs
-// `pnpm build && pnpm start` (production), so e2e hits the prod policy.
 const isProd = process.env.NODE_ENV === "production";
 // W3 T23 (B6): the Supabase project origin joins connect-src ONLY when the project is
 // configured. Guest-only builds must keep working, so an unset env yields `'self'` alone —
@@ -99,12 +91,22 @@ const csp = [
     .join(" "),
   "font-src 'self'",
 ].join("; ");
+// D74: cross-origin isolation (COOP + COEP) so the ORT-WASM *threaded* build can
+// use SharedArrayBuffer for multi-threaded inference (the /crnn + /import model
+// paths). The app is a single-origin game that never embeds or is embedded
+// cross-origin, so these are safe. Without COEP the ORT wasm silently degrades
+// to single-threaded when SharedArrayBuffer is unavailable.
 const securityHeaders = [
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Content-Security-Policy", value: csp },
 ];
+
+// @ensomi/runtime's models.js URL-asset workaround lives in the webpack() hook below
+// (scoped parser rule) — no package-path probing needed here anymore.
 
 const nextConfig: NextConfig = {
   // W5 e2e handoff: allow an isolated build dir so the e2e build (.next) and a
@@ -116,6 +118,22 @@ const nextConfig: NextConfig = {
   experimental: {
     // shared's index.ts uses ESM-style "./x.js" specifiers over .ts sources; webpack has no default .js→.ts alias (tsc/vite do)
     extensionAlias: { ".js": [".js", ".ts", ".tsx"], ".jsx": [".jsx", ".tsx"] },
+  },
+  webpack: (config) => {
+    // @ensomi/runtime's models.js has `new URL('../resampler/', import.meta.url)` at
+    // module level. Webpack treats that as an ASSET dependency and cannot resolve a
+    // DIRECTORY reference ("Module not found: Can't resolve '../resampler/"), so the
+    // build dies. The only caller is defaultRuntimeSource, which ensomi.worker.ts
+    // always overrides with its own runtimeSource — the expression never executes.
+    // Scoped parser rule: inside that package only, leave new URL(..., import.meta.url)
+    // untouched (a plain runtime expression), instead of compiling it to an asset dep.
+    // NOTE: inside a rule, parser options are DIRECT ({ url: false }) — the top-level
+    // module.parser section is where the { javascript: {...} } type-keyed shape lives.
+    config.module.rules.push({
+      test: /[\\/]node_modules[\\/]@ensomi[\\/]runtime[\\/]/,
+      parser: { url: false },
+    });
+    return config;
   },
   headers: async () => [{ source: "/(.*)", headers: securityHeaders }],
 };

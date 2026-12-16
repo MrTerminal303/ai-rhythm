@@ -1,9 +1,13 @@
 name: Supabase keep-alive
-on:
-  schedule:
-    - cron: "17 4 * * *"   # DAILY (spec §3 A14: GitHub cron can be delayed/skipped under load;
-                           # every-N-days cadences lose their margin; off the :00 mark)
-  workflow_dispatch: {}
+# D53 (2026-11-24, PLAN-4week A3): Supabase demoted for V1 — guest-only, workflows off.
+# This file is KEPT (D53: "disable the two workflows, keep files") — the schedule + dispatch
+# are commented out so the workflow does NOT run. Re-enable by restoring the `on:` block when
+# Supabase returns in V1.1 (D29/D20 unfrozen).
+# on:
+#   schedule:
+#     - cron: "17 4 * * *"   # DAILY (spec §3 A14: GitHub cron can be delayed/skipped under load;
+#                            # every-N-days cadences lose their margin; off the :00 mark)
+#   workflow_dispatch: {}
 jobs:
   ping:
     runs-on: ubuntu-latest

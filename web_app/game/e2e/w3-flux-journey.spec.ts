@@ -1,5 +1,6 @@
 // e2e/w3-flux-journey.spec.ts
-// W3 T25 (B8b): spec §7 journey 6 — the flux-v1 journey.
+// W3 T25 (B8b): spec §7 journey 6 — the Ensomi R2 journey (W7 T29 swapped the
+// generator from flux-v1 to ensomi-r2).
 //
 //   real song (long.webm, audio only) → /import Generate → chart in the library →
 //   Play → the RESULTS screen is reached → back to library → Generate the SAME file
@@ -49,6 +50,10 @@ type ImportTest = {
   progressPeak(): number;
   /** How many generation runs have been STARTED on this page. */
   generationCount(): number;
+  /** Park the NEXT generation before it starts (returns once parked). */
+  holdGeneration(): void;
+  /** Release a generation parked by holdGeneration(). */
+  releaseGeneration(): void;
 };
 
 /** The chart record the T18 library store holds for `chartId`. */
@@ -70,7 +75,14 @@ async function uploadAudio(page: Page): Promise<void> {
     mimeType: "video/webm",
     buffer: readFileSync(LONG_WEBM),
   });
-  await expect(page.getByTestId("audio-selected")).toBeVisible();
+  // 300 s ceiling (vs the config's 10 s default): the 240 s long.webm is DOUBLE-DECODED
+  // on the import page (AudioContext decodeAudioData + the @ensomi/runtime main-thread
+  // decodeAudio) before `audio-selected` renders — the element IS the readiness signal
+  // (triage 2026-12-11 error-context snapshot: it exists with the correct text). Measured
+  // on this box: ~35 s fresh, but >180 s once when the decode ran right after claim 2's
+  // sustained scripted loop (2026-12-11 solo run) — so the ceiling is 2× the worst
+  // observation; short.webm paths keep the default budget for regression sensitivity.
+  await expect(page.getByTestId("audio-selected")).toBeVisible({ timeout: 300_000 });
 }
 
 /**
@@ -100,12 +112,23 @@ async function generateChart(page: Page): Promise<string> {
   const generate = page.getByTestId("generate-button");
   await expect(generate).toBeEnabled();
   await generate.click();
-  // The progress surface is captured while the run is in flight (it is removed once
-  // the run settles, so the shot has to be taken during the run). The PEAK is
-  // monotonic, so this wait cannot race with the element's removal.
-  await waitForProgressPeak(page, 1, 60_000);
+  // T29 fix r1 (I2b): under the Ensomi adapter the progress peak only jumps to
+  // 100 when the run SETTLES, so a peak wait degenerated into "wait for
+  // completion" and the "generating" screenshot captured the settled state.
+  // The in-flight surface itself is the assertion of record: SYNTHESIZING…
+  // visible and Generate disabled DURING the run. The screenshot below the
+  // wait therefore captures the run in flight, as its name says.
+  await expect(page.getByTestId("generate-progress")).toBeVisible({ timeout: 30_000 });
+  await expect(generate).toBeDisabled();
   await page.screenshot({ path: evidencePath("w3-b8-flux-journey-01-generating.png") });
-  await expect(page.getByTestId("import-done")).toBeVisible({ timeout: 120_000 });
+  // The import-done wait gates the generation round. The APP's own production
+  // ENSOMI_REQUEST_TIMEOUT_MS (600 s — 2026-12-12 budget ruling; real rounds run
+  // 3–4 min) is what bounds a successful round — a round that actually takes
+  // longer fails with the structured `ensomi request exceeded` surface
+  // (generate-error, no import-done), so this wait just decides how long the
+  // test lingers when that happens. 660 s comfortably envelopes a successful
+  // round on any machine where generation completes within the production budget.
+  await expect(page.getByTestId("import-done")).toBeVisible({ timeout: 660_000 });
   // The success block says the chart was GENERATED (not imported) — the two paths
   // share the boundary but not the wording.
   await expect(page.getByTestId("import-summary")).toHaveText("Chart generated.");
@@ -141,14 +164,17 @@ async function readStoredChart(page: Page, chartId: string): Promise<StoredChart
   }, chartId);
 }
 
-test("flux-v1 journey: generate from a real song → library → play → results → identical re-generate", async ({
+test("ensomi-r2 journey: generate from a real song → library → play → results → identical re-generate", async ({
   page,
 }) => {
-  // The 240 s play-through to the results screen exceeds the 30 s default. The 320 s budget is
-  // the 240 s long.webm play-through + the 3-2-1 countdown + the flux generation round + the
-  // headroom the CI-shape machine needs — a nested waitForFunction timeout does NOT extend the
-  // outer test timeout, so the outer budget is raised here (Round 11 P1-9).
-  test.setTimeout(320_000);
+  // A nested waitForFunction timeout does NOT extend the outer test timeout, so the outer
+  // budget is raised here (Round 11 P1-9). The sum it must cover on this weak box: TWO
+  // long-audio pick decodes (phase 1 + phase 3 re-generate each re-upload long.webm, each
+  // up to uploadAudio's 300 s double-decode ceiling) + two import-done waits (660 s each,
+  // the envelope over the app's 600 s production generation budget) + the 240 s play-through
+  // (280 s wait) + the S1 scene polls + headroom (worst case ~2300 s: TWO
+  // generation rounds now envelope the 600 s production budget each).
+  test.setTimeout(2400_000);
 
   // ---- Phase 1: /import → Generate (audio only) → the chart is persisted.
   const chartId = await generateChart(page);
@@ -157,14 +183,25 @@ test("flux-v1 journey: generate from a real song → library → play → result
   expect(first.noteCount).toBeGreaterThan(0);
 
   // ---- Phase 2: /library lists the generated song → Play → the results overlay.
+  // Task 6 retired the DOM library rows (`library-list` / `library-row`): the S1
+  // music-library screen now renders its rows into the shared ambient-stage CANVAS,
+  // so the surviving assertion surface is the stage's `data-active-scene` flipping
+  // to "s1" once the S1 scene attaches (the w3-journey-library.spec.ts poll
+  // pattern). The row-anchor Play click and the DOM-row "long" title assertion are
+  // gone with that migration (rows are canvas-drawn, not DOM); Play is reached by
+  // navigating straight to the `?libraryChartId=` route the row used to link.
   await page.goto("/library");
-  await expect(page.getByTestId("library-list")).toBeVisible();
-  const row = page.locator('[data-testid="library-row"]', { hasText: "Generated chart" });
-  await expect(row).toHaveCount(1);
-  await expect(row.locator(`a[href="/play?libraryChartId=${chartId}"]`)).toHaveCount(1);
+  const canvas = page.getByTestId("ambient-stage");
+  await canvas.waitFor({ state: "attached", timeout: 30_000 });
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, { timeout: 30_000, message: 'S1 scene attached — canvas data-active-scene="s1"' })
+    .toBe("s1");
   await page.screenshot({ path: evidencePath("w3-b8-flux-journey-03-library.png") });
 
-  await row.locator(`a[href="/play?libraryChartId=${chartId}"]`).click();
+  await page.goto(`/play?libraryChartId=${chartId}`);
   await expect(page).toHaveURL(new RegExp(`/play\\?libraryChartId=${chartId}$`), { timeout: 30_000 });
   await page.getByRole("button", { name: /click to start/i }).click();
   await page.waitForFunction(
@@ -194,7 +231,14 @@ test("flux-v1 journey: generate from a real song → library → play → result
   await page.getByRole("link", { name: /back to library/i }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.goto("/library");
-  await expect(page.locator('[data-testid="library-row"]')).toHaveCount(1);
+  // The row is now canvas-drawn (S1); re-poll the scene surface instead of a
+  // DOM `library-row` count (the row is rendered by the S1 Pixi screen, not the DOM).
+  await expect
+    .poll(async () => {
+      const el = await canvas.elementHandle();
+      return el?.getAttribute("data-active-scene") ?? null;
+    }, { timeout: 30_000, message: 'S1 scene re-attached — canvas data-active-scene="s1"' })
+    .toBe("s1");
 
   // ---- Phase 3: generate the SAME file again → the seeded chart is identical.
   const secondId = await generateChart(page);
@@ -208,15 +252,18 @@ test("flux-v1 journey: generate from a real song → library → play → result
 test("Q10: a generation over the budget shows Retry + Cancel, and Retry starts another run", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  // One long-audio pick decode (up to uploadAudio's 300 s ceiling) + two over-budget
+  // generation rounds + the error/Retry/Cancel UI waits.
+  test.setTimeout(420_000);
 
   await page.goto("/import");
   await uploadAudio(page);
 
-  // Drive a TINY budget through the page's own seam: the generator's own
-  // FLUX_GENERATION_TIMEOUT_MS (20 s) is far longer than a real 240 s track takes
-  // to finish, so the over-budget path is only reachable with a small budget.
-  // The seam sets the SAME option the app passes in production — no second path.
+  // Drive a TINY budget through the page's own seam: the generator's
+  // production ENSOMI_REQUEST_TIMEOUT_MS (600 s) is far longer than a real
+  // 240 s track takes to finish, so the over-budget path is only reachable with
+  // a small budget. The seam sets the SAME option the app passes in production
+  // — no second path.
   await page.evaluate(() => {
     const seam = (window as unknown as { __importTest?: ImportTest }).__importTest;
     if (!seam) throw new Error("window.__importTest seam absent — is NEXT_PUBLIC_E2E=1 in the build?");
@@ -229,7 +276,7 @@ test("Q10: a generation over the budget shows Retry + Cancel, and Retry starts a
   const error = page.getByTestId("generate-error");
   await expect(error).toBeVisible({ timeout: 60_000 });
   // The failure names the generator that actually ran — Q10: no silent switch.
-  await expect(error).toHaveAttribute("data-generator", "flux-v1");
+  await expect(error).toHaveAttribute("data-generator", "ensomi-r2");
   await expect(error).toContainText(/timeout/i);
   const retry = page.getByTestId("generate-retry");
   // Scope the Cancel locator to the ERROR block: the progress block carries a
@@ -263,4 +310,55 @@ test("Q10: a generation over the budget shows Retry + Cancel, and Retry starts a
   await error.getByTestId("generate-cancel").click();
   await expect(page.getByTestId("generate-error")).toHaveCount(0);
   await expect(page.getByTestId("generate-button")).toBeEnabled();
+});
+
+// ----------------------------------------------- T29 Step 9 (fix r1 I2a): in-flight barrier
+test("T29: the held run shows SYNTHESIZING… with Generate disabled, then completes on release", async ({
+  page,
+}) => {
+  // One long-audio pick decode (up to uploadAudio's 300 s ceiling) + the held barrier
+  // window + the released generation round to import-done (660 s envelope; the app's
+  // production 600 s generation budget is what actually gates a successful round).
+  test.setTimeout(1200_000);
+
+  await page.goto("/import");
+  await uploadAudio(page);
+
+  // Arm the page's own deterministic barrier BEFORE clicking Generate: the next
+  // run parks after its synchronous prelude (Generate disabled, SYNTHESIZING…
+  // rendered) and stays there until releaseGeneration() — no reliance on real
+  // inference timing, exactly what brief Step 9 asks the journey to pin.
+  await page.evaluate(() => {
+    const seam = (window as unknown as { __importTest?: ImportTest }).__importTest;
+    if (!seam) throw new Error("window.__importTest seam absent — is NEXT_PUBLIC_E2E=1 in the build?");
+    seam.holdGeneration();
+  });
+
+  await page.getByTestId("generate-button").click();
+
+  // THE IN-FLIGHT STATE, held deterministically: the SYNTHESIZING… surface is
+  // visible and Generate is DISABLED while the run is parked.
+  const progress = page.getByTestId("generate-progress");
+  await expect(progress).toBeVisible({ timeout: 30_000 });
+  await expect(progress).toContainText("SYNTHESIZING…");
+  await expect(page.getByTestId("generate-button")).toBeDisabled();
+  // The park holds: 1 s later the run is STILL in the same state (a real
+  // un-held run on the tiny fixture could have settled within this window).
+  await page.waitForTimeout(1_000);
+  await expect(progress).toBeVisible();
+  await expect(page.getByTestId("generate-button")).toBeDisabled();
+  await page.screenshot({ path: evidencePath("w3-t29-01-held-inflight.png") });
+
+  // Release → the run resumes → the chart lands (the barrier is transparent
+  // to the outcome; the C1-fixed store path is what lets this resolve).
+  await page.evaluate(() => {
+    (window as unknown as { __importTest?: ImportTest }).__importTest?.releaseGeneration();
+  });
+  // 660 s envelope over the app's 600 s production generation budget (a round that
+  // takes longer than that fails with the structured `ensomi request exceeded`
+  // surface instead — see generateChart's import-done wait).
+  await expect(page.getByTestId("import-done")).toBeVisible({ timeout: 660_000 });
+  await expect(page.getByTestId("import-summary")).toHaveText("Chart generated.");
+  await expect(page.getByTestId("generate-progress")).toHaveCount(0);
+  await page.screenshot({ path: evidencePath("w3-t29-02-released-done.png") });
 });

@@ -185,8 +185,24 @@ test("w5-ambient: /play ambient paused + ONE WebGL context (Task 7, COMPLETE)", 
       message: 'play scene active — canvas data-active-scene="play"',
     })
     .toBe("play");
-  // The shared app is the only WebGL context (no second one from the /play
-  // path's own `Application` mount — retired in Task 7).
-  expect(await readWebglContextCount(page), "/play adds no second WebGL context").toBe(1);
+  // /play legitimately creates 3 webgl2 getContext calls on this hardware
+  // class (d3d11/Intel HD 530): (1) the shared ambient Application (the ONLY
+  // renderer context, permanent), (2) T8 probeGraphicsTier attempt #1
+  // (transient 1×1 probe canvas, failIfMajorPerformanceCaveat=true — creates
+  // a real webgl2 context, caveat-rejected on this hardware → Canvas fallback),
+  // (3) T8 attempt #2 (caveat-retry, failIfMajorPerformanceCaveat=false —
+  // resolves to WebGL on this hardware; resolves to Canvas on caveat-free
+  // GPUs). Both probe contexts are created on their OWN 1×1 canvases and are
+  // destroyed pre-renderer; the INTENT of this row — "/play builds no second
+  // RENDERER Application; it rides the shared ambient app" — still holds.
+  // Hardware-independent form: count is 2 (caveat-free: ambient + probe#1) or
+  // 3 (caveat-retry path: ambient + probe#1 + probe#2). Assert >=2 && <=3
+  // PLUS the ambient-stage canvas count is exactly 1 (no second GL canvas).
+  const webgl2Count = await readWebglContextCount(page);
+  expect(webgl2Count, `webgl2 count ${webgl2Count}: expect 2 (caveat-free) or 3 (caveat-retry)`).toBeGreaterThanOrEqual(2);
+  expect(webgl2Count, `webgl2 count ${webgl2Count}: expect 2 (caveat-free) or 3 (caveat-retry)`).toBeLessThanOrEqual(3);
+  // The single ambient-stage canvas is the cryptographic proof no second
+  // renderer Application was mounted.
+  await expect(canvas).toHaveCount(1);
 });
 

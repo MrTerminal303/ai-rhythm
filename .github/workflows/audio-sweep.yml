@@ -12,12 +12,16 @@
 # writes a heartbeat row to Supabase (the same project the storage bucket
 # lives in) and this job asserts its freshness.
 name: Audio retention sweep
-
-on:
-  schedule:
-    - cron: "43 3 * * *" # daily, off the :00 mark (GitHub delays/skips crowded slots)
-  workflow_dispatch: {}
-
+# D53 (2026-11-24, PLAN-4week A3): Supabase demoted for V1 — guest-only, workflows off.
+# This file is KEPT (D53: "disable the two workflows, keep files") — the schedule + dispatch
+# are commented out so the workflow does NOT run. The Cloudflare Worker's own `[triggers] crons`
+# entry (apps/worker/wrangler.toml) keeps running for upload-audio cleanup; this GitHub
+# staleness-monitor job is off because it reads a Supabase project URL that V1 does not use.
+# Re-enable by restoring the `on:` block when Supabase returns in V1.1.
+# on:
+#   schedule:
+#     - cron: "43 3 * * *" # daily, off the :00 mark (GitHub delays/skips crowded slots)
+#   workflow_dispatch: {}
 jobs:
   sweep:
     runs-on: ubuntu-latest

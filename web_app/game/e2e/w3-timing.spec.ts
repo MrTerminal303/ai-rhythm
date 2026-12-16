@@ -48,7 +48,14 @@ async function openLongSong(page: Page): Promise<void> {
     mimeType: "video/webm",
     buffer: readFileSync(LONG_WEBM),
   });
-  await expect(page.getByTestId("audio-selected")).toBeVisible();
+  // 300 s ceiling (vs the config's 10 s default): the 240 s long.webm is DOUBLE-DECODED
+  // on the import page (AudioContext decodeAudioData + the @ensomi/runtime main-thread
+  // decodeAudio) before `audio-selected` renders — the element IS the readiness signal
+  // (triage 2026-12-11 error-context snapshot: it exists with the correct text). Measured
+  // on this box: ~35 s fresh, but >180 s once when the decode ran right after claim 2's
+  // sustained scripted loop (2026-12-11 solo run) — so the ceiling is 2× the worst
+  // observation; short.webm paths keep the default budget for regression sensitivity.
+  await expect(page.getByTestId("audio-selected")).toBeVisible({ timeout: 300_000 });
   await page.setInputFiles('[data-testid="import-file-input"]', {
     name: "long.osu",
     mimeType: "text/plain",
@@ -106,7 +113,12 @@ test("A5 claim 2: ≥100 scripted hits against the real long song report a distr
   // note here, so 160 scheduled notes need >180 s of wall clock. test.slow() raises this test's
   // budget to 3× (540 s) without weakening any assertion; a faster machine finishes well inside the
   // default budget. The distribution BANDS (median<40, p95Abs<110) are unchanged.
+  // 2026-12-11: test.slow()'s 3× multiplier is computed from the config's 180 s default, so the
+  // ceiling is 540 s — but the pre-play path alone (long.webm double-decode ceiling 300 s via
+  // openLongSong + the 120 s playing wait) can consume 420 s on this box, leaving only 120 s for
+  // the 160-note scripted loop that itself needs >180 s. Raise to an explicit 900 s.
   test.slow();
+  test.setTimeout(900_000);
   await startPlaying(page, browserName);
   expect(await noteCount(page)).toBeGreaterThan(200); // the real long song, not the 60-note w1 fixture
 
@@ -171,8 +183,11 @@ test("A5 claim 2: ≥100 scripted hits against the real long song report a distr
 
 test("A5 standing: AudioContext suspend/resume (1/5/20 s) freezes the chart clock and resumes from the frozen position", async ({ page }) => {
   // Spec §7 journey 5, solo form: there is no serverSongMs to realign against, so W3's assertion IS
-  // the W2 bookkeeping invariant (chart ≡ playback + offset, fixture audioOffsetMs = 0) holding after
+  // the W2 bookkeeping invariant (chart ≡ 0) holding after
   // a suspension, plus "the clock did not run during the suspension".
+  // 2026-12-11: pre-play path (double-decode ceiling 300 s + 120 s playing wait) + 26 s of
+  // suspension windows + 3 resume countdowns on the 240 s song — the config default is too tight.
+  test.setTimeout(600_000);
   await startPlaying(page);
   for (const seconds of [1, 5, 20]) {
     // Read the pre-suspend chart time and suspend in ONE evaluate: a cross-evaluate round trip costs
@@ -210,6 +225,9 @@ test("A5 standing: AudioContext suspend/resume (1/5/20 s) freezes the chart cloc
 });
 
 test("A5 standing: tab hide mid-play auto-pauses the real song", async ({ page }) => {
+  // 2026-12-11: pre-play path (double-decode ceiling 300 s + 120 s playing wait) + the short
+  // in-play window — the config default can be exceeded on this box by the decode alone.
+  test.setTimeout(480_000);
   await startPlaying(page);
   await page.waitForTimeout(1000);
   // NO Playwright input tool can hide the tab, so this uses the CLAUDE.md §5 documented exception
@@ -228,6 +246,9 @@ test("A5 standing: tab hide mid-play auto-pauses the real song", async ({ page }
 });
 
 test("A5 standing: refresh mid-play (~30 s) reloads clean to idle with the real chart intact", async ({ page }) => {
+  // 2026-12-11: pre-play path (double-decode ceiling 300 s + 120 s playing wait) + the 30 s
+  // chart-time wait (90 s ceiling) + reload + idle settle.
+  test.setTimeout(600_000);
   await startPlaying(page);
   const notesBefore = await noteCount(page);
   await page.waitForFunction(

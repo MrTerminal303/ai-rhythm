@@ -359,6 +359,10 @@ export function buildSongSelectScreen(
     .rect(154, 194, 662 - 154, 910 - 194)
     .fill();
   container.addChild(listViewport);
+  // Clip every row to the viewport rect (PixiJS mask semantics).
+  rows.forEach((r) => {
+    r.row.mask = listViewport;
+  });
 
   container.on("wheel", (ev) => {
     const d = ev.deltaY ?? ev.data?.deltaY ?? 0;
@@ -499,8 +503,17 @@ export function buildSongSelectScreen(
   );
   container.addChild(keyHint);
 
-  const backHint = txt("ESC  /  BACK", 800, 820, 12, COLORS.TEXT_DIM, "IBM Plex Mono");
-  container.addChild(backHint);
+  const backBtn = makeMenuButton({
+    x: 800,
+    y: 804,
+    w: 180,
+    h: 44,
+    label: "ESC / BACK",
+    accent: COLORS.TEXT_DIM,
+    index: "B",
+    onClick: () => { stopPreview(); deps.onBack(); },
+  });
+  container.addChild(backBtn.container);
 
   // ── Empty state: no imported charts yet ─────────────────────────────────────
   const emptyRoot = new Container();
@@ -547,13 +560,13 @@ export function buildSongSelectScreen(
       statValues.forEach((v) => (v.visible = false));
       showHead.visible = false;
       showRule.visible = false;
-      backHint.visible = false;
+      backBtn.container.visible = false;
       previewBtn.container.visible = false;
       playBtn.container.visible = false;
       duelBtn.container.visible = false;
+      previewBadge.visible = false;
       startBtn.container.visible = false;
       keyHint.visible = false;
-      previewBadge.visible = false;
       emptyRoot.visible = true;
       showPanel.visible = false;
       return;
@@ -574,13 +587,14 @@ export function buildSongSelectScreen(
     statValues.forEach((v) => (v.visible = true));
     showHead.visible = true;
     showRule.visible = true;
-    backHint.visible = true;
+    backBtn.container.visible = true;
     previewBtn.container.visible = true;
     playBtn.container.visible = true;
     duelBtn.container.visible = true;
     startBtn.container.visible = true;
     keyHint.visible = true;
-    previewBadge.visible = true;
+    // previewBadge is only visible while a preview is actively playing.
+    previewBadge.visible = previewPlaying;
 
     // Cover.
     const tex = covers[entry.id] ?? textures.scifi_panel_chamfer ?? (null as unknown as Texture);
@@ -604,7 +618,6 @@ export function buildSongSelectScreen(
 
     // Headline.
     showTitle.text = entry.title.toUpperCase();
-    showTitle.style.wordWrapWidth = 588;
     showArtist.text = entry.artist;
     showArtist.tint = accent;
 

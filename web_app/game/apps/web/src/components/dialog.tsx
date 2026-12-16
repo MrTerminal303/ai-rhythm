@@ -44,6 +44,9 @@ export interface DialogProps {
    *  (the pause dialog resumes). Absent = Escape does nothing. */
   onClose?: () => void;
   closeOnEscape?: boolean;
+  /** Item 4 — the card's width class. `md` (default) = max-w-md; `lg` =
+   *  max-w-2xl (the match-result table). */
+  size?: "md" | "lg";
   /** An overlay's own test id — forwarded onto the panel so a screen keeps its
    *  stable hook (`pause-overlay`, `round-result-overlay`, …). */
   "data-testid"?: string;
@@ -186,8 +189,10 @@ export function Dialog(p: DialogProps): React.JSX.Element {
   // corners without touching the focus element's identity.
   const content = (
     <div
-      className="db-hud-panel db-chamfer flex w-full max-w-md flex-col items-center gap-4 p-6"
+      className={`db-hud-panel db-chamfer flex w-full ${p.size === "lg" ? "max-w-2xl" : "max-w-md"} max-h-[90vh] overflow-y-auto flex-col items-center`}
       style={{
+        gap: "var(--layout-card-gap)",
+        padding: "var(--layout-card-padding)",
         // The card's own surface: the spec's opaque `--bg` (M-07) — the
         // card sits over the ambient field and must not let it bleed through.
         background: "var(--bg)",
@@ -201,7 +206,8 @@ export function Dialog(p: DialogProps): React.JSX.Element {
         ["--judge-perfect" as string]: "var(--you)",
         ["--judge-great" as string]: "var(--you)",
         ["--judge-good" as string]: "var(--energy)",
-        ["--judge-miss" as string]: "var(--warn)",
+        // Item 4 — drop the miss override: miss stays the global
+        // `--judge-miss` crimson (#ff5c5c), not amber.
       }}
     >
       {p.children}
@@ -217,8 +223,8 @@ export function Dialog(p: DialogProps): React.JSX.Element {
       tabIndex={-1}
       data-dialog=""
       data-testid={p["data-testid"]}
-      className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 outline-none"
-      style={{ background: "var(--bg)", color: "var(--text)", ...(p.style ?? {}) }}
+      className="fixed inset-0 z-30 flex flex-col items-center justify-center overflow-y-auto outline-none"
+      style={{ padding: "var(--layout-page-padding)", gap: "var(--layout-page-gap)", background: "rgba(10, 12, 16, 0.86)", color: "var(--text)", ...(p.style ?? {}) }}
     >
       {content}
     </div>

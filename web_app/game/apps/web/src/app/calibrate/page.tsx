@@ -7,6 +7,7 @@ import { ClockPairKeeper } from "../../engine/clock-pair.js";
 import { audioClockSeconds } from "../../engine/time-math.js";
 import { asPerfMs } from "../../engine/branded.js";
 import { RouteShell } from "../../components/route-shell.js";
+import { FLASH_LEAD_MS } from "./flash-window.js";
 
 // A9 test seam: let a unit test drive the page to a done-with-result state without running
 // the metronome (AudioContext/keydown aren't expressible in jsdom). No-op in production.
@@ -20,7 +21,6 @@ const BEAT_COUNT = 20; // scheduled metronome clicks (Interfaces)
 const BEAT_INTERVAL_MS = 500;
 const LEAD_IN_S = 1.0;
 const TARGET_PAIRS = 16; // collect until 16 valid pairs
-const FLASH_LEAD_MS = 80; // visual flash window before each beat
 const WINDOW_MS = 250; // associateTaps default — keep in sync with store default
 const LANE_KEYS = new Set(["d", "f", "j", "k"]);
 
@@ -198,12 +198,13 @@ export default function CalibratePage() {
 
   return (
     <RouteShell title="Calibrate" backHref="/">
-      <p className="text-sm" style={{ color: "var(--text-dim)" }}>
-        Tap D F J K in time with the click — 20 beats
-      </p>
+      <div className="flex w-full flex-col items-center">
+        <p className="text-sm" style={{ color: "var(--text-dim)", marginBottom: "var(--layout-section-gap)" }}>
+          Tap any key (D / F / J / K) on each beat — 20 beats
+        </p>
 
-      {phase === "running" && (
-        <div className="flex flex-col items-center gap-4" aria-live="polite">
+        {phase === "running" && (
+        <div className="flex flex-col items-center" style={{ gap: "var(--layout-section-gap)" }} aria-live="polite">
           {/* Task 9b — the pulse reactor: concentric target rings contracting
               toward a center strike zone on the 500 ms beat cadence (the
               .db-pulse-ring loop, frozen under reduced-motion), a cyan impact
@@ -247,15 +248,15 @@ export default function CalibratePage() {
       )}
 
       {phase === "done" && result !== null && (
-        <div className="flex flex-col items-center gap-3" aria-live="polite">
+        <div className="flex flex-col items-center" style={{ gap: "var(--layout-control-gap)" }} aria-live="polite">
           <p style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
             Measured offset: {result} ms
           </p>
           <button
             type="button"
             onClick={onSave}
-            className="db-chamfer-sm cursor-pointer border px-6 py-3 text-base"
-            style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
+            className="db-chamfer-sm cursor-pointer border text-base"
+            style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
           >
             {saved ? "Saved" : "Save"}
           </button>
@@ -273,7 +274,7 @@ export default function CalibratePage() {
       )}
 
       {phase === "done" && result === null && (
-        <div className="flex flex-col items-center gap-3" aria-live="polite">
+        <div className="flex flex-col items-center" style={{ gap: "var(--layout-control-gap)" }} aria-live="polite">
           <p style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
             Only {validPairs} valid taps — need {TARGET_PAIRS}. Retake?
           </p>
@@ -291,16 +292,16 @@ export default function CalibratePage() {
       )}
 
       {phase !== "running" && (
-        <button
-          type="button"
-          onClick={() => void startCalibration()}
-          className="db-chamfer cursor-pointer border px-8 py-3 text-base"
-          style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", fontFamily: "var(--font-mono)", letterSpacing: "0.08em" }}
-        >
-          {phase === "idle" ? "Start" : "Retake"}
-        </button>
-      )}
-
+          <button
+            type="button"
+            onClick={() => void startCalibration()}
+            className="db-chamfer cursor-pointer border text-base"
+            style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", fontFamily: "var(--font-mono)", letterSpacing: "0.08em" }}
+          >
+            {phase === "idle" ? "Start" : "Retake"}
+          </button>
+        )}
+      </div>
     </RouteShell>
   );
 }

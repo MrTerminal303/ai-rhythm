@@ -36,6 +36,10 @@ evidence/v4/ensomi-test-fixtures/*
 !evidence/v4/ensomi-test-fixtures/README.md
 !evidence/v4/escalation-j6.md
 !evidence/v4/skill-dock-z2z3.md
+# T15/T20 evidence written to the ROOT evidence/v4/ during the freeze —
+# allowlisted here so the same rule set covers both locations.
+!evidence/v4/reconnect-j4.md
+!evidence/v4/shield-cleanse-tests.md
 # W5 supersedes W3's `e2e/screenshots/` entry: the W5 viewport screenshots
 # are COMMITTED evidence (the named-matrix PNGs), not local artifacts.
 apps/web/public/audio/click-track.wav

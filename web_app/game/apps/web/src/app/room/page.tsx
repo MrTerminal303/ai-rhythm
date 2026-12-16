@@ -393,7 +393,7 @@ export default function RoomPage() {
   // joined and the server assigned us a slot). The create/join form renders
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
-  // W5 T16 (D42) — MY menÃ¹ background rule (the lobby is the single-player
+  // W5 T16 (D42) — MY menù background rule (the lobby is the single-player
   // menu context; the in-match panes carry their OWN rules). Now read through
   // the shell; the `lobbyRule` local is gone (the shell owns the rule).
   // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the

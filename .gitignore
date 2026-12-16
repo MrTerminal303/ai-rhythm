@@ -96,6 +96,8 @@ ensomi-model/
 
 # Claude Code session artifacts
 .claude/
+# Machine-local MCP wiring (session tooling, never app config)
+.mcp.json
 
 # Large temporary files and downloads
 *.zip

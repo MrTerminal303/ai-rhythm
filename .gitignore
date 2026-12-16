@@ -19,6 +19,7 @@ download_minimal.py
 .mypy_cache/
 .env
 AGENTS.md
+.codegraph/
 
 # W5: the design + manifest evidence pack is committed, not gitignored.
 # P1-4 (R12) + P1-1 (R18) — the root .gitignore line 9 `docs/` ignores
@@ -44,6 +45,7 @@ docs/**
 #    the pre-R18 rule was missing this; an unrelated file under
 #    web_app/game/docs/ was left unignored)
 web_app/game/docs/**
+design-principle.md
 
 # 3. Allow ONLY the explicitly-approved W5 files/paths.
 # P2-4 R24 — web_app/game/docs/ is the SOLE canonical W5 design-pack location
@@ -70,3 +72,92 @@ web_app/game/apps/web/w4-round-diag.log
 # never committed; the root .gitignore keeps it ignored.
 .codegraph/*
 
+# SDD workspace — plan execution ledger and per-task reports
+.superpowers/
+
+# Operator freeze enforcement artifacts (freeze lifted 2026-12-17)
+.git-frozen-state
+
+# PnPM cache and virtual store
+.pnpm-store/
+pnpm-debug.log
+
+# Node module installs (never committed)
+node_modules/
+
+# PNPM global store and cache
+.pnpmfile.js
+
+# Runtime generated files
+runtime/
+
+# Ensomi model directory (large model artifacts, not pnpm deps)
+ensomi-model/
+
+# Claude Code session artifacts
+.claude/
+
+# Large temporary files and downloads
+*.zip
+large/
+tmp/
+temp/
+dump-*/
+
+# Session dumps and stack traces
+*.stackdump
+*stackdump*
+*.dump
+*dump*
+
+# Log files
+*.log
+logs-*/
+
+# Test results and coverage
+coverage/
+*.coverage
+.nyc-output/
+
+# TypeScript cache
+.tsbuildinfo
+tsconfig.*.tsbuildinfo
+
+# Next.js build outputs (framework-specific)
+.next/
+out/
+
+# Next.js environment types
+next-env.d.ts
+
+# W5 screenshot artifacts (guest-only, not committed)
+web_app/game/apps/web/screenshots/
+
+# W5 diag logs (T16/T17 diag artifacts, uncommitted per freeze)
+web_app/game/apps/web/w4-helpers-diag.log
+web_app/game/apps/web/w4-round-diag.log
+
+# Agent and session artifacts
+.agents/
+bash.exe.stackdump
+bash.stackdump
+
+# Machine-local planning files
+.planning/
+
+# Acknowledgments and acknowledgment files
+claude-acknowledgment.txt
+
+# CodeGraph index (rebuilt on each session)
+codegraph.json
+
+# Current state images (session-specific)
+current-*.png
+
+# Machine-local Python venv
+venv/
+
+# Freeze lifted 2026-12-17 (W7 T31-B): the W7 evidence files under
+# web_app/game/evidence/v4/ are COMMITTED (gate records, energy sim, bot
+# report, Ensomi acceptance gate). The authoritative per-file allowlist
+# lives in web_app/game/.gitignore (the closest `evidence/*` rule wins).

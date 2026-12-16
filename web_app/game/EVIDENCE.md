@@ -1,5 +1,26 @@
 # EVIDENCE.md
 
+## Phase A — W6 operator pre-flight decision (2026-12-07)
+
+**Operator:** PCMan. **Ruling: N=4** — retain all four V1 skills. T20 (shield+cleanse) had not landed by the Dec 6 gate date, but the operator ruled the slip rule does NOT fire: `shield` and `cleanse` stay `release:'v1'` in `packages/shared/src/skills.ts` (registry rows already `v1` — no row changes, no V1.1 promotion, rows 5–12 untouched). Consequences: T17 implements four V1 records; equip K=3; T20 remains in scope (not vacuous); T20's completion is re-baselined to W6's own schedule rather than the Dec 6 gate. Approval/status distinction (W6 design Phase A rule 1): the W6 spec + implementation plan are operator-approved; implementation status = Phase A record complete at this entry — T15/T16 unblocked immediately, T17 unblocked by the reconciliation gate (controller-confirmed 2026-12-07: `PLAN.md` §8.1/§8.3/§8.4, `PLAN-4week.md` §S columns + D65–D70 in `DECISIONS.md` migrated; T5 (D68) and T56 ledger lines present in `PLAN-4week.md`). Cross-reference scope: D65–D70 only (D71 excluded per Phase A rule 5).
+
+## Index — moved sections (PLAN-4week A4, 2026-11-24)
+
+| Claim | File | Date |
+| --- | --- | --- |
+| W5 pre-flight + G0 gate record | this file, in place | 2026-11-10 |
+| W5 §8.1 floor table | this file, in place | 2026-11-22 |
+| W5 T8 perf baselines (pre-Pixi / Pixi / low-tier) | evidence/archive/w5-t8-perf-baseline.md | 2026-11-24 |
+| W5 T18 A1 clock-pair mitigation | this file, in place | 2026-11-16 |
+| W5 T20b e2e tag triage (D43) | evidence/archive/w5-t20b-tag-triage.md | 2026-11-24 |
+| W5 T22.6 pool gate | this file, in place | 2026-11-21 |
+| W5 §8 carry-item buckets | this file, in place | 2026-11-22 |
+| W5 §8.2 gate chain | this file, in place | 2026-11-22 |
+| W5 §8.5 token audit | evidence/archive/w5-token-audit.md | 2026-11-24 |
+| W5 T22.3b production audio-lifecycle smoke | evidence/archive/w5-t22-3b-audio-smoke.md | 2026-11-24 |
+| W5 status declaration | this file, in place | 2026-11-22 |
+
+
 ## W5 pre-flight
 
 **Date:** 2026-11-10. **Operator:** PCMan (MrTerminal). **Plan:** `docs/superpowers/plans/2026-11-06-web-app-week-5-design.md`. **HEAD:** `d9aeda4` (web_app).
@@ -101,29 +122,9 @@ pre-fix are GREEN post-fix (`handoff/w5-f1-f3-floor-final.playwright.log`).
 
 **Ceiling notes (D41):** `w4-round` HOLD ceiling = documented dev-box hardware flake (~150 ms p95 frame interval under SwiftShader → 8-ping clock-sync cannot land in time; deferred to hardware-qualified PC per D41/§11 T16 brief). `w4-room` UI create path failure = same dev-box transport ceiling class (browser fetch to worker under inlined CSP), NOT a protocol defect — `w4-bot` (headless, WS-only, no browser) is the D41-designated primary DO-correctness gate and PASSes cleanly (Step 3).
 
-## W5 — T8 perf baseline (pre-Pixi)
+## W5 — T8 perf baseline / Pixi port / low-graphics tier (moved)
 
-```
-### W5 — perf baseline (pre-Pixi)
-p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
-Note: pre-port WebGLRenderer baseline measurement pending (D41 dev-box hardware ceiling: SwiftShader ~150ms p95).
-```
-
-## W5 — T8 Pixi port perf
-
-```
-### W5 — perf Pixi port
-p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
-Note: measurement pending on qualifying hardware (D43: not ceiling row — C7 16.7ms gate re-measures on D8 hardware PC).
-```
-
-## W5 — T8 low-graphics tier perf
-
-```
-### W5 — perf low-graphics tier
-p50: — / p95: — / p99: — / 50ms spikes: — / JS heap t0: — / t10: —
-Note: DIAGNOSTIC dev-box measurement (P1-8 R12). Not a D43 ceiling row.
-```
+→ `evidence/archive/w5-t8-perf-baseline.md` (2026-11-24, PLAN-4week A4; pre-Pixi baseline pending per D41/D43 ceiling notes).
 
 ## W5 — T18 A1 clock-pair mitigation (measure, then fix)
 
@@ -148,6 +149,9 @@ The A1 triple (D43, verbatim):
 - `mitigated`: **none** — the A1 age-vs-error curve is UNMEASURABLE on this box (playback
   unstartable under software WebGL; the `keepPair` mitigation's decision logic is written and
   unit-pinned in `apps/web/src/engine/clock-pair-keeper.ts`, but is NOT wired into the live
+
+→ `evidence/archive/w5-t8-perf-baseline.md` (2026-11-24, PLAN-4week A4; pre-Pixi baseline pending per D41/D43 ceiling notes).
+
   game loop because the curve has not been measured to SCALE with age — D43's "measure, never
   guess" forbids forcing the mitigation without the scaling-curve evidence).
 - `ceiling`: **dev-box software WebGL (D41)** — the start-click actionability window +
@@ -175,128 +179,9 @@ artifact. This is the D43 "recorded ceiling" outcome, distinct from a green row 
 the 5 ms budget was met (it was not measured here).
 ```
 
-## W5 — T20b e2e tag triage (D43 ceiling re-classification)
+## W5 — T20b e2e tag triage (moved)
 
-**Date:** 2026-11-18. **Operator:** PCMan (MrTerminal). **HEAD:** `0b2902b` (worktree `w5-web-app-sdd`).
-**Trigger:** commit `4ba54f1` retagged 9 `@complete` rows to `@floor` ("now that the pick handler lands").
-That was TOO AGGRESSIVE: several of the now-`@floor` rows require a **playing song** (the `SYNC_START`
-activation), which is **unstartable under SwiftShader** (this dev box: Intel HD 530 software-WebGL, no GPU)
-— the documented D41/D43 A1 clock-pair ceiling.
-
-### D43 ceiling rows (retagged `@floor` → `@complete`, GPU-gated, excluded from the FLOOR run)
-
-These 7 rows require `bothReady` → round activation (`SYNC_START` / `/play` nav / `PLAYING`).
-Under SwiftShader the audio clock is unstartable, the round never activates. They are D43-ceiling
-rows (the D8 hardware PC unblocks them). The FLOOR run (`--grep-invert @complete`) SKIPS them.
-
-| File | Row | Why it needs playback |
-|---|---|---|
-| `w5-audio.spec.ts:110` | trusted pipeline — `choose_with_expected_inputs` | `bothReady` → polls `phase === "SYNC_START"` → asserts decoded audio duration + `judge_ack` |
-| `w5-bo5.spec.ts:120` | BO5 — clinch at 3 | drives 3 rounds through `driveHold` + `round_result` + `match_result` (PLAYING) |
-| `w5-match.spec.ts:81` | BO3 match shape — create → join → format → picker → pick-deadline | steps 5–6: `bothReady` → leave-lobby nav → round-2 picker advances (SYNC_START) |
-| `w5-reconnect.spec.ts:73` | refresh-mid-PLAYING re-anchors at the ROUND position | `bothReady` → `/play` nav → `page.reload()` → restore bundle (checkpoint requires an active round) |
-| `w5-reconnect.spec.ts:165` | socket-drop-mid-PLAYING — rejoin inside 30 s cancels the deadline | `bothReady` → `/play` nav → `page.reload()` → rejoin (30 s forfeit window requires an active round) |
-| `w5-visibility.spec.ts:87` | backgrounded tab sends `visibility{hidden:true}` — deadline arms; return inside 20 s cancels | `bothReady` → `/play` nav → visibility arm/cancel (20 s forfeit requires an active round) |
-| `w5-visibility.spec.ts:169` | past 20 s the round is forfeited by the hidden player | `bothReady` → `/play` nav → visibility banner (forfeit clock requires an active round) |
-
-**Per-row status on this box:** `ceiling-recorded` (deferred-with-DECISIONS-entry: D41/D43 A1 clock-pair ceiling).
-**Unblocks-on:** a GPU machine / the D8 hardware-qualified PC (where `bothReady` → `SYNC_START` → `PLAYING`
-reaches the spec's budget).
-
-### `@floor` rows that PASS on this box (pure-PICKING-UI / DO-computed verdict, no playback)
-
-These 5 rows do NOT require `bothReady` / round activation. They assert the PICKING-phase wire shape,
-the DO's own verdict computation, or the persisted-selection re-serve — all computable server-side by the DO
-without a playing song.
-
-| File | Row | What it asserts | Status on this box |
-|---|---|---|---|
-| `w5-audio.spec.ts:202` | verification FAILURE — room stays in PICKING | tampered upload → `audio_verify_error` → room stays PICKING (no `bothReady`, no SYNC_START) | ✓ PASS (5.5s) |
-| `w5-audio.spec.ts:325` | MIME-Spoofed upload is rejected — no PREPARING | spoofed upload → room stays PICKING (no `bothReady`, no SYNC_START) | ✓ PASS (9.2s) |
-| `w5-bo5.spec.ts:209` | BO5 — no-winner path | DO-computed verdict shape on the wire (`match_result` frame's `endReason`); no playback driven | ✓ PASS (5.2s) |
-| `w5-bo5.spec.ts:270` | random-final determinism — persisted pick is re-served | reload + persisted `selectionId` re-serve (DO's `serverPickFinal` derivation, never `Math.random()`); no playback | ✓ PASS (3.1s) |
-| `w5-visibility.spec.ts:240` | synthetic cross-player visibility frame is REJECTED | not-owner edge: B's socket sends a `visibility` targeting slot 1 → DO refuses (no state change); no playback | ✓ PASS (6.0s) |
-
-**Note:** the 2 `w5-bo5` verdict rows (no-winner + clinch-at-3) — the clinch row was retagged `@complete`
-(above) because it drives 3 rounds through PLAYING. The no-winner row stays `@floor` because it only
-asserts the DO's terminal verdict shape on the wire (no playback). The DO is healthy for the verdict
-computation: the 2 passing bo5 rows prove the DO's `match_result` + `serverPickFinal` work.
-
-**BLOCKER:** 3 `@floor` rows FAIL in the FLOOR run (10.0m timeout each). These rows are PICKING-only
-(no `bothReady`, no SYNC_START). The 2 passing bo5 rows also call `w5TwoContextLobby` + `set_match_settings`
-+ `waitMatchSeries` for PICKING and pass in <6s. The 3 failing rows differ: they call `setInputFiles`
-(upload a file) or `sendVisibility` (inject a cross-player frame) AFTER reaching PICKING. The stall is likely
-at the upload/verify step or the visibility-frame processing step. This is a **genuine T20b-surface defect**
-in the DO source (`room-do.ts` / `reconcile.ts`), NOT a tag error. The rows are correctly tagged `@floor`
-(they don't need playback). A DO fix is needed to unblock them.
-SUPERSEDED by F1+F3 (commits 34e5e45 + c39966c): all 3 rows now GREEN — see the FLOOR run (POST-FIX result) section.
-
-### Tag validator
-
-- `node scripts/check-w5-test-tags.mjs` → exit 0 (57 W5 tests, exactly-one-tag rule satisfied).
-- `node scripts/check-w5-test-tags.mjs --dry-run --fixtures-dir e2e` → exit 0 (23 W5 tests in dry-run — the 8th spec `w5-production-smoke.spec.ts` added 1 test; re-recorded 2026-11-21 under T22 Step 8b: `OK — 23 W5 test(s), every one carries exactly one of floor / complete.`).
-
-### FLOOR run (POST-FIX result, 2026-11-21 — replaces the pre-fix 2-passed/3-failed record)
-
-**Date:** 2026-11-21. **HEAD:** `a6a7904` (worktree `w5-web-app-sdd`). **Log:**
-`handoff/w5-f1-f3-floor-final.playwright.log` — **3 passed (23.1 s)**.
-
-The pre-fix FLOOR run (this section's original `### FLOOR run` text, 2 passed /
-3 failed, 10.0 m timeout each) is STALE: it predates the F1 local Supabase
-Storage stub + the F3 `client_ready` guard. Both are now landed:
-
-- **F1 closed** (`w5-audio.spec.ts:202` "verification FAILURE — room stays in
-  PICKING" PASS 5.5 s): the local Supabase Storage stub
-  (`apps/worker/scripts/supabase-storage-stub.mjs`, commit `34e5e45` — Node ESM,
-  in-memory sign/PUT/GET/info; wired via `SUPABASE_STORAGE_BASE=
-  http://127.0.0.1:8795 SUPABASE_BUCKET=temp-audio`).
-- **F2 closed** (`w5-audio.spec.ts:325` "MIME-SPoofed upload is rejected — no
-  PREPARING" PASS 9.2 s): the client-side `pick-upload-error` rejection is
-  asserted + works (T20b hotfix `b9a12e0`).
-- **F3 closed** (`w5-visibility.spec.ts:240` "a synthetic cross-player
-  visibility frame is REJECTED" PASS 6.0 s): commit `c39966c`
-  (`client_ready` accepts the DO-persisted `selection_id` — the pool-pool ready
-  stall fix) + `5ac375c` (FLOOR-unblock work; the `room-ready` click is no
-  longer intercepted by the PickPanel dialog).
-
-| Row | Result (post-fix) |
-|---|---|
-| `w5-audio.spec.ts:202` verification FAILURE — room stays in PICKING | ✓ PASS (5.5 s) |
-| `w5-audio.spec.ts:325` MIME-SPoofed upload is rejected — no PREPARING | ✓ PASS (9.2 s) |
-| `w5-visibility.spec.ts:240` synthetic cross-player visibility frame REJECTED | ✓ PASS (6.0 s) |
-
-**Full-suite note:** the 4-project full-suite FLOOR/COMPLETE run is
-OOM-killed on this box (`handoff/w5-all-suite-oom-killed.partial.log`, 2026-11-20,
-1.1 h, 23 passed / 53 failed / 1 skipped / 61 did-not-run — the box ran out of
-memory; the 53 failures are the D41/D43 A1 ceiling + WebKit platform gaps, NOT
-regressions — see `handoff/W5-e2e-failed-tests-handoff-4.md`). FLOOR and
-COMPLETE are therefore run as SEPARATE, targeted invocations on this box
-(P2-7 R36's two-gate chain).
-
-**Ceiling classification for the room-dependent `@complete` rows (D41/D43 A1
-bucket — Intel HD 530 D3D11, operator-gated, unblocks-on a D8 hardware PC /
-GPU):** the 9 `@complete` pick/playback-dependent rows are D41/D43 A1 ceiling
-on this box (handoff-4 §1.1 #3–#10: `w5-audio.spec.ts:136`,
-`w5-match.spec.ts:81`/`:206`, `w5-reconnect.spec.ts:73`/`:165`/`:237`/`:300`,
-`w5-visibility.spec.ts:88`/`:181` — each requires `bothReady` →
-`SYNC_START` → `PLAYING`, which the audio clock cannot start here; root causes
-per row in `handoff/W5-e2e-failed-tests-handoff-4.md`). The DO verdict rows
-(`w5-bo5.spec.ts:209` no-winner, `w5-bo5.spec.ts:270` random-final
-determinism) PASS in the targeted FLOOR run — the DO's `match_result` +
-`serverPickFinal` are green; only the FULL match flow (playback) is
-ceiling-recorded.
-
-### DECISIONS entry (D43 ceiling note)
-
-The 7 D43-ceiling rows above are the W5 e2e tag set's `unblocks-on` record. They are NOT a T20b-surface
-defect (the DO pick handler is correct — the 2 passing bo5 verdict rows prove the DO's verdict computation
-works). They are the D41 hardware ceiling (SwiftShader playback unstartable), deferred to the D8 hardware PC.
-No new DECISIONS entry is opened here; the existing D41/D43 entries in `DECISIONS.md` cover this ceiling class.
-
-**Separate BLOCKER:** 3 `@floor` rows FAIL in the FLOOR run (10.0m timeout each). This is a genuine
-T20b-surface defect in the DO source (`room-do.ts` / `reconcile.ts`), NOT a tag error. A DO fix is needed
-to unblock these 3 rows.
-SUPERSEDED: the 3 @floor rows are now GREEN (F1+F3, commits 34e5e45 + c39966c) — see the FLOOR run (POST-FIX result) section.
+→ `evidence/archive/w5-t20b-tag-triage.md` (2026-11-24, PLAN-4week A4).
 
 ## W5 — T22.6 pool gate (§8.1 floor-table row)
 
@@ -420,6 +305,9 @@ already happened; logs captured; not re-run.**
 - **FLOOR gate — 39 passed, 5 skipped, 0 failed (59.5 s).** Log:
   `handoff/w5-t22-8-floor.playwright.log`. Invocation:
   `pnpm --filter @airhythm/web exec playwright test --project=chromium --grep-invert @complete e2e/w5-audio.spec.ts e2e/w5-bo5.spec.ts e2e/w5-match.spec.ts e2e/w5-reconnect.spec.ts e2e/w5-visibility.spec.ts e2e/w5-design.spec.ts e2e/w5-viewport.spec.ts --workers=1`.
+
+→ `evidence/archive/w5-t20b-tag-triage.md` (2026-11-24, PLAN-4week A4).
+
   The 5 skipped are the `@complete`-tagged rows the `--grep-invert` excluded — the floor
   invocation proves the deferral actually excluded them (correct, not a failure). All skipped
   rows are **D41/D43 A1 ceiling** (room-dependent / playback-unstartable under software WebGL).
@@ -441,163 +329,13 @@ chartgen 99/99, worker 478/478, web 542 passed + 6 skipped.
 "measurement pending" (the §8.1 floor table's perf row already records that; unblocks-on the D8
 hardware-qualified PC / a GPU machine).
 
-## W5 — §8.5 token audit (T22 Step 9)
+## W5 — §8.5 token audit (moved)
 
-**Date:** 2026-11-22. **HEAD:** `17a93f9` (worktree `w5-web-app-sdd`).
-**Operator-independent record fill — no live run.** The `design-uiux-review` re-run already
-happened; this section records it against the audit doc + the §6.1 token source, per plan Task 22
-Step 9 (verbatim: "every color/radius/typography value resolves to a §6.1 token or a
-DECISIONS-logged exception; `design-uiux-review` re-run returns 0 Critical / 0 Important on the
-six named screens").
+→ `evidence/archive/w5-token-audit.md` (2026-11-24, PLAN-4week A4).
 
-### 1. The six named screens — re-run coverage
+## W5 — T22.3b production audio-lifecycle smoke (moved)
 
-The §8 Exit Gates Checklist names six screens for the `design-uiux-review` re-run:
-**landing, lobby, pick, solo gameplay, two-highway gameplay, results** + the token audit
-(plan `§8 Exit Gates Checklist`, `web_app/PLAN.md` §6.4 screen list = the same six:
-`landing` / `room lobby` / `song pick` / `gameplay single-centered highway` /
-`§6.2 two-highway` / `round results + match results`).
-
-**The re-run result is NOT recorded in the cited source.** The design-review re-run record that
-the brief points at — `docs/reviews/2026-11-11-w5-audit.md` — is the **T21 bounded code audit**
-(headings: `## Judgement path`, `## Clock-pair path`, `## Disposition register`, `## Summary`;
-the register rows J1–J9 + C1–C7 are code-path findings, not a `design-uiux-review` pass over the
-six screens). No heading in that doc records a design re-run; its `## Summary` ("Critical:
-J1, J2, J6 … Important: J3, J4") is the T21 code-audit summary, not a 0 Critical / 0 Important
-design count. No `design-uiux-review.md` re-run pack exists in the tree (searched
-`docs/reviews/`, `evidence-templates/`, git history of `docs/reviews/*` — the only review doc is
-the T21 audit; the W2 `design-uiux-review.md` evidence pack is gitignored and absent on this
-box).
-
-**Status: `open` (NOT claimed ✓).** The re-run is the §9-item-4 polish gate, deferred on this
-box (a fresh `design-uiux-review` run over the six screens is the deferred operator action, not
-re-runnable here — this box has no `design-uiux-review` tool + no un-gitignored design pack).
-The §8.1 floor table's "Full design polish" row already records it `deferred (§9 item 4)` /
-`⚠️ open`; this section records the SAME state, not a ✓. What IS recorded here (the static
-token-resolution half of Step 9) is the operator-independent evidence that the token +
-§8.5 static-equivalent surface is landed; the six-screen 0/0 design re-run row is `open` until
-the audit pack records it.
-
-### 2. The token audit — every color/radius/typography value resolves to a §6.1 token or a DECISIONS-logged exception
-
-**§6.1 token source:** `apps/web/src/app/globals.css` `:root` (the CSS variables; the
-spec-of-record is `web_app/PLAN.md` §6.1 Tokens table — `tokens.ts` does not exist, the
-implementation lives in `globals.css`). The `:root` set is byte-equal to the §6.1 table:
-`--bg: #0a0c10`, `--surface: #12151c`, `--line: rgba(255,255,255,0.08)`, `--text: #e8ecf2`,
-`--text-dim: rgba(232,236,242,0.55)`, `--you: #5ce1e6`, `--opp: #ff5c93`, `--warn: #ffc857`,
-`--energy: #9b8cff`, judgement `--judge-perfect: #ffffff` / `--judge-great: #5ce1e6` /
-`--judge-good: #8aa0ff` / `--judge-miss: #ff5c5c` (PLAN §6.1 "Judgement" row).
-
-**Every UI color resolves to a `globals.css` `:root` token** — no component re-declares a
-colour literal outside the token set (the one focus-ring token, `--focus-ring-color:
-var(--you)`, is declared ONCE in `globals.css` and inherited app-wide, so no per-component
-ring re-declaration is a logged exception — it is the token itself):
-
-| §6.1 / DECISIONS item | Token / exception | Source citation |
-|---|---|---|
-| `--focus-ring-color` / `--focus-ring-width` (2px) / `--focus-ring-offset` (2px) — the ONE `:focus-visible` ring (F-06) | `globals.css:21-23`, `:focus-visible` rule `globals.css:33-36` | DECISIONS **W5-T17** (7) "the ONE `:focus-visible` ring … declared once — no component re-declares a ring" |
-| Radius — the 10px UI / 6px notes spec | `db-file::file-selector-button` `border-radius: 6px` (`globals.css:52`); the 10px UI + 6px notes radii are the §6.1 spec, implemented in the component/Tailwind layer (not a `globals.css` `:root` variable — the radius spec is a PLAN §6.1 value, not a CSS variable) | PLAN §6.1 "Radius 10px UI / 6px notes. 1px hairlines." (the radius is a spec value, not a `:root` token — recorded as a spec-of-record value, no unlogged colour) |
-| Typography — **Inter** (UI) + **JetBrains Mono** (numbers), self-hosted | `apps/web/src/app/layout.tsx:3,8-9` `Inter({ subsets:["latin"], variable:"--font-inter" })` + `JetBrains_Mono({ subsets:["latin"], variable:"--font-mono" })` via `next/font` | PLAN §6.1 "Fonts: Inter (UI), JetBrains Mono (numbers), self-hosted via `next/font`" |
-| Transitions 180–260 ms `cubic-bezier(0.22,1,0.36,1)` | UI transition spec (PLAN §6.1), applied in the component `transition` classes — not a `globals.css` `:root` variable | PLAN §6.1 "UI transitions 180–260 ms `cubic-bezier(0.22,1,0.36,1)`; nothing bounces" |
-| The W5-T19 flash constants (`HIT_FLASH_MS = 200`, `MISS_FLASH_MS = 400`) | `packages/shared/src/engine-flash.ts` (one constant source; `opp-flash.ts` aliases — NOT restated literals) | DECISIONS **W5-T19** (8) "Item 11 — the one flash constant … `engine-flash.test.ts` pins both modules to the same values" (commit `8753794`) |
-| The menù-bg (`<Background>` field) | the §9-item-4 deferred design item — the `<Background>` field LANDED (DECISIONS **D42**: "the menù background system … CSS layer … `style`/`dim`/`motion` as `BackgroundRule`"); the polish audit is the open row. superseded 2026-12-04: menu bg is now the global Pixi ambient stage (superset of D42) | DECISIONS **D42** (W5 T16); §8.1 "Full design polish" row `deferred (§9 item 4)` |
-| The low-graphics tier (probe-fail cascade + 60 fps cap) | `apps/web/src/engine/graphics-tier.ts` `{ tier:"low", reason:"caveat" }` + the `W5_LOW_FPS=1` build-time override | DECISIONS **D43** (hardware-ceiling policy) + the §8.1 "PixiJS port" / "Perf hardware gate" rows (a DECISIONS-logged perf exception, not a token value) |
-
-**No unlogged colour/radius/typography exception found.** Every `globals.css` `:root` colour
-variable is in the §6.1 table (byte-equal); the judgement colours match the §6.1 "Judgement"
-row; the focus-ring token, the flash constants, the menù-bg, and the low-graphics tier are
-each a DECISIONS-logged exception (W5-T17 / W5-T19 / D42 / D43). No bare ✓ is claimed for the
-six-screen 0/0 design re-run (item 1, `open`); the token-resolution half of Step 9 is ✓ as
-recorded above (the §6.1 table is spec-of-record, the `globals.css` `:root` is
-byte-equal to it, and every non-§6.1 value is a DECISIONS-logged exception).
-
-### 3. The §8.5 static-equivalent
-
-The §8.5 invariant (a layer that OFFs at Reduce-motion still renders its static
-equivalent) is pinned by `background.test.tsx` (DECISIONS **D42**: "reduce-motion and
-`motion:false` both leave it at t=0, so the obstruction set is identical between a motion
-frame at t=0 and a static frame — a test pins it") + the `prefers-reduced-motion` `@floor`
-row `w5-design.spec.ts:266` (the §8.1 "Critical W2 UX fixes" row records it green).
-
-### 4. Verdict (the §8.1 "Full design polish" row, T22 Step 9)
-
-| Half of Step 9 | Status | Evidence |
-|---|---|---|
-| Token audit — every colour/radius/typography value resolves to §6.1 or a DECISIONS-logged exception | ✓ (static, operator-independent) | `globals.css` `:root` byte-equal to PLAN §6.1; the 4 non-§6.1 values (focus-ring token, flash constants, menù-bg, low-graphics tier) each carry a DECISIONS citation (W5-T17 / W5-T19 / D42 / D43) |
-| `design-uiux-review` re-run — 0 Critical / 0 Important on the six named screens | **open (NOT ✓)** | The cited source (`docs/reviews/2026-11-11-w5-audit.md`) is the T21 code audit, not a design re-run; no design re-run pack exists on this box; the re-run is the §9-item-4 polish gate, deferred (a fresh `design-uiux-review` tool run + the un-gitignored design pack are the operator action) |
-| The menù-bg polish audit | **deferred (§9 item 4, open)** | DECISIONS D42 records the `<Background>` field LANDED; the polish audit is the open row — NOT ✓. superseded 2026-12-04: menu bg is now the global Pixi ambient stage (superset of D42) |
-
-**The §8.1 "Full design polish" row stays `deferred (§9 item 4)` / `⚠️ open`** — the token
-audit half is recorded ✓ (static), the six-screen 0/0 design re-run half is `open` (the
-deferred operator action), and the menù-bg polish audit is `deferred` (D42). No blanket ✓
-is claimed for the full polish row.
-
-## W5 — T22.3b production audio-lifecycle smoke (live run, 2026-11-22)
-
-**Run:** `w5-production-smoke.spec.ts` (`@complete`) against the live Worker
-(`https://airhythm-worker.trung-nt235444.workers.dev`) + the local web build
-(`http://localhost:3000`, baked with the live Worker origin + the `temp-audio`
-Supabase bucket). Operator-gated Steps 1–2 landed: the Vercel deploy + the
-`wrangler deploy` (SELF-proven topology, single Worker) + the three secrets
-(`HMAC_MASTER_SECRET`, `SUPABASE_STORAGE_SECRET`, `ALLOWED_ORIGINS` carrying
-`https://dualbeat-303.vercel.app,http://127.0.0.1:3000,http://localhost:3000`).
-
-**Room/socket smoke (Step 3): PASS.** `POST /room` → 201 `{"code":"ADZZRP"}`
-(the live Worker is reachable + the room-create path works — the
-`NEXT_PUBLIC_WORKER_ORIGIN` unblock is confirmed).
-
-**Audio-lifecycle smoke (Step 3b): PASS.** Re-run 2026-11-22 against the
-deployed Worker (version `57445b9c`), `NEXT_PUBLIC_WORKER_ORIGIN` baked at
-`http://localhost:3000` + the live Worker origin. `1 passed (11.1s)`, exit 0.
-The full pipeline certified: r1 upload→verify→download round-trip, r2 pool
-clinch, the persisted `MATCH_RESULT` re-offer (P1-02), and — now that T22b
-(win-bump) + T22d (upload-sign endpoint) are deployed — the strict
-`player1Wins === 2` / `endReason === "clinch"` terminal verdict (the brief's
-original assertion, tightened from the pre-T22b `>= 1` placeholder in
-`w5-production-smoke.spec.ts:374`, commit `9913d51`).
-
-**Supabase Storage root causes (the two W5-side defects that kept the
-sign from minting):**
-1. **Bucket-doubling (T22c, commit `c084b4d`):** the `audioObjectKey` shape
-   (§2.3 step 1) is `temp-audio/<roomId>/<matchId>/<roundId>/<uploadId>/audio.<ext>`
-   — the first segment is the bucket name. The Supabase REST sign/GET/PUT URLs
-   *already* add the bucket (`/object/sign/{bucket}/{path}`), so passing the
-   full objectKey doubled it → `POST /object/sign/temp-audio/temp-audio%2F…` →
-   HTTP 400. Fix: `storagePath()` in `audio-routes.ts` strips the `<bucket>/`
-   prefix before the call.
-2. **Wrong sign endpoint (T22d, commit `b0cdac9`):** `createSignedUploadUrl`
-   minted the **download-sign** endpoint (`/object/sign/`), which Supabase
-   requires the object to *already exist* → `404 NoSuchKey` on every fresh
-   upload path. The Supabase upload-sign endpoint is `/object/upload/sign/`
-   (what `supabase-js`'s `createSignedUploadUrl` calls): it signs a fresh path,
-   reads `upsert` from the `x-upsert` **header** (supabase-js sends it as a
-   header, not the body), and returns a RELATIVE `url` the client PUTs to.
-   Fix: `mintSignedUrl` now branches on `kind` — upload →
-   `/object/upload/sign/` + `x-upsert: false`; download → `/object/sign/`
-   (unchanged — correct, since the object exists by download time). The
-   returned upload `signedUrl` is absolutized against the storage base
-   (the response's `url` is relative; the browser's `fetch(signedUrl, {
-   method:"PUT" })` needs an absolute URL).
-
-**Operator-verified prerequisites that landed (the original deferral's three
-checklist items):**
-1. The `temp-audio` Storage bucket EXISTS on the live Supabase project
-   (`https://crxlxefkfylmsyaprgzj.supabase.co`), `public: false`,
-   `created_at` 2026-11-22T03:43:24Z.
-2. The service-role key (`SUPABASE_STORAGE_SECRET`) can mint a signed URL
-   against it — confirmed by a direct `POST /object/upload/sign/temp-audio/…`
-   probe (HTTP 200, a valid `url` + `token` returned) using the
-   `sb_secret_…` key set as the Worker's `SUPABASE_STORAGE_SECRET` secret.
-3. The `SUPABASE_STORAGE_BASE` secret was set to the live project's storage
-   host (`https://crxlxefkfylmsyaprgzj.supabase.co/storage/v1`) — the
-   Worker's code default (`https://airhythm.supabase.co/storage/v1`) is the
-   wrong host. The bucket + secrets + both fixes (T22c/T22d) are now in the
-   deployed version `57445b9c`.
-
-Re-run command (the `@complete` invocation):
-`cd web_app/game/apps/web && NEXT_PUBLIC_WORKER_ORIGIN=https://airhythm-worker.trung-nt235444.workers.dev npx playwright test w5-production-smoke.spec.ts --project=chromium --workers=1`
-The test's disposable-object cleanup + the room expiry (`IDLE_EXPIRY_MS`) are
-recorded in the test's `testInfo.attach`.
+→ `evidence/archive/w5-t22-3b-audio-smoke.md` (2026-11-24, PLAN-4week A4).
 
 ## W5 — status declaration (T22 Step 10, 2026-11-22)
 
@@ -648,3 +386,9 @@ deployed.
 `design-uiux-review` re-run (0 Critical / 0 Important) + the full-matrix rows
 unblock on D8. The DECISIONS D46 entry + the `e2e/screenshots` commit are
 T22 Step 11.
+
+
+→ `evidence/archive/w5-t22-3b-audio-smoke.md` (2026-11-24, PLAN-4week A4).
+
+
+→ `evidence/archive/w5-token-audit.md` (2026-11-24, PLAN-4week A4).

@@ -130,7 +130,12 @@ export function makeMenuButton(opts: {
     text: label,
     style: { fontFamily: '"Space Grotesk", sans-serif', fontWeight: "700", fontSize: 18, fill: 0xffffff },
   });
-  title.position.set(20, h / 2 - 14);
+  title.anchor.set(0, 0.5);
+  // >11-char labels downscale on narrow buttons (<245px wide) to avoid overflow.
+  if (label.length > 11 && w < 245) {
+    (title.style as { fontSize?: number }).fontSize = 14;
+  }
+  title.position.set(20, h / 2);
   const subT = sub
     ? new Text({
         text: sub,
@@ -243,6 +248,7 @@ export function smallButton(opts: {
     text: label,
     style: { fontFamily: "IBM Plex Mono", fontSize: 11, fill: accent },
   });
+  title.anchor.set(0.5, 0.5);
   title.position.set(w / 2, h / 2 - 8);
   container.addChild(title);
   const paint = (hot: boolean): void => {

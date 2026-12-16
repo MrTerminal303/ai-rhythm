@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { canonicalizeBeatmap } from "@airhythm/shared";
+import { decodeAudio, type AudioPCM } from "@ensomi/runtime";
 import { importChartWithAudio, sha256Hex, type AudioMeta } from "../../library/db.js";
-import { canonicalizeGeneratedChart } from "./generate-boundary.js";
 import { decideGenerateUi, GENERATE_TIMEOUT_MS, GENERATOR_ID, type GenerateUiDecision } from "./generate-q10.js";
-import { runFluxV1 } from "./generate-run.js";
+import { runEnsomi } from "./generate-ensomi.js";
 import { RouteShell } from "../../components/route-shell.js";
 
 type ImportWarning = { code: string; message: string };
@@ -54,6 +54,15 @@ interface AudioPick {
   file: File;
   durationMs: number;
   meta: AudioMeta;
+  // W7 T29 — the Ensomi generate flow's decode artifacts, produced by
+  // @ensomi/runtime's MAIN-THREAD decodeAudio (R6) at pick time: the Mel
+  // (24000 Hz) + BeatThis (22050 Hz) streams the worker needs and the Mel
+  // rate. The plain import-chart flow keeps its own AudioContext decode.
+  pcm: AudioPCM;
+  sampleRate: number;
+  // W7 T30 — display fields for the done card (generated vs imported)
+  title: string;
+  artist: string;
 }
 interface ChartPick {
   parsed: unknown; // canonicalized Beatmap (or the object the store's parseBeatmap accepts)
@@ -92,6 +101,10 @@ function aggregateWarnings(warnings: ImportWarning[]): GroupedWarning[] {
 }
 
 // W3 T25b fix r1 — the e2e seam (same NEXT_PUBLIC_E2E gate as `__lib` / `__w2`).
+// W7 T29 Step 9 adds `holdGeneration`/`releaseGeneration`: a deterministic
+// barrier that parks an in-flight run so Playwright can inspect the visible
+// SYNTHESIZING… state and the disabled Generate button BEFORE releasing —
+// it never relies on real inference timing.
 declare global {
   interface Window {
     __importTest?: {
@@ -101,6 +114,10 @@ declare global {
       progressPeak(): number;
       /** How many generation runs have been STARTED on this page. */
       generationCount(): number;
+      /** Park the NEXT generation before it starts (returns once parked). */
+      holdGeneration(): void;
+      /** Release a generation parked by holdGeneration(). */
+      releaseGeneration(): void;
     };
   }
 }
@@ -111,9 +128,11 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<{ chartId: string; source: "import" | "generate" } | null>(null);
-  // W3 T25 (B8b) — Generate-with-flux-v1 state. `generating` gates the button, `progress`
-  // is the 0..100 percentage the generator reports, `genDecision` is the Q10 failure surface
-  // (Retry / Cancel), and `abortRef` holds the AbortController for the in-flight run.
+  // W3 T25 (B8b) — Generate state. W7 T29: the generator is Ensomi R2 (worker,
+  // no per-chunk progress — the progress bar holds at its value while the run
+  // is in flight). `generating` gates the button, `genDecision` is the Q10
+  // failure surface (Retry / Cancel), and `abortRef` holds the AbortController
+  // for the in-flight run.
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   // W3 T25b fix r1 — the Q10 decision is stored WHOLE, not just its message: the
@@ -133,10 +152,23 @@ export default function ImportPage() {
   const timeoutMsRef = useRef(GENERATE_TIMEOUT_MS);
   // The generator's progress is reported in percentages; the seam records the
   // HIGHEST value seen so a fast run cannot be missed by a polling observer.
+  // T29: there is no per-chunk progress from the worker, so the peak jumps to
+  // 100 only when the run settles; the bar itself is indeterminate-looking
+  // (holds at a value) during the run.
   const progressPeakRef = useRef(0);
   // How many generation runs have been STARTED — the e2e seam reads it to prove
   // that Retry really starts ANOTHER run.
   const generationCountRef = useRef(0);
+  // W7 T29 Step 9 — the deterministic in-flight barrier: when armed (holdGateRef
+  // holds a pending promise), the next run parks until releaseGeneration() and
+  // Playwright can inspect the visible in-flight state first.
+  const holdGateRef = useRef<Promise<void> | null>(null);
+  const holdReleaseRef = useRef<(() => void) | null>(null);
+  // T29 Step 3 — the star/seed request knobs (defaults match the /ensomi page:
+  // star 3.5, seed 0). Refs, not state: a run reads them once at start, and the
+  // seam-free inputs update them without re-rendering an in-flight run.
+  const starRef = useRef(3.5);
+  const seedRef = useRef(0);
   // .osz archives with >1 difficulty stay in pending state; the user picks one, then parses.
   const [difficulties, setDifficulties] = useState<string[]>([]);
   const [difficulty, setDifficulty] = useState("");
@@ -152,9 +184,9 @@ export default function ImportPage() {
   // W3 T25b fix r1 — the e2e seam. Same NEXT_PUBLIC_E2E gate as the library
   // page's `__lib` and the play page's `__w2` (inlined at build by the
   // Playwright webServer's NEXT_PUBLIC_E2E=1). It lets the journey drive the
-  // Q10 over-budget path with a TINY budget — the only honest way to observe
-  // Retry / Cancel in a browser, since a real 240 s track finishes inside the
-  // 20 s budget. Production builds leave it unset → the seam is absent.
+  // Q10 over-budget path with a TINY budget and — T29 Step 9 — park an
+  // in-flight run deterministically. Production builds leave it unset → the
+  // seam is absent.
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_E2E === "1") {
       window.__importTest = {
@@ -163,6 +195,16 @@ export default function ImportPage() {
         },
         progressPeak: () => progressPeakRef.current,
         generationCount: () => generationCountRef.current,
+        holdGeneration: () => {
+          holdGateRef.current = new Promise<void>((resolve) => {
+            holdReleaseRef.current = resolve;
+          });
+        },
+        releaseGeneration: () => {
+          holdReleaseRef.current?.();
+          holdReleaseRef.current = null;
+          holdGateRef.current = null;
+        },
       };
     }
   }, []);
@@ -216,10 +258,36 @@ export default function ImportPage() {
         fail(`Audio exceeds the decoded-memory cap (~160 MB of PCM) — ${decoded.length} samples × ${decoded.numberOfChannels} ch > ${MAX_DECODED_SAMPLES}`);
         return;
       }
+      // W7 T29 (R6): the GENERATE flow decodes with @ensomi/runtime's
+      // main-thread decodeAudio — it produces the Mel (24000 Hz) + BeatThis
+      // (22050 Hz) streams the worker's pipeline needs and handles Opus/MP3
+      // the worker's Wasm decoder cannot. The plain import-chart flow above
+      // keeps its own AudioContext decode. If the Ensomi decode fails (an
+      // exotic container WebAudio accepts but Symphonia's codec table does
+      // not), the pick still imports — Generate is the only thing disabled.
+      let pcm: AudioPCM | null = null;
+      let melRate = 0;
+      try {
+        const ensomi = await decodeAudio(await file.arrayBuffer());
+        pcm = ensomi.pcm;
+        melRate = ensomi.sampleRate;
+      } catch {
+        pcm = null;
+        melRate = 0;
+      }
+      if (!pcm) {
+        fail("Audio decoded for import, but the Ensomi generator cannot read this container — try .wav / .mp3 / .ogg");
+        return;
+      }
+      const baseTitle = file.name.replace(/\.\w+$/, "");
       const pick: AudioPick = {
         file,
         durationMs,
         meta: { durationMs, sampleRate: decoded.sampleRate, channels: decoded.numberOfChannels },
+        pcm,
+        sampleRate: melRate,
+        title: baseTitle,
+        artist: GENERATOR_ID,
       };
       audioRef.current = pick;
       setAudio(pick);
@@ -327,12 +395,16 @@ export default function ImportPage() {
     }
   };
 
-  // ---- W3 T25 (B8b) — Generate with flux-v1: audio only, no chart file needed.
+  // ---- W7 T29 — Generate with Ensomi R2: audio only, no chart file needed.
   //
-  // The selected `File` is RE-DECODED here in a FRESH AudioContext: `onAudioChange`
-  // closes its own context and keeps only the metadata, and a decoded AudioBuffer is
-  // never held in React state. The audioHash is computed over the SAME ArrayBuffer
-  // bytes that `importChartWithAudio` hashes, so the chart's songKey/audioHash agree.
+  // The audio was ALREADY decoded at pick time (R6: @ensomi/runtime's
+  // main-thread decodeAudio — the pick carries pcm + sampleRate). Here the
+  // original bytes are re-read, hashed for the songKey (the hash importChart
+  // will compute over the same bytes), and handed to the adapter, which
+  // transfers them into the worker. The worker's cleaned .osu comes back and
+  // the adapter converts it parseOsu → candidateFromParsed → durationMs
+  // override → canonicalizeGeneratedChart — the SAME boundary an imported
+  // chart crosses (one validation boundary, one atomic store write).
   const runGenerate = async (): Promise<void> => {
     // The ref is the guard, not the state: `generating` in this closure is the value
     // from the render that produced the handler, so two rapid clicks could both pass
@@ -346,36 +418,53 @@ export default function ImportPage() {
     setGenDecision(null);
     setProgress(0);
     progressPeakRef.current = 0;
-    let ctx: AudioContext | null = null;
     // The pick this run belongs to. If the user re-picks the audio while the run
     // is in flight, `audioRef.current` no longer points at this object and the
     // run's result is discarded instead of being published for the new pick.
     const pick = audio;
+    // T29 Step 9 — the e2e barrier: an armed gate parks the run (visible
+    // SYNTHESIZING…, Generate disabled) until releaseGeneration() fires.
+    if (holdGateRef.current) {
+      const gate = holdGateRef.current;
+      holdGateRef.current = null;
+      await gate;
+      // A cancel (or unmount) while parked must NOT resume into a run.
+      if (controller.signal.aborted) {
+        abortRef.current = null;
+        setGenerating(false);
+        return;
+      }
+    }
     try {
       const audioBytes = await pick.file.arrayBuffer();
-      // `decodeAudioData` DETACHES the ArrayBuffer it is handed — so it gets a COPY.
-      // The original `audioBytes` must survive intact: it is what gets hashed (here and
-      // again inside `importChartWithAudio`) and what the library stores.
+      // Hash BEFORE the adapter's transfer detaches the buffer: the songKey
+      // here and the audioHash importChartWithAudio computes must agree.
       const audioHash = await sha256Hex(audioBytes);
-      ctx = new AudioContext();
-      const buffer = await ctx.decodeAudioData(audioBytes.slice(0));
-      const candidate = await runFluxV1(buffer, {
-        audioHash,
+      // The adapter's transfer-list postMessage DETACHES the buffer it sends —
+      // hand it its OWN copy, so this scope's audioBytes stays alive for the
+      // store call below (a detached buffer throws DataCloneError in
+      // IndexedDB and silently hashes to the empty digest — C1 fix r1).
+      const { beatmap } = await runEnsomi({
+        star: starRef.current,
+        seed: seedRef.current,
+        title: pick.file.name.replace(/\.\w+$/, ""),
+        artist: GENERATOR_ID,
         timeoutMs: timeoutMsRef.current,
+        songKey: `file:${audioHash}`,
         signal: controller.signal,
-        onProgress: (pct) => {
-          progressPeakRef.current = Math.max(progressPeakRef.current, pct);
-          setProgress(pct);
+        audio: {
+          bytes: audioBytes.slice(0),
+          pcm: pick.pcm,
+          sampleRate: pick.sampleRate,
+          durationMs: pick.durationMs,
         },
       });
       // Persist through the SAME boundary as an imported chart — one validation
-      // boundary, one atomic store write, one Play link.
+      // boundary, one atomic store write, one Play link. The chart arrives
+      // ALREADY canonicalized (the adapter's conversion path ends in
+      // canonicalizeGeneratedChart), so both origins share one chartJson shape
+      // and one chartHash convention.
       //
-      // W3 T25b fix r1: the chart is CANONICALIZED first. `assembleChart` emits
-      // notes with no `tier`; every imported row carries `tier: "primary"`. Without
-      // this the two origins had different chartJson shapes (and so different
-      // chartHash conventions). The canonicalization belongs HERE — at the store
-      // boundary — and not in the pure package (R24).
       // The user re-picked the audio while this run was in flight → the chart
       // belongs to a selection that no longer exists. Discard it BEFORE it is
       // stored, so no orphan library row is created for a replaced file. (The
@@ -383,24 +472,25 @@ export default function ImportPage() {
       // window where it had already finished generating.)
       if (audioRef.current !== pick) return;
       const { chartId } = await importChartWithAudio({
-        chart: canonicalizeGeneratedChart(candidate.chart),
+        chart: beatmap,
         audioBytes,
-        audioMeta: pick.meta,
+        audioMeta: pick.meta, // decode already happened for the Q18 caps (T18 metadata contract)
       });
+      progressPeakRef.current = 100;
+      setProgress(100);
       setDone({ chartId, source: "generate" });
     } catch (err) {
       // Q10: a failure (or the budget) is a VISIBLE state with Retry / Cancel —
-      // never a silent generator switch. flux-v1 stays the only generator.
+      // never a silent generator switch. ensomi-r2 stays the only generator.
       // The DECISION is the pure `decideGenerateUi` table (unit-tested); this is
       // only the wiring. A USER-initiated cancel is not a failure: the run simply
       // stops (the progress block disappears and Generate re-enables). The
-      // generator's own budget timeout does NOT set the abort flag, so it
-      // surfaces here as a failure with a `timeout` code.
+      // request budget timeout does NOT set the abort flag, so it surfaces here
+      // as a failure with a `timeout` code.
       const decision = decideGenerateUi({ cancelled: controller.signal.aborted, error: err });
       setGenDecision(decision.showError ? decision : null);
     } finally {
       abortRef.current = null;
-      if (ctx && ctx.state !== "closed") void ctx.close();
       setGenerating(false);
     }
   };
@@ -435,18 +525,20 @@ export default function ImportPage() {
   return (
     <RouteShell title="Import" backHref="/">
       {/* Task 9b — two-column tactical layout: 01 source dropzones left, the
-          flux-v1 synthesis panel right. */}
-      <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-2">
-        <section aria-label="Source files" className="flex flex-col gap-4">
+          Ensomi R2 synthesis panel right. */}
+      <div className="grid w-full grid-cols-1 md:grid-cols-2" style={{ gap: "var(--layout-grid-gap)" }}>
+        <section aria-label="Source files" className="flex flex-col" style={{ gap: "var(--layout-section-gap)" }}>
           <h2 className="text-xs tracking-[0.2em]" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
             01 // SOURCE FILES
           </h2>
           <div
-            className="db-chamfer-sm flex flex-col gap-3 p-4"
+            className="db-chamfer-sm flex flex-col"
             style={{
               border: "1px dashed var(--line-bright)",
               background: "var(--surface)",
               transition: "border-color 200ms cubic-bezier(0.22,1,0.36,1), box-shadow 200ms cubic-bezier(0.22,1,0.36,1)",
+              padding: "var(--layout-card-padding)",
+              gap: "var(--layout-card-gap)"
             }}
           >
             <div className="flex items-center justify-between">
@@ -459,7 +551,7 @@ export default function ImportPage() {
                 accept={AUDIO_EXTENSIONS.join(",")}
                 onChange={(e) => void onAudioChange(e)}
                 data-testid="import-audio-input"
-                className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+                className="db-file w-full max-w-full min-w-0 cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
                 style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--bg)" }}
               />
             </label>
@@ -470,11 +562,13 @@ export default function ImportPage() {
             )}
           </div>
           <div
-            className="db-chamfer-sm flex flex-col gap-3 p-4"
+            className="db-chamfer-sm flex flex-col"
             style={{
               border: "1px dashed var(--line-bright)",
               background: "var(--surface)",
               transition: "border-color 200ms cubic-bezier(0.22,1,0.36,1), box-shadow 200ms cubic-bezier(0.22,1,0.36,1)",
+              padding: "var(--layout-card-padding)",
+              gap: "var(--layout-card-gap)"
             }}
           >
             <div className="flex items-center justify-between">
@@ -487,7 +581,7 @@ export default function ImportPage() {
                 accept=".osu,.osz"
                 onChange={(e) => void onChartChange(e)}
                 data-testid="import-file-input"
-                className="db-file cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
+                className="db-file w-full max-w-full min-w-0 cursor-pointer rounded-[6px] border px-3 py-2 text-sm hover:border-[var(--you)]"
                 style={{ color: "var(--text)", borderColor: "var(--line)", background: "var(--bg)" }}
               />
             </label>
@@ -524,8 +618,9 @@ export default function ImportPage() {
               onClick={() => void onSubmit()}
               disabled={submitting}
               data-testid="import-submit"
-              className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-base disabled:cursor-not-allowed disabled:opacity-50"
+              className="db-chamfer-sm w-fit cursor-pointer border text-base disabled:cursor-not-allowed disabled:opacity-50"
               style={{
+                padding: "var(--layout-button-padding)",
                 borderColor: "var(--line-bright)",
                 background: "var(--surface-alt)",
                 color: "var(--you)",
@@ -537,34 +632,93 @@ export default function ImportPage() {
           )}
         </section>
 
-        <section aria-label="Flux-v1 synthesis" className="flex flex-col gap-4">
+        <section aria-label="Ensomi R2 synthesis" className="flex flex-col" style={{ gap: "var(--layout-section-gap)" }}>
           <h2 className="text-xs tracking-[0.2em]" style={{ color: "var(--energy)", fontFamily: "var(--font-mono)" }}>
-            02 // FLUX-V1 SYNTHESIS
+            02 // ENSOMI R2 SYNTHESIS
           </h2>
           <p className="max-w-md text-xs" style={{ color: "var(--text-dim)" }}>
             No chart? Synthesize one from the audio — {GENERATOR_ID} runs locally, audio never leaves
             this device.
           </p>
-          <button
-            type="button"
-            data-testid="generate-button"
-            onClick={() => void runGenerate()}
-            disabled={!audio || submitting || generating || done !== null}
-            className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-            style={{
-              borderColor: "var(--line-bright)",
-              background: "var(--surface-alt)",
-              color: "var(--you)",
-              fontFamily: "var(--font-mono)",
-              letterSpacing: "0.08em",
-            }}
-          >
-            {generating ? "Generating…" : "Generate with flux-v1"}
-          </button>
+          {/* Visual separator showing this is only needed when no .osu/.osz chart is provided */}
+          <div className="relative" style={{ marginBottom: "var(--layout-section-gap)" }}>
+            <div className="absolute inset-0 flex items-center" style={{ borderBottom: "1px dashed var(--line)" }} />
+            <span className="relative bg-surface px-2 text-xs" style={{ color: "var(--text-dim)" }}>
+              OPTIONAL: Only needed without .osu/.osz chart
+            </span>
+          </div>
+          <div className="flex flex-wrap text-sm" style={{ color: "var(--text-dim)", gap: "var(--layout-control-gap)" }}>
+            <label>
+              Star (1.0–10.0)
+              <input
+                type="number"
+                min={1.0}
+                max={10.0}
+                step={0.5}
+                defaultValue={3.5}
+                onChange={(e) => {
+                  starRef.current = Number(e.target.value);
+                }}
+                data-testid="generate-star"
+                className="ml-2 w-20 rounded-[6px] border px-2 py-1"
+                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+              />
+            </label>
+            <label>
+              Seed (≥0, 0 = random)
+              <input
+                type="number"
+                min={0}
+                defaultValue={0}
+                onChange={(e) => {
+                  seedRef.current = Number(e.target.value);
+                }}
+                data-testid="generate-seed"
+                className="ml-2 w-24 rounded-[6px] border px-2 py-1"
+                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)" }}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="generate-seed-random"
+              onClick={() => {
+                seedRef.current = Math.floor(Math.random() * 2147483647);
+              }}
+              className="db-chamfer-sm cursor-pointer border px-3 py-1.5 text-xs self-end"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+            >
+              Randomize
+            </button>
+          </div>
+          <div style={{ marginTop: "var(--layout-section-gap)" }}>
+            <button
+              type="button"
+              data-testid="generate-button"
+              onClick={() => void runGenerate()}
+              disabled={!audio || submitting || generating || done !== null}
+              className="db-chamfer-sm w-fit cursor-pointer border disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                borderColor: "var(--line-bright)",
+                background: "var(--surface-alt)",
+                color: "var(--you)",
+                fontFamily: "var(--font-mono)",
+                letterSpacing: "0.08em",
+                padding: "var(--layout-button-padding)",
+                fontSize: "0.875rem"
+              }}
+            >
+              {generating ? "Generating…" : "Generate with Ensomi R2"}
+            </button>
+          </div>
+          {!audio && (
+            <p className="text-xs" style={{ color: "var(--text-dim)", marginTop: "var(--layout-control-gap)" }}>
+              Select an audio file first to enable generation
+            </p>
+          )}
 
           {generating && (
-            <div data-testid="generate-progress" className="flex flex-col gap-2 text-sm">
-              <p style={{ color: "var(--text-soft)", fontFamily: "var(--font-mono)" }}>SYNTHESIZING… {Math.round(progress)}%</p>
+            <div data-testid="generate-progress" className="flex flex-col text-sm" style={{ marginTop: "var(--layout-section-gap)", gap: "var(--layout-control-gap)" }}>
+              <p style={{ color: "var(--text-soft)", fontFamily: "var(--font-mono)" }}>SYNTHESIZING…</p>
               {/* Task 9b — the waveform progress bar: a 32-bar spectrum whose
                   bars rise/fall on the db-wave keyframe (frozen under
                   reduced-motion at the 50% mid-height, the spec's static
@@ -583,16 +737,21 @@ export default function ImportPage() {
                   />
                 ))}
               </div>
-              <progress value={progress} max={100} className="w-full" />
-              {/* Cancel aborts the AbortController of the in-flight run. The error block's
-                  Cancel carries the same testid, but the two never coexist: a run clears
-                  `genDecision` before it sets `generating`. */}
+              {/* T29: the Ensomi worker reports no per-chunk progress, so the bar is
+                  indeterminate while the run is in flight; the seam's progressPeak
+                  jumps to 100 when the run settles. The native <progress> is kept as
+                  the aria-progressbar of record. */}
+              <progress className="w-full" />
+              {/* Cancel aborts the AbortController of the in-flight run — the adapter
+                  TERMINATES the worker on abort (R1). The error block's Cancel carries
+                  the same testid, but the two never coexist: a run clears `genDecision`
+                  before it sets `generating`. */}
               <button
                 type="button"
                 data-testid="generate-cancel"
                 onClick={cancelGenerate}
-                className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
-                style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+                className="db-chamfer-sm w-fit cursor-pointer border text-sm"
+                style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
               >
                 Cancel
               </button>
@@ -601,7 +760,7 @@ export default function ImportPage() {
 
           {genDecision?.showError && (
             // Q10: a failed or over-budget generation is a VISIBLE state offering Retry and
-            // Cancel. flux-v1 is the only generator and stays the one used — never a silent
+            // Cancel. ensomi-r2 is the only generator and stays the one used — never a silent
             // switch to another generator. `data-generator` names the generator the run
             // actually used, so the "no silent switch" rule is observable in the DOM.
             <div
@@ -611,14 +770,14 @@ export default function ImportPage() {
               className="flex flex-col gap-2 text-sm"
             >
               <p style={{ color: "var(--warn)" }}>{genDecision.message}</p>
-              <div className="flex gap-3">
+              <div className="flex" style={{ gap: "var(--layout-control-gap)" }}>
                 {genDecision.showRetry && (
                   <button
                     type="button"
                     data-testid="generate-retry"
                     onClick={() => void runGenerate()}
-                    className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
-                    style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
+                    className="db-chamfer-sm w-fit cursor-pointer border text-sm"
+                    style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
                   >
                     Retry
                   </button>
@@ -628,8 +787,8 @@ export default function ImportPage() {
                     type="button"
                     data-testid="generate-cancel"
                     onClick={cancelGenerate}
-                    className="db-chamfer-sm w-fit cursor-pointer border px-6 py-3 text-sm"
-                    style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+                    className="db-chamfer-sm w-fit cursor-pointer border text-sm"
+                    style={{ padding: "var(--layout-button-padding)", borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
                   >
                     Cancel
                   </button>
@@ -667,15 +826,23 @@ export default function ImportPage() {
           {done && (
             /* Task 9b — the dual-action completion card: Play (primary) routes
                /play?libraryChartId=, Library (secondary) routes /library. */
-            <div className="db-hud-panel db-chamfer flex flex-col gap-4 p-5" data-testid="import-done">
+            <div className="db-hud-panel db-chamfer flex flex-col" style={{ gap: "var(--layout-card-gap)", padding: "var(--layout-card-padding)" }} data-testid="import-done">
               <p data-testid="import-summary" style={{ color: "var(--you)", fontFamily: "var(--font-mono)" }}>
                 {done.source === "generate" ? "Chart generated." : "Import complete."}
               </p>
-              <div className="flex gap-3">
+              <p
+                style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginBottom: 8 }}
+              >
+                {done.source === "generate"
+                  ? `Title: ${audioRef.current?.title ?? "Generated"} • Artist: ${audioRef.current?.artist ?? GENERATOR_ID}`
+                  : `Title: ${(chart?.parsed as { meta?: { title?: string; artist?: string } } | null)?.meta?.title ?? audioRef.current?.file.name} • Artist: ${(chart?.parsed as { meta?: { artist?: string } } | null)?.meta?.artist ?? "imported"}`}
+              </p>
+              <div className="flex" style={{ gap: "var(--layout-control-gap)" }}>
                 <Link
                   href={`/play?libraryChartId=${done.chartId}`}
-                  className="db-chamfer-sm border px-6 py-3 text-base"
+                  className="db-chamfer-sm border text-base"
                   style={{
+                    padding: "var(--layout-button-padding)",
                     borderColor: "var(--line-bright)",
                     background: "var(--surface-alt)",
                     color: "var(--you)",
@@ -686,8 +853,9 @@ export default function ImportPage() {
                 </Link>
                 <Link
                   href="/library"
-                  className="db-chamfer-sm border px-6 py-3 text-base"
+                  className="db-chamfer-sm border text-base"
                   style={{
+                    padding: "var(--layout-button-padding)",
                     borderColor: "var(--line)",
                     background: "var(--surface)",
                     color: "var(--text-dim)",

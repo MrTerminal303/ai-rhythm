@@ -6,4 +6,22 @@
 # B7 spike: ORT's ~14 MB wasm asset is a build artifact of the pinned dep
 # (scripts/copy-ort-wasm.mjs); the 240 s benchmark track is copied from /songs.
 public/ort/
+# Ensomi R2 test page: @ensomi/runtime's Wasm core + resampler tables, copied by
+# scripts/copy-ensomi-wasm.mjs (build artifact of the pinned @ensomi/runtime dep).
+# The resampler/ dir under /ensomi-r2/ is part of the model package (HF sed-i/ensomi-r2's
+# onnx/ directory ships it), so it is NOT gitignored here — only public/ensomi/ (the
+# Wasm core itself) is.
+public/ensomi/
+# The Ensomi R2 model package (Hugging Face sed-i/ensomi-r2's onnx/ dir) — operator
+# downloads it manually; too large to commit. Served at /ensomi-r2/ by the page.
+# T31-B (freeze lifted 2026-12-17): parent-aware allowlist — ignore the model
+# payload, allow ONLY the reviewed golden fixture (hesitation-snow receipt +
+# generated.osu). Do not simplify or omit any negation (W7 plan T31-B Step 3).
+public/ensomi-r2/*
+!public/ensomi-r2/examples/
+public/ensomi-r2/examples/*
+!public/ensomi-r2/examples/hesitation-snow/
+public/ensomi-r2/examples/hesitation-snow/*
+!public/ensomi-r2/examples/hesitation-snow/receipt.json
+!public/ensomi-r2/examples/hesitation-snow/generated.osu
 public/spike/long.webm

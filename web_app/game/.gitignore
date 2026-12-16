@@ -20,6 +20,22 @@ evidence/*
 # (not `evidence/`) so the negation below can re-include the single file —
 # git will not re-include a path whose parent DIRECTORY is excluded.
 !evidence/b6-rls.md
+# Freeze lifted 2026-12-17 (W7 T31-B): the W7 evidence files are COMMITTED.
+# Parent-dir negation first (evidence/* ignores the v4/ directory itself),
+# then the per-file allowlist — same shape as the b6-rls negation above.
+!evidence/v4/
+evidence/v4/*
+!evidence/v4/accessibility-matrix.md
+!evidence/v4/bots.md
+!evidence/v4/cast-resolution.md
+!evidence/v4/energy-sim.md
+!evidence/v4/ensomi-gate.md
+!evidence/v4/ensomi-import-swap.md
+!evidence/v4/ensomi-test-fixtures/
+evidence/v4/ensomi-test-fixtures/*
+!evidence/v4/ensomi-test-fixtures/README.md
+!evidence/v4/escalation-j6.md
+!evidence/v4/skill-dock-z2z3.md
 # W5 supersedes W3's `e2e/screenshots/` entry: the W5 viewport screenshots
 # are COMMITTED evidence (the named-matrix PNGs), not local artifacts.
 apps/web/public/audio/click-track.wav

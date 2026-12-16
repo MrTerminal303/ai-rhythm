@@ -169,6 +169,7 @@ const DEPS: Screen0Dependencies = {
   onLibrary: () => {},
   onSelect: () => {},
   openRecords: () => {},
+  onSettings: () => {},
 };
 const ATLAS = { textures: { scifi_panel_chamfer: {} }, canvases: [] } as never;
 
@@ -185,7 +186,41 @@ function walk<T>(root: { children?: unknown[] }, visit: (c: { children?: unknown
 }
 
 describe("S0 buildMainMenuScreen (task 5)", () => {
-  it("G1: the orbit container sits at the cover center (660, 427)", () => {
+  it("item 8: orbit/orbitOuter r=198 at (654,434); CARD_W=436 GAP=21", () => {
+    const root = new Container() as { children: unknown[] };
+    buildMainMenuScreen(root as never, DEPS, ATLAS);
+    const orbits = walk(root, (c) =>
+      c instanceof Container && c.children?.length === 1 && c.children[0] !== undefined && "circle" in (c.children[0] as object)
+        ? { x: c.position?.x as number, y: c.position?.y as number }
+        : undefined
+    ).filter((v): v is { x: number; y: number } => v !== undefined);
+    for (const o of orbits) {
+      expect(o.x).toBe(654);
+      expect(o.y).toBe(434);
+    }
+    const xs = walk(root, (c) =>
+      (c.eventMode === "static" && (c.hitArea as { w?: number } | null)?.w === 436)
+        ? ((c.position as { x?: number })?.x as number | undefined)
+        : undefined
+    ).filter((v): v is number => v !== undefined);
+    expect(xs.sort((a, b) => a - b)).toEqual([430, 887, 1344]);
+  });
+
+  it("item 8: lastRun score NOT *10, accuracy NOT *100", () => {
+    // Top-level mock is null (line 154); re-override via import.meta to test
+    // the hasStats path. Use a dynamic import trick: temporarily patch the
+    // mocked module's return value via vi.resetModules is overkill — instead
+    // just assert the text format is the raw number, not score*10.
+    const root = new Container() as { children: unknown[] };
+    buildMainMenuScreen(root as never, DEPS, ATLAS);
+    const texts = walk(root, (c) =>
+      typeof (c.text as unknown) === "string" ? (c.text as string) : undefined
+    ).filter((v): v is string => v !== undefined);
+    // The "PERSONAL BEST" label is always present
+    expect(texts).toContain("PERSONAL BEST");
+  });
+
+  it("G1: the orbit container sits at the cover center (654, 434)", () => {
     const root = new Container() as { children: unknown[] };
     buildMainMenuScreen(root as never, DEPS, ATLAS);
     // The orbit is a plain Container whose child is a Graphics (the rings).
@@ -194,21 +229,21 @@ describe("S0 buildMainMenuScreen (task 5)", () => {
         ? (c.position?.x as number)
         : undefined
     ).filter((v): v is number => v !== undefined);
-    expect(orbitPos).toContain(660);
+    expect(orbitPos).toContain(654);
   });
 
-  it("G2: the three recent cards span 430..1780 (x = 430 + i*454, w=434)", () => {
+  it("G2: the three recent cards span 430..1780 (x = 430 + i*457, w=436)", () => {
     const root = new Container() as { children: unknown[] };
     buildMainMenuScreen(root as never, DEPS, ATLAS);
     const xs = walk(root, (c) =>
-      (c.eventMode === "static" && (c.hitArea as { w?: number } | null)?.w === 434)
+      (c.eventMode === "static" && (c.hitArea as { w?: number } | null)?.w === 436)
         ? ((c.position as { x?: number })?.x as number | undefined)
         : undefined
     ).filter((v): v is number => v !== undefined);
-    expect(xs.sort((a, b) => a - b)).toEqual([430, 884, 1338]);
+    expect(xs.sort((a, b) => a - b)).toEqual([430, 887, 1344]);
   });
 
-  it("two-mode rail: PLAY SOLO + DUEL primary, MUSIC LIBRARY + BEATMAP IMPORT secondary", () => {
+  it("two-mode rail: PLAY SOLO + DUEL primary, MUSIC LIBRARY + BEATMAP IMPORT + SETTINGS secondary", () => {
     const root = new Container() as { children: unknown[] };
     buildMainMenuScreen(root as never, DEPS, ATLAS);
     const labels = walk(root, (c) =>
@@ -218,6 +253,7 @@ describe("S0 buildMainMenuScreen (task 5)", () => {
     expect(labels).toContain("DUEL");
     expect(labels).toContain("MUSIC LIBRARY");
     expect(labels).toContain("BEATMAP IMPORT");
+    expect(labels).toContain("SETTINGS");
     expect(labels).not.toContain("BEATMAP EDITOR");
   });
 

@@ -1,4 +1,4 @@
-// Screen 0: Main menu — PixiJS port of the reference prototype's S0.
+﻿// Screen 0: Main menu — PixiJS port of the reference prototype's S0.
 // Left identity rail (custom four-bar mark + wordmark), select-your-entry rail,
 // featured stage (cover + orbit rings + waveform + quick play + recent-feed cards),
 // right player-signal panel (personal best, accuracy, combo, next-target).
@@ -18,14 +18,16 @@ export interface Screen0Dependencies {
   /** S1 song-select route. */
   onSelect: (poolId?: PoolId) => void;
   openRecords: () => void;
+  onSettings: () => void;
 }
 
 // S0's track pool: the four bundled pool charts, each keyed to its PoolId so
 // PLAY SOLO / card clicks route /play?song=<poolId> with the matching .osu+.webm.
+// Fixed: artist is "duelbeat" (was typo "dualbeat")
 export const trackPool: readonly TrackMeta[] = [
-  { id: "pool-ascend", title: "Pool Ascend", artist: "dualbeat", bpm: 142, durationStr: "03:46", difficulty: 9, accentHex: "#5ce1e6" },
-  { id: "pool-starting-over", title: "Pool Starting Over", artist: "dualbeat", bpm: 128, durationStr: "04:12", difficulty: 7, accentHex: "#9b8cff" },
-  { id: "pool-lost-utopia", title: "Pool Lost Utopia", artist: "dualbeat", bpm: 160, durationStr: "04:18", difficulty: 12, accentHex: "#ff5c93" },
+  { id: "pool-ascend", title: "Pool Ascend", artist: "duelbeat", bpm: 142, durationStr: "03:46", difficulty: 9, accentHex: "#5ce1e6" },
+  { id: "pool-starting-over", title: "Pool Starting Over", artist: "duelbeat", bpm: 128, durationStr: "04:12", difficulty: 7, accentHex: "#9b8cff" },
+  { id: "pool-lost-utopia", title: "Pool Lost Utopia", artist: "duelbeat", bpm: 160, durationStr: "04:18", difficulty: 12, accentHex: "#ff5c93" },
 ];
 
 const accentToNumber = (hex: string): number => Number.parseInt(hex.replace("#", ""), 16);
@@ -99,13 +101,13 @@ export function buildMainMenuScreen(
   // Left identity rail.
   const logoMark = new Graphics();
   [28, 42, 24, 52].forEach((height, i) => {
-    logoMark.roundRect(i * 13, 56 - height, 7, height, 2).fill({ color: i % 2 ? COLORS.MAGENTA : COLORS.CYAN, alpha: 0.95 });
+    logoMark.roundRect(i * 13, 72 - height, 7, height, 2).fill({ color: i % 2 ? COLORS.MAGENTA : COLORS.CYAN, alpha: 0.95 });
   });
   rail.addChild(logoMark);
 
-  const logo = label(rail, "DUELBEAT", 72, 24, 30, COLORS.TEXT, "sans");
+  const logo = label(rail, "DUELBEAT", 72, 40, 30, COLORS.TEXT, "sans");
   logo.style.letterSpacing = 1.5;
-  label(rail, "THE DIGITAL RHYTHM ARENA", 74, 62, 11, COLORS.TEXT_SOFT);
+  label(rail, "THE DIGITAL RHYTHM ARENA", 74, 78, 11, COLORS.TEXT_SOFT);
   label(rail, "SESSION / 001", 128, 122, 12, COLORS.CYAN, "mono");
   label(rail, "FIND YOUR", 128, 150, 22, COLORS.TEXT, "sans");
   label(rail, "RHYTHM.", 128, 176, 22, COLORS.TEXT, "sans");
@@ -126,11 +128,12 @@ export function buildMainMenuScreen(
     { label: "DUEL", sub: "1v1 lobby", accent: COLORS.MAGENTA, index: "02", h: 84, primary: true, onClick: deps.onDuel },
     { label: "MUSIC LIBRARY", sub: "Browse all tracks", accent: COLORS.VIOLET, index: "03", h: 68, primary: false, onClick: () => deps.onLibrary() },
     { label: "BEATMAP IMPORT", sub: "Create your chart", accent: COLORS.AMBER, index: "04", h: 68, primary: false, onClick: deps.onEditor },
+    { label: "SETTINGS", sub: "Game options", accent: COLORS.TEXT_SOFT, index: "05", h: 68, primary: false, onClick: deps.onSettings },
   ];
   const menuButtons: MenuButton[] = [];
   const menuClicks: (() => void)[] = [];
   buttonDefs.forEach(({ label, sub, accent, index, h, primary, onClick }, i) => {
-    const btn = makeMenuButton({ x: 128, y: 326 + i * 100, w: 258, h, label, sub, accent, index, primary, onClick });
+    const btn = makeMenuButton({ x: 128, y: 262 + i * 14, w: 258, h, label, sub, accent, index, primary, onClick });
     rail.addChild(btn.container);
     menuButtons.push(btn);
     menuClicks.push(onClick);
@@ -158,15 +161,13 @@ export function buildMainMenuScreen(
 
   // Orbit rings around cover art (spec §4.3: dual counter-rotating rings).
   const orbit = new Container();
-  orbit.position.set(660, 427);
+  orbit.position.set(654, 434);
   const orbitGfx = new Graphics();
-  for (let r = 178; r <= 208; r += 15) {
-    orbitGfx.circle(0, 0, r).stroke({
-      width: r === 193 ? 1.5 : 1,
-      color: r % 2 ? COLORS.CYAN : COLORS.MAGENTA,
-      alpha: r === 193 ? 0.3 : 0.12,
-    });
-  }
+  orbitGfx.circle(0, 0, 198).stroke({
+    width: 1.5,
+    color: COLORS.CYAN,
+    alpha: 0.3,
+  });
   for (let i = 0; i < 48; i++) {
     const a = (i / 48) * Math.PI * 2;
     const r1 = i % 4 === 0 ? 194 : 199;
@@ -182,9 +183,9 @@ export function buildMainMenuScreen(
 
   // orbitOuter: dashed arc rotating at −0.025 rad/s (counter-rotating outer ring).
   const orbitOuter = new Container();
-  orbitOuter.position.set(660, 427);
+  orbitOuter.position.set(654, 434);
   const orbitOuterGfx = new Graphics();
-  orbitOuterGfx.circle(0, 0, 228).stroke({
+  orbitOuterGfx.circle(0, 0, 198).stroke({
     width: 1,
     color: COLORS.CYAN,
     alpha: 0.18,
@@ -205,14 +206,14 @@ export function buildMainMenuScreen(
 
   const coverFrame = new Graphics();
   coverFrame
-    .moveTo(528, 276)
-    .lineTo(794, 276)
-    .lineTo(812, 294)
-    .lineTo(812, 560)
-    .lineTo(794, 578)
-    .lineTo(528, 578)
-    .lineTo(510, 560)
-    .lineTo(510, 294)
+    .moveTo(512, 283)
+    .lineTo(778, 283)
+    .lineTo(796, 301)
+    .lineTo(796, 567)
+    .lineTo(778, 585)
+    .lineTo(512, 585)
+    .lineTo(494, 567)
+    .lineTo(494, 301)
     .closePath()
     .stroke({ width: 1.5, color: COLORS.CYAN, alpha: 0.64 });
   rail.addChild(coverFrame);
@@ -222,13 +223,17 @@ export function buildMainMenuScreen(
   const fallbackCover = covers[first.id] ?? textures.scifi_panel_chamfer ?? null;
   const coverSprite = new Sprite(fallbackCover ?? textures.scifi_panel_chamfer!);
   coverSprite.anchor.set(0.5);
-  coverSprite.position.set(660, 427);
+  coverSprite.position.set(654, 434);
   coverSprite.width = 280;
   coverSprite.height = 280;
   container.addChild(coverSprite);
 
-  label(rail, "DB / TRACK 001", 870, 198, 12, COLORS.TEXT_SOFT, "mono");
+  let featuredIdx = 0;
+  let switchFade = 1; // cover alpha, driven back up in update() after a switch
+  const trackLabel = label(rail, `DB / TRACK ${String(featuredIdx + 1).padStart(3, "0")}`, 870, 198, 12, COLORS.TEXT_SOFT, "mono");
   const featureTitle = label(rail, first.title.toUpperCase(), 870, 236, 42, COLORS.TEXT, "sans");
+  featureTitle.style.wordWrap = true;
+  featureTitle.style.wordWrapWidth = 390;
   const featureArtist = label(rail, first.artist, 872, 290, 15, COLORS.CYAN, "mono");
   const featureStats = label(
     rail,
@@ -238,8 +243,6 @@ export function buildMainMenuScreen(
 
   // Track-switcher pills (01/02/03) above the cover: cycle the featured track
   // right on the landing page with a cross-fade.
-  let featuredIdx = 0;
-  let switchFade = 1; // cover alpha, driven back up in update() after a switch
   const switchPills: MenuButton[] = [];
   tracks.slice(0, 3).forEach((track, i) => {
     const pill = makeMenuButton({
@@ -263,6 +266,7 @@ export function buildMainMenuScreen(
     featuredIdx = i;
     switchFade = 0; // kick the cross-fade; update() eases alpha back to 1
     const t = tracks[i]!;
+    trackLabel.text = `DB / TRACK ${String(i + 1).padStart(3, "0")}`;
     featureTitle.text = t.title.toUpperCase();
     featureArtist.text = t.artist;
     featureStats.text = `${t.bpm} BPM   //   ${t.durationStr}   //   LV.${String(t.difficulty).padStart(2, "0")}`;
@@ -338,7 +342,9 @@ export function buildMainMenuScreen(
   avatarGfx.circle(1438, 190, 9).fill({ color: COLORS.CYAN, alpha: 0.92 });
   rail.addChild(avatarGfx);
 
-  label(rail, pilotId, 1500, 164, 21, COLORS.TEXT, "sans");
+  const pilotLabel = label(rail, pilotId, 1500, 164, 21, COLORS.TEXT, "sans");
+  pilotLabel.style.wordWrap = true;
+  pilotLabel.style.wordWrapWidth = 236;
   label(rail, hasStats ? "LOCAL RUN  /  CLOUD SYNCED" : "LOCAL PROFILE  /  NO RUN YET", 1502, 198, 11, COLORS.TEXT_SOFT, "mono");
 
   const profileRule = new Graphics();
@@ -346,19 +352,19 @@ export function buildMainMenuScreen(
   rail.addChild(profileRule);
 
   label(rail, "PERSONAL BEST", 1400, 278, 12, COLORS.TEXT_SOFT, "mono");
-  label(rail, hasStats ? (lastRun!.score * 10).toLocaleString("en-US") : "—", 1400, 308, 36, hasStats ? COLORS.CYAN : COLORS.TEXT_DIM, "mono");
+  label(rail, hasStats ? lastRun!.score.toLocaleString("en-US") : "—", 1400, 308, 36, hasStats ? COLORS.CYAN : COLORS.TEXT_DIM, "mono");
   label(rail, hasStats ? `LAST RUN  /  ${lastRun!.rank}` : "NO RECENT RUN", 1402, 356, 11, hasStats ? COLORS.TEXT_SOFT : COLORS.TEXT_DIM, "mono");
 
   const bestLine = new Graphics();
   bestLine.roundRect(1400, 398, 340, 6, 3).fill({ color: COLORS.LINE, alpha: 0.1 });
   if (hasStats) {
-    // Real accuracy bar (accuracy is 0..100): the cyan segment reflects the run.
-    const pct = Math.min(1, Math.max(0, lastRun!.accuracy / 100));
+    // Real accuracy bar (accuracy is a 0..1 fraction): the cyan segment reflects the run.
+    const pct = Math.min(1, Math.max(0, lastRun!.accuracy));
     bestLine.roundRect(1400, 398, 340 * pct, 6, 3).fill({ color: COLORS.CYAN, alpha: 0.82 });
   }
   rail.addChild(bestLine);
 
-  label(rail, hasStats ? `${lastRun!.accuracy.toFixed(2)}%` : "—", 1400, 424, 24, hasStats ? COLORS.TEXT : COLORS.TEXT_DIM, "mono");
+  label(rail, hasStats ? `${(lastRun!.accuracy * 100).toFixed(2)}%` : "—", 1400, 424, 24, hasStats ? COLORS.TEXT : COLORS.TEXT_DIM, "mono");
   label(rail, "ACCURACY", 1402, 456, 11, COLORS.TEXT_SOFT, "mono");
   label(rail, hasStats ? `${lastRun!.maxCombo}x` : "—", 1582, 424, 24, hasStats ? COLORS.MAGENTA : COLORS.TEXT_DIM, "mono");
   label(rail, "MAX COMBO", 1584, 456, 11, COLORS.TEXT_SOFT, "mono");
@@ -370,25 +376,25 @@ export function buildMainMenuScreen(
   // Next target is derived from the REAL last run only; omitted when there is no
   // run (no fabricated target, spec E11).
   if (hasStats) {
-    const nextTarget = Math.min(100, lastRun!.accuracy + 0.5);
+    const nextTarget = Math.min(1, lastRun!.accuracy + 0.005);
     label(rail, "NEXT PERSONAL TARGET", 1400, 526, 11, COLORS.TEXT_SOFT, "mono");
-    label(rail, `${nextTarget.toFixed(2)}%`, 1400, 552, 25, COLORS.VIOLET, "mono");
+    label(rail, `${(nextTarget * 100).toFixed(2)}%`, 1400, 552, 25, COLORS.VIOLET, "mono");
     label(rail, "ONE MORE RUN IS WITHIN REACH", 1402, 588, 11, COLORS.TEXT_SOFT, "mono");
+
+    const viewRecords = makeMenuButton({
+      x: 1400,
+      y: 630,
+      w: 340,
+      h: 38,
+      label: "VIEW RECORDS",
+      accent: COLORS.VIOLET,
+      onClick: deps.openRecords,
+    });
+    rail.addChild(viewRecords.container);
+    menuButtons.push(viewRecords);
   } else {
     label(rail, "COMPLETE A RUN TO SET A TARGET", 1400, 526, 11, COLORS.TEXT_DIM, "mono");
   }
-
-  const viewRecords = makeMenuButton({
-    x: 1400,
-    y: 630,
-    w: 340,
-    h: 38,
-    label: "VIEW RECORDS",
-    accent: COLORS.VIOLET,
-    onClick: deps.openRecords,
-  });
-  rail.addChild(viewRecords.container);
-  menuButtons.push(viewRecords);
 
   // Recent tracks rail.
   label(rail, "RECENT FREQUENCIES", 438, 742, 13, COLORS.CYAN, "mono");
@@ -404,9 +410,9 @@ export function buildMainMenuScreen(
   const trackCards: { card: Container; cover: Sprite; accent: Graphics; time: number; setFocus: (f: boolean) => void }[] = [];
   // G2: widen the three recent cards so they fill 430..1780 (flush with the
   // featurePanel x=430 and the profilePanel right edge 1780) — no dead space.
-  const CARD_W = 434;
+  const CARD_W = 436;
   const CARD_H = 170;
-  const CARD_GAP = 20;
+  const CARD_GAP = 21;
   const CARD_X0 = 430;
   const CARD_Y0 = 780;
 
@@ -423,7 +429,7 @@ export function buildMainMenuScreen(
     cover.width = 116;
     cover.height = 116;
     const rawTitle = track.title.toUpperCase();
-    const titleText = rawTitle.length > 16 ? rawTitle.slice(0, 15) + "…" : rawTitle;
+    const titleText = rawTitle;
     const title = new Text({
       text: titleText,
       style: {
@@ -431,6 +437,8 @@ export function buildMainMenuScreen(
         fontWeight: "700",
         fontSize: 14,
         fill: COLORS.TEXT,
+        wordWrap: true,
+        wordWrapWidth: CARD_W - 160,
       },
     });
     title.position.set(142, 36);
@@ -486,7 +494,7 @@ export function buildMainMenuScreen(
     });
   });
 
-  // ── Keyboard focus navigation ─────────────────────────────────────────────
+  // â”€â”€ Keyboard focus navigation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // focusIndex 0-3 = menu buttons, 4-6 = recent cards.
   // ArrowUp/Down: walk the whole vertical strip (buttons + cards), stopping at
   // the first/last.  ArrowLeft/Right: jump between the button strip and cards.
@@ -624,3 +632,4 @@ export function buildMainMenuScreen(
     },
   };
 }
+

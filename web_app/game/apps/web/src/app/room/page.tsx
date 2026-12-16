@@ -393,7 +393,7 @@ export default function RoomPage() {
   // joined and the server assigned us a slot). The create/join form renders
   // BEFORE the socket answers `state_self` (mySlot is null).
   const inLobby = room.mySlot !== null;
-  // W5 T16 (D42) — MY menù background rule (the lobby is the single-player
+  // W5 T16 (D42) — MY menÃ¹ background rule (the lobby is the single-player
   // menu context; the in-match panes carry their OWN rules). Now read through
   // the shell; the `lobbyRule` local is gone (the shell owns the rule).
   // W5 T11 fix round 1 — the Ready gate accepts EITHER a pool selection OR the
@@ -422,7 +422,7 @@ export default function RoomPage() {
           PickPanel's Dialog inerts THIS node — a SIBLING of its panel, so the
           panel stays focusable (an ancestor of the panel would make it inert,
           WHATWG §6.3.2). */}
-      <div ref={lobbySurfaceRef}>
+      <div ref={lobbySurfaceRef} className="flex w-full flex-col items-center">
       {/* room code: visible in both the create/join form (the identity
           we just minted or entered) and the lobby. G6: pill chrome + copy
           feedback. The `room-code` testid node carries ONLY the code text —
@@ -460,20 +460,15 @@ export default function RoomPage() {
       )}
 
       {!inLobby ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-3xl">
-          <section className="flex flex-col items-center gap-3 db-hud-panel db-chamfer p-6" style={{ borderTopColor: "var(--you)", borderTopWidth: "3px" }}>
+        <div className="grid grid-cols-1 md:grid-cols-2 w-full max-w-3xl justify-between" style={{ gap: "var(--layout-grid-gap)" }}>
+          <section className="flex flex-col items-center db-hud-panel db-chamfer" style={{ borderTopColor: "var(--you)", borderTopWidth: "3px", padding: "var(--layout-card-padding)", gap: "var(--layout-card-gap)" }}>
             <h2 className="text-sm font-mono" style={{ color: "var(--you)" }}>CREATE ARENA</h2>
             <button
               data-testid="room-create"
               onClick={() => void onCreate()}
               disabled={creating}
-              className="rounded-[10px] border px-6 py-3 text-sm w-full"
-              style={{
-                borderColor: "var(--line)",
-                background: "var(--surface)",
-                color: "var(--you)",
-                opacity: creating ? 0.5 : 1,
-              }}
+              className="rounded-[10px] border w-full"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--you)", opacity: creating ? 0.5 : 1, padding: "var(--layout-button-padding)" }}
             >
               {creating ? "Creating…" : "Create a room"}
             </button>
@@ -484,7 +479,7 @@ export default function RoomPage() {
             )}
           </section>
 
-          <section className="flex flex-col items-center gap-3 db-hud-panel db-chamfer p-6" style={{ borderTopColor: "var(--opp)", borderTopWidth: "3px" }}>
+          <section className="flex flex-col items-center db-hud-panel db-chamfer" style={{ borderTopColor: "var(--opp)", borderTopWidth: "3px", padding: "var(--layout-card-padding)", gap: "var(--layout-card-gap)" }}>
             <h2 className="text-sm font-mono" style={{ color: "var(--opp)" }}>JOIN BY CODE</h2>
             <input
               id="room-join-input"
@@ -492,15 +487,15 @@ export default function RoomPage() {
               aria-label="Join with a code"
               value={joinInput}
               onChange={(e) => setJoinInput(e.target.value)}
-              placeholder="2M4JK9"
-              className="rounded-[10px] border px-4 py-3 text-sm w-full text-center font-mono"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", letterSpacing: "0.25em", fontSize: "1.25rem" }}
+              placeholder="e.g. 2M4JK9"
+              className="rounded-[10px] border w-full text-center font-mono"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text)", letterSpacing: "0.25em", fontSize: "1.25rem", padding: "var(--layout-input-padding)" }}
             />
             <button
               data-testid="room-join"
               onClick={onJoin}
-              className="rounded-[10px] border px-6 py-3 text-sm w-full"
-              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)" }}
+              className="rounded-[10px] border w-full"
+              style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--text-dim)", padding: "var(--layout-button-padding)" }}
             >
               Join
             </button>
@@ -514,15 +509,17 @@ export default function RoomPage() {
       ) : (
         <>
           {/* Two identity slots (§6.2: slot 1 cyan, slot 2 magenta). */}
-          <section className="flex gap-6" style={{ width: "100%", maxWidth: 560 }}>
+          <section className="flex flex-col sm:flex-row" style={{ width: "100%", maxWidth: 560, gap: "var(--layout-grid-gap)" }}>
             <div
               data-testid="room-slot"
-              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot1?.ready ? "db-ready-pulse" : ""}`}
+              className={`flex flex-1 flex-col items-center db-chamfer-sm ${slot1?.ready ? "db-ready-pulse" : ""}`}
               style={{
                 background: "var(--surface)",
                 color: "var(--you)",
                 border: slot1?.ready ? "var(--green) 3px solid" : "var(--you) 3px solid",
                 boxShadow: slot1?.ready ? "0 0 24px rgba(74, 222, 128, 0.2)" : undefined,
+                padding: "var(--layout-card-padding)",
+                gap: "var(--layout-card-gap)"
               }}
             >
               <span className="text-xs" style={{ color: "var(--text-dim)" }}>
@@ -531,7 +528,7 @@ export default function RoomPage() {
               {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
               <span
                 aria-hidden="true"
-                className="relative flex h-4 w-4 items-center justify-center"
+                className="relative flex h-8 w-8 items-center justify-center"
                 style={{
                   background:
                     slot1?.ready
@@ -569,12 +566,14 @@ export default function RoomPage() {
             </div>
             <div
               data-testid="room-slot"
-              className={`flex flex-1 flex-col items-center gap-2 db-chamfer-sm p-4 ${slot2?.ready ? "db-ready-pulse" : ""}`}
+              className={`flex flex-1 flex-col items-center db-chamfer-sm ${slot2?.ready ? "db-ready-pulse" : ""}`}
               style={{
                 background: "var(--surface)",
                 color: "var(--opp)",
                 border: slot2?.ready ? "var(--green) 3px solid" : "var(--opp) 3px solid",
                 boxShadow: slot2?.ready ? "0 0 24px rgba(74, 222, 128, 0.2)" : undefined,
+                padding: "var(--layout-card-padding)",
+                gap: "var(--layout-card-gap)"
               }}
             >
               <span className="text-xs" style={{ color: "var(--text-dim)" }}>
@@ -583,7 +582,7 @@ export default function RoomPage() {
               {/* Octagonal status emblem — ready = green lock, empty = radar sweep. */}
               <span
                 aria-hidden="true"
-                className="relative flex h-4 w-4 items-center justify-center"
+                className="relative flex h-8 w-8 items-center justify-center"
                 style={{
                   background:
                     slot2?.ready
@@ -625,46 +624,52 @@ export default function RoomPage() {
                view, T12): driven by the `progress` frames this connection
                relays, visible only while the pick/upload is in flight. */}
           {uploadingAudio && (
-            <div data-testid="room-choosing-bar" aria-label="Player is choosing" className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--surface)" }}>
+            <div data-testid="room-choosing-bar" aria-label="Player is choosing" className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--surface)", marginTop: "var(--layout-section-gap)" }}>
               <div className="h-full rounded-full" style={{ width: "40%", background: "var(--you)" }} />
             </div>
           )}
 
           {/* W5 T11 — the BO3/BO5 series scoreboard, rendered from the
                snapshot's match-series fields. */}
-          <MatchScore
-            format={room.format}
-            player1Wins={room.player1Wins}
-            player2Wins={room.player2Wins}
-            slotNames={{ p1: slot1?.displayName ?? "Player 1", p2: slot2?.displayName ?? "Player 2" }}
-          />
+          <div style={{ marginTop: "var(--layout-section-gap)" }}>
+            <MatchScore
+              format={room.format}
+              player1Wins={room.player1Wins}
+              player2Wins={room.player2Wins}
+              slotNames={{ p1: slot1?.displayName ?? "Player 1", p2: slot2?.displayName ?? "Player 2" }}
+            />
+          </div>
 
           {/* Ready — the pool path sends the dual-hash clientReady; the
                upload-audio path uses the recorded claim. Disabled until the
                active tab's source is complete. */}
-          <button
-            data-testid="room-ready"
-            onClick={() => {
-              // W5 T11 — pool path: decode + dual-hash clientReady.
-              void onReady();
-            }}
-            disabled={!hasPool}
-            className="rounded-[10px] border px-8 py-4 text-base font-semibold"
-            style={{
-              borderColor: "var(--line)",
-              background: "var(--surface)",
-              color: "var(--you)",
-            }}
-          >
-            Ready
-          </button>
+          <div style={{ marginTop: "var(--layout-section-gap)" }}>
+            <button
+              data-testid="room-ready"
+              onClick={() => {
+                // W5 T11 — pool path: decode + dual-hash clientReady.
+                void onReady();
+              }}
+              disabled={!hasPool}
+              className="rounded-[10px] border w-full font-semibold"
+              style={{
+                borderColor: "var(--line)",
+                background: "var(--surface)",
+                color: "var(--you)",
+                padding: "var(--layout-button-padding)",
+                fontSize: "1.125rem"
+              }}
+            >
+              Ready
+            </button>
+          </div>
 
 
           {/* Countdown from start_at — the value is projected through the
                connection's ClockAnchor (room.remainingMs()), one shared
                timing path; hidden until the clock is anchored. */}
           {startAt !== null && countdown > 0 && (
-            <div className="relative flex items-center justify-center" data-testid="room-countdown">
+            <div className="relative flex h-24 w-24 items-center justify-center" data-testid="room-countdown">
               {/* G6 — full-viewport radial shockwave ring + ping ring behind
                   the mono number. Both rings are absolute decorative layers
                   (pointer-events none) behind the z-10 number. */}
@@ -726,7 +731,7 @@ export default function RoomPage() {
           Renders ONLY when a decode/metadata/upload error was caught, so the
           spec's `pick-upload-error` locator is a reliable client-reject signal. */}
       {uploadError !== null && (
-        <span data-testid="pick-upload-error" className="text-xs" style={{ color: "var(--text-dim)" }}>
+        <span data-testid="pick-upload-error" role="alert" className="text-xs" style={{ color: "var(--judge-miss)" }}>
           {uploadError}
         </span>
       )}
@@ -735,3 +740,4 @@ export default function RoomPage() {
     </RouteShell>
   );
 }
+

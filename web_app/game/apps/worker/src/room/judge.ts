@@ -21,6 +21,7 @@ import {
   PLAUSIBILITY_MARGIN_MS,
   GRACE_MS,
   SCORE_WEIGHTS,
+  ENERGY,
   grade,
   scoreFromWeights,
   stableJson,
@@ -71,6 +72,17 @@ export interface BatchArgs {
   seq: number;
   events: { noteId: number; kind: TargetKind; dt: number }[];
   recvServerSongMs: number;
+  /** I2.2 — the per-DO damage-cap accumulators, threaded from the handler so a
+   *  multi-batch round keeps ONE rolling window + ONE per-round total per player.
+   *  Resolved PER PLAYER: the trailing sweep's misses belong to both players, so
+   *  the guest's swept grants must not consume the sender's cap window. */
+  capsFor?: (playerId: string) => DamageCaps;
+}
+
+/** The in-memory D70 damage-cap state (rolling 10 s window + per-round total). */
+export interface DamageCaps {
+  window: { ms: number; amount: number }[];
+  round: number;
 }
 
 export interface BatchOutcome {
@@ -169,6 +181,43 @@ export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
     outcomes: results,
   });
   const swept = sweepDueTargets(tx, a.recvServerSongMs);
+
+  // W7 final-fix I2 — the judgement energy grants (D64 under D70). Grade-gains
+  // ride the ACCEPTED results (perfect .3 / great .2 / good .1); an event-judged
+  // miss is +4; each swept miss (the sweep resolved the row's owner to a Miss)
+  // is +4 for THAT row's owner. Damage-channel grants (+4) are subject to the
+  // rolling 20/10 s and per-round 80 caps via `grantDamage` (in-memory per-DO:
+  // `caps` is threaded from the handler); grade-gains are NOT capped.
+  const grantGain = (pid: string, amount: number): void => {
+    tx.exec(
+      "UPDATE players SET energy = MIN(100, MAX(0, energy + ?)) WHERE player_id = ?",
+      amount,
+      pid,
+    );
+  };
+  const grantDamage = (pid: string, amount: number): void => {
+    const caps = a.capsFor?.(pid) ?? { window: [], round: 0 };
+    // The rolling window holds GRANTED amounts only (bots.ts addDamage semantics).
+    caps.window = caps.window.filter((d) => d.ms > a.recvServerSongMs - 10_000);
+    const rolling = caps.window.reduce((s, d) => s + d.amount, 0);
+    const granted = Math.min(
+      amount,
+      Math.max(0, ENERGY.rollingDamageCap - rolling),
+      Math.max(0, ENERGY.perRoundDamageCap - caps.round),
+    );
+    if (granted <= 0) return;
+    caps.window.push({ ms: a.recvServerSongMs, amount: granted });
+    caps.round += granted;
+    grantGain(pid, granted);
+  };
+  for (const r of results) {
+    if (r.grade === null) continue;
+    if (r.grade === "miss") grantDamage(a.playerId, ENERGY.damage.miss);
+    else grantGain(a.playerId, ENERGY.gain[r.grade]);
+  }
+  for (const s of swept) {
+    grantDamage(s.playerId, ENERGY.damage.miss);
+  }
   // Step 8b: the post-sweep recompute — the same chart-order walk over the
   // sender's post-sweep rows (`pending` is impossible after the sweep for the
   // due targets; the rest stay pending and count as a Miss for combo purposes,

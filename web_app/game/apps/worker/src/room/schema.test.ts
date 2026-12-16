@@ -719,6 +719,41 @@ describe("W5 T5 — the W4→W5 migration (P0-1 R11 + P0-2 R29 + P0-1 R31 + P1-3
     f.sql.close();
   });
 
+  it("M8 — the five W7 cast-economy columns exist with correct defaults on MIGRATED rows, and a migration→SELECT energy→cast-query smoke passes", () => {
+    const f = makeW4FixtureState();
+    const s = f.sql;
+    seedW4Room(f, { code: "M8", phase: "PLAYING", host_id: "u1" });
+    seedW4Player(f, "u1", 1);
+    f.state.storage.transactionSync(() => {
+      ensureSchema(s as unknown as SqlLike, f.state.storage as never);
+    });
+    // All five W7 columns exist on the MIGRATED player row with their DDL defaults
+    // (energy REAL 0, last_cast_ms/last_cast_seq/immunity_end_ms INTEGER 0, has_shield 0).
+    const p = s.exec<{
+      energy: number; last_cast_ms: number; last_cast_seq: number;
+      immunity_end_ms: number; has_shield: number;
+    }>("SELECT energy, last_cast_ms, last_cast_seq, immunity_end_ms, has_shield FROM players WHERE player_id = 'u1'").one();
+    expect(p.energy).toBe(0);
+    expect(p.last_cast_ms).toBe(0);
+    expect(p.last_cast_seq).toBe(0);
+    expect(p.immunity_end_ms).toBe(0);
+    expect(p.has_shield).toBe(0);
+    // The cast-query smoke — the exact UPDATE handleCast's payAndAnchor runs
+    // (the original runtime bug this DDL fix came from: a missing column threw
+    // here on the first cast after a W4 migration). It must now be a no-throw.
+    s.exec(
+      "UPDATE players SET energy = ?, last_cast_ms = ?, last_cast_seq = ? WHERE player_id = ?",
+      55, 123, 1, "u1",
+    );
+    const p2 = s.exec<{ energy: number; last_cast_ms: number; last_cast_seq: number }>(
+      "SELECT energy, last_cast_ms, last_cast_seq FROM players WHERE player_id = 'u1'",
+    ).one();
+    expect(p2.energy).toBe(55);
+    expect(p2.last_cast_ms).toBe(123);
+    expect(p2.last_cast_seq).toBe(1);
+    f.sql.close();
+  });
+
   it("(7) SEED two W4 room rows with DIFFERENT values across all 14 source columns → EVERY one of the 14 is preserved exactly on each row (P0-1 R31)", () => {
     const f = makeW4FixtureState();
     const s = f.sql;

@@ -19,8 +19,13 @@ import { IDLE_EXPIRY_MS, PICK_DEADLINE_MS as PICK_DEADLINE_DEFAULT, RESULT_ADVAN
 import {
   canonicalJson,
   canonicalizeBeatmap,
+  castSchema,
+  ENERGY,
   PREPARING_DEADLINE_MS,
+  SKILLS,
+  type CastRejectionCode,
   type Selection,
+  type SkillId,
 } from "@airhythm/shared";
 import { poolSlot } from "@airhythm/shared";
 import { scheduleEvent, type ApplyOutcome, nextDueMs } from "./room/scheduler.js";
@@ -161,6 +166,22 @@ export class RoomDO extends DurableObject<unknown> {
    *  in an EARLIER round is not treated as on their second strike in a
    *  LATER round (the two-strike rule is per-round, not per-match). */
   private readonly hashMismatchSeen = new Set<string>();
+
+  // --- C1 cast-economy in-memory state (per-DO, round-scoped) ---
+  // shortcut: a DO restart drops these + the setTimeout timers — in-flight
+  // obscure windows/telegraphs vanish (W7 acceptable; upgrade to
+  // scheduled_events persistence when effects must survive restarts).
+  /** Per-player obscure tracking: the incoming telegraph land time + the
+   *  active-obscure window end (0/null = none). The overlap check reads it. */
+  private readonly obscureActive = new Map<string, { incomingLandMs: number | null; endsAtMs: number }>();
+  /** Player ids with a telegraph in flight (land time in ms). */
+  private readonly pendingLandAt = new Map<string, number>();
+  /** I2.2 — the D70 damage caps per player (rolling 10 s window + per-round
+   *  total), shared by the judge path (threaded into processBatch) and the
+   *  cast path's received-attack grant. Window entries from the two paths use
+   *  different time domains (song-ms vs wall-ms) — both are monotone "recent
+   *  damage" measures, so the combined window stays a conservative cap. */
+  private readonly damageCaps = new Map<string, import("./room/judge.js").DamageCaps>();
 
   /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
   private rejectFrame(socket: FakeSocketLike, code: "bad_batch" | "unknown_type"): void {
@@ -458,6 +479,9 @@ export class RoomDO extends DurableObject<unknown> {
           return;
         case "leave_room":
           await this.handleLeaveRoom(socket, msg, rowAfter);
+          return;
+        case "cast":
+          await this.handleCast(socket, msg, rowAfter, slotGen);
           return;
         case "request_rematch":
           await this.handleRequestRematch(socket, msg, rowAfter);
@@ -1034,6 +1058,245 @@ export class RoomDO extends DurableObject<unknown> {
       requestRematch(sql, { row: cur, nowMs: now });
     });
     this.broadcastState();
+  }
+
+  /** W5 T18 / W7 final-fix C1 — the cast protocol handler (D18), rewritten as the
+   *  authoritative, registry-driven resolver. `bots.ts cast()` is the spec-faithful
+   *  reference (target-side checks, blocked-cast-pays, per-skill cooldown).
+   *
+   *  Incoming frame: `{ type: "cast", skillId, loadoutSlot, seq }`
+   *  Precedence: wrong_phase > cooldown > insufficient_energy > immune > overlap > unsupported_in_v1
+   *  - Malformed frame (schema fail or a loadoutSlot that is not the sender's own
+   *    slot, M4) → `bad_batch` (an ERROR_CODES code — parses on the client).
+   *  - Replay (`seq <= last_cast_seq`) → SILENT atomic no-op: no frame, no cost.
+   *  - Every rejection (including wrong_phase) is an `fx_rejected` frame, sender-only —
+   *    the `{type:"error"}` cast codes were never in ERROR_CODES and the client's
+   *    safeParse drop path turned them into connection errors (I1).
+   *  - Obscure skills (flip/blur) resolve against the OPPONENT row; Shield on the
+   *    target → `fx_blocked`, attacker still pays cost + cooldown.
+   *  - Buff skills (shield/cleanse) are self-casts: no target-side checks.
+   *  - `unsupported_in_v1` keeps its documented precedence slot: v1.1 registry rows
+   *    parse but are refused.
+   *
+   *  shortcut: in-flight telegraph/fx timers + the obscure-active map live in DO
+   *  memory only — a DO restart drops them (W7 acceptable; upgrade to
+   *  scheduled_events persistence when effects must survive restarts). */
+  private async handleCast(
+    socket: Socket,
+    msg: Record<string, unknown>,
+    row: RoomRow,
+    _slotGen: (slot: 1 | 2) => number | null,
+  ): Promise<void> {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    const room = this.roomRow();
+    if (room === null) return;
+
+    const parsed = castSchema.safeParse(msg);
+    if (!parsed.success) {
+      socket.send(JSON.stringify({ type: "error", code: "bad_batch" }));
+      return;
+    }
+    const { skillId, loadoutSlot, seq } = parsed.data;
+
+    // M4 — a cast must come from the slot it claims: the wire loadoutSlot must
+    // equal the SENDER's own attachment slot. Mismatch is a malformed cast.
+    if (loadoutSlot !== (att.slot === 1 ? "p1" : "p2")) {
+      socket.send(JSON.stringify({ type: "error", code: "bad_batch" }));
+      return;
+    }
+
+    const playerId = att.playerId;
+    const now = this.nowMs();
+    const skill = SKILLS[skillId];
+    const sql = this.sql();
+
+    // Replay guard FIRST (after shape/slot): a re-sent seq is a durable no-op —
+    // no frame, no cost, no state change.
+    const me = sql
+      .exec<{ energy: number; last_cast_ms: number; last_cast_seq: number }>(
+        "SELECT energy, last_cast_ms, last_cast_seq FROM players WHERE player_id = ?",
+        playerId,
+      )
+      .one();
+    if (seq <= me.last_cast_seq) return;
+
+    const fxRejected = (code: CastRejectionCode): void => {
+      socket.send(JSON.stringify({ type: "fx_rejected", loadoutSlot, seq, code }));
+    };
+
+    // Precedence 1 — phase.
+    if (room.phase !== "PLAYING") return fxRejected("wrong_phase");
+    // Precedence 2 — per-skill cooldown (registry-driven, never a flat constant).
+    if (now - me.last_cast_ms < skill.cooldownMs) return fxRejected("cooldown");
+    // Precedence 3 — energy.
+    if (me.energy < skill.cost) return fxRejected("insufficient_energy");
+    // Precedence 6 (documented slot) — v1.1 registry rows parse but are refused.
+    if (skill.release !== "v1") return fxRejected("unsupported_in_v1");
+
+    // The opponent's row + the per-DO in-memory effect tracking.
+    const oppSlot: 1 | 2 = att.slot === 1 ? 2 : 1;
+    const oppId = sql
+      .exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = ?", oppSlot)
+      .toArray()[0]?.player_id;
+
+    const mySlotName = loadoutSlot;
+    const payAndAnchor = (): void => {
+      sql.exec(
+        "UPDATE players SET energy = ?, last_cast_ms = ?, last_cast_seq = ? WHERE player_id = ?",
+        me.energy - skill.cost,
+        now,
+        seq,
+        playerId,
+      );
+    };
+
+    if (skill.kind === "obscure") {
+      if (oppId === undefined) return fxRejected("overlap");
+      const opp = sql
+        .exec<{ immunity_end_ms: number; has_shield: number }>(
+          "SELECT immunity_end_ms, has_shield FROM players WHERE player_id = ?",
+          oppId,
+        )
+        .one();
+      // Precedence 4 — the TARGET's immunity (bots.ts: opp.immunityUntilMs > now).
+      if (opp.immunity_end_ms > now) return fxRejected("immune");
+      // Precedence 5 — overlap: the target already has an incoming telegraph or an
+      // active obscure (in-memory per-DO tracking; the DB has no such columns).
+      const track = this.obscureActive.get(oppId);
+      if (
+        (track !== undefined && (track.incomingLandMs !== null || track.endsAtMs > now)) ||
+        this.pendingLandAt.has(oppId)
+      ) {
+        return fxRejected("overlap");
+      }
+      // Blocked cast: the target's Shield consumes the incoming cast — the
+      // attacker STILL pays cost + cooldown (§8.5.6), and `fx_blocked` (not
+      // `fx_start`) broadcasts.
+      if (opp.has_shield === 1) {
+        this.state.storage.transactionSync(() => {
+          sql.exec("UPDATE players SET has_shield = 0 WHERE player_id = ?", oppId);
+          payAndAnchor();
+        });
+        const blocked = JSON.stringify({ type: "fx_blocked", loadoutSlot, seq });
+        for (const r of this.recipients(room.generation)) r.send(blocked);
+        this.broadcastState();
+        return;
+      }
+      // Resolve: pay + anchor, mark the incoming telegraph, broadcast
+      // fx_start (with skillId, M5) + fx_telegraph, land at +1000 ms.
+      this.state.storage.transactionSync(() => {
+        payAndAnchor();
+        this.pendingLandAt.set(oppId, now + 1000);
+        this.obscureActive.set(oppId, {
+          incomingLandMs: now + 1000,
+          endsAtMs: now + 1000 + skill.durationMs,
+        });
+      });
+      const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId });
+      const telegraph = JSON.stringify({
+        type: "fx_telegraph",
+        loadoutSlot,
+        seq,
+        skillId,
+        targetSlot: oppSlot === 1 ? "p1" : "p2",
+      });
+      for (const r of this.recipients(room.generation)) {
+        r.send(start);
+        r.send(telegraph);
+      }
+      this.broadcastState();
+      // Telegraph land: the obscure takes hold on the target; the target's
+      // received-attack energy grant (+6, capped) fires here (I2.3).
+      setTimeout(() => {
+        this.landObscure(oppId, playerId, skillId, mySlotName, seq);
+      }, 1000);
+      return;
+    }
+
+    // Buff skills — self-casts, no target-side checks.
+    this.state.storage.transactionSync(() => {
+      payAndAnchor();
+      if (skillId === "shield") {
+        sql.exec("UPDATE players SET has_shield = 1 WHERE player_id = ?", playerId);
+      } else {
+        // cleanse: clear own incoming + active obscure (in-memory), grant 4 s immunity.
+        this.pendingLandAt.delete(playerId);
+        this.obscureActive.delete(playerId);
+        sql.exec(
+          "UPDATE players SET immunity_end_ms = ? WHERE player_id = ?",
+          now + 4000,
+          playerId,
+        );
+      }
+    });
+    const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId });
+    for (const r of this.recipients(room.generation)) r.send(start);
+    this.broadcastState();
+    // Expiry timers: shield → has_shield = 0 + fx_end; cleanse → fx_end at +4 s.
+    const expiryMs = skillId === "shield" ? skill.durationMs : 4000;
+    setTimeout(() => {
+      if (skillId === "shield") {
+        this.sql().exec("UPDATE players SET has_shield = 0 WHERE player_id = ?", playerId);
+      }
+      const end = JSON.stringify({ type: "fx_end", loadoutSlot, seq });
+      const rowNow = this.roomRow();
+      if (rowNow === null) return;
+      for (const r of this.recipients(rowNow.generation)) r.send(end);
+    }, expiryMs);
+  }
+
+  /** The +1000 ms telegraph land for an obscure cast: clear the incoming mark,
+   *  keep the active-obscure window, and grant the target its received-attack
+   *  energy (+6 under the D70 caps, I2.3). */
+  private landObscure(
+    targetId: string,
+    attackerId: string,
+    skillId: SkillId,
+    loadoutSlot: "p1" | "p2",
+    seq: number,
+  ): void {
+    const now = this.nowMs();
+    const row = this.roomRow();
+    if (row === null) return;
+    this.state.storage.transactionSync(() => {
+      this.pendingLandAt.delete(targetId);
+      const track = this.obscureActive.get(targetId);
+      if (track !== undefined) track.incomingLandMs = null;
+      this.grantDamageEnergy(targetId, ENERGY.damage.receivedAttack, now);
+      void attackerId;
+      void skillId;
+    });
+    const land = JSON.stringify({ type: "fx_telegraph", loadoutSlot, seq, skillId, targetSlot: targetId === row.host_id ? "p1" : "p2" });
+    void land; // the telegraph frame already went out at cast time; the land is state-only
+    this.broadcastState();
+  }
+
+  /** I2.2 — the D70 damage-channel caps, in-memory per-DO per-player
+   *  (round-scoped). Grade-gains are NOT capped; damage grants are. */
+  private grantDamageEnergy(playerId: string, amount: number, now: number): void {
+    const caps = this.damageCaps.get(playerId) ?? { window: [], round: 0 };
+    const live = caps.window.filter((d) => d.ms > now - 10_000);
+    const rolling = live.reduce((s, d) => s + d.amount, 0);
+    const granted = Math.min(
+      amount,
+      Math.max(0, ENERGY.rollingDamageCap - rolling),
+      Math.max(0, ENERGY.perRoundDamageCap - caps.round),
+    );
+    if (granted <= 0) {
+      caps.window = live;
+      this.damageCaps.set(playerId, caps);
+      return;
+    }
+    live.push({ ms: now, amount: granted });
+    caps.window = live;
+    caps.round += granted;
+    this.damageCaps.set(playerId, caps);
+    this.sql().exec(
+      "UPDATE players SET energy = MIN(100, MAX(0, energy + ?)) WHERE player_id = ?",
+      granted,
+      playerId,
+    );
   }
 
   /** `client_ready` (spec §5.9a): the §5.4b selectionId guard, the hash
@@ -1944,7 +2207,24 @@ export class RoomDO extends DurableObject<unknown> {
         .one()
         .start_at_ms;
       const recvServerSongMs = this.nowMs() - (startAt ?? 0);
-      const o = processBatch(this.sql(), { roundId, playerId, seq, events, recvServerSongMs });
+      const o = processBatch(this.sql(), {
+        roundId,
+        playerId,
+        seq,
+        events,
+        recvServerSongMs,
+        // Per-player caps: the trailing sweep resolves BOTH owners' misses.
+        // The resolver lazily creates AND stores, since judge.ts mutates the
+        // returned object in place (window/round) and expects it to persist.
+        capsFor: (pid) => {
+          let c = this.damageCaps.get(pid);
+          if (c === undefined) {
+            c = { window: [], round: 0 };
+            this.damageCaps.set(pid, c);
+          }
+          return c;
+        },
+      });
       const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
       ackJson = JSON.stringify(ack);
       this.sql().exec(
@@ -2084,8 +2364,8 @@ export class RoomDO extends DurableObject<unknown> {
   private snapshot(row: RoomRow): Record<string, unknown> {
     const sql = this.sql();
     const players = sql
-      .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number }>(
-        "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum FROM players ORDER BY slot",
+      .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number; energy: number }>(
+        "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum, energy FROM players ORDER BY slot",
       )
       .toArray();
     const seedHex = this.seedHex(row);
@@ -2167,6 +2447,9 @@ export class RoomDO extends DurableObject<unknown> {
         // the FINAL computed accuracy via `buildPlayedResult`.
         accuracy: playerAccuracy(p.weights_sum, poolSlot(row.selected_pool_id ?? "")),
         weightsSum: p.weights_sum,
+        // W7 FIX-LOOP R1 (I2 seam) — the client's strict schema REQUIRES the
+        // D64 energy; a missing field fails safeParse → onStatus("error").
+        energy: p.energy,
       })),
       startAt,
       deadlineMs: row.next_alarm_ms,

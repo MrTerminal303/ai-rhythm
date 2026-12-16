@@ -920,8 +920,8 @@ function rearmAfterDisconnect(db: SqlLike, storage: ReconcileDeps["storage"], co
  *  and no later state is broadcast in place of an earlier one). */
 function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
   const players = db
-    .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number }>(
-      "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum FROM players ORDER BY slot",
+    .exec<{ player_id: string; slot: 1 | 2; display_name: string; ready: 0 | 1; connected: 0 | 1; score: number; combo: number; max_combo: number; weights_sum: number; energy: number }>(
+      "SELECT player_id, slot, display_name, ready, connected, score, combo, max_combo, weights_sum, energy FROM players ORDER BY slot",
     )
     .toArray();
   // W4 T16: carry `round` + `startAt` on the reconcile-pass snapshot too —
@@ -966,6 +966,24 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
       selectedPoolId: row.selected_pool_id ?? "",
       selectedContentHash: row.selected_content_hash ?? "",
       selectionId: row.round_attempt_id,
+      // W5 T5/T12 parity (FIX-LOOP R1) — the DO snapshot (room-do.ts) carries
+      // the match-series block; snapshotOf never got it, so EVERY
+      // reconcile-pass `state` frame failed the client's strict schema (the
+      // same safeParse → onStatus("error") misfire as the I2 energy seam).
+      // Same sources as the DO producer: the row + the readiness count.
+      format: row.format,
+      matchId: row.match_id,
+      player1Wins: row.player1_wins,
+      player2Wins: row.player2_wins,
+      matchEndReason: row.match_end_reason,
+      matchResultJson: row.match_result_json,
+      pickerSlot: row.picker_slot,
+      pickDeadlineMs: row.pick_attempt_deadline_ms,
+      clientReadyCount: (() => {
+        const c = db.exec<{ n: number }>("SELECT COUNT(*) AS n FROM audio_readiness").toArray()[0]?.n ?? 0;
+        return c >= 2 ? 2 : c;
+      })(),
+      selection: null, // the DO producer sends a hard null here too (room-do.ts)
     },
     round,
     deadlineMs: row.next_alarm_ms,
@@ -989,6 +1007,9 @@ function snapshotOf(db: SqlLike, row: RoomRow): StateSnapshot {
       // frame carries the FINAL computed accuracy via `buildPlayedResult`.
       accuracy: playerAccuracy(p.weights_sum, poolSlot(row.selected_pool_id ?? "")),
       weightsSum: p.weights_sum,
+      // W7 FIX-LOOP R1 (I2 seam) — same strict-schema requirement as the DO
+      // snapshot producer (room-do.ts): the client safeParses both.
+      energy: p.energy,
     })),
   };
 }

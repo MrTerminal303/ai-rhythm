@@ -97,6 +97,16 @@ const W5_PLAYERS_DDL = `CREATE TABLE IF NOT EXISTS players (
   disconnect_generation INTEGER NOT NULL DEFAULT 0 CHECK (disconnect_generation >= 0),
   pending_forfeit     INTEGER NOT NULL DEFAULT 0 CHECK (pending_forfeit IN (0,1)),
   forfeit_arbitration_deadline_ms INTEGER NOT NULL DEFAULT 0 CHECK (forfeit_arbitration_deadline_ms >= 0),
+  -- W7 T17/T18 skill economy: handleCast (room-do.ts) reads/writes these and
+  -- T15's J4 reconnect preserves them across a disconnect. energy (a cast
+  -- costs 20), the 15s cast-cooldown anchor, the 4s immunity end, the
+  -- active-shield flag. Range bounds live in the app layer, not the DDL —
+  -- consistent with score/combo above.
+  energy              REAL NOT NULL DEFAULT 0,
+  last_cast_ms        INTEGER NOT NULL DEFAULT 0,
+  last_cast_seq       INTEGER NOT NULL DEFAULT 0,
+  immunity_end_ms     INTEGER NOT NULL DEFAULT 0,
+  has_shield          INTEGER NOT NULL DEFAULT 0 CHECK (has_shield IN (0,1)),
   UNIQUE (slot),
   CHECK (slot IN (1, 2))
 ) STRICT`;
@@ -598,6 +608,16 @@ export function migrateW4ToW5(
       "forfeit_arbitration_deadline_ms INTEGER NOT NULL DEFAULT 0 CHECK (forfeit_arbitration_deadline_ms >= 0)",
     );
     addCol("settings_snapshot_json", "settings_snapshot_json TEXT NULL");
+    // W7 T17/T18 skill economy columns — same set the fresh W5_PLAYERS_DDL
+    // creates, so a migrated room's first cast can't hit "no such column".
+    addCol("energy", "energy REAL NOT NULL DEFAULT 0");
+    addCol("last_cast_ms", "last_cast_ms INTEGER NOT NULL DEFAULT 0");
+    addCol("last_cast_seq", "last_cast_seq INTEGER NOT NULL DEFAULT 0");
+    addCol("immunity_end_ms", "immunity_end_ms INTEGER NOT NULL DEFAULT 0");
+    addCol(
+      "has_shield",
+      "has_shield INTEGER NOT NULL DEFAULT 0 CHECK (has_shield IN (0,1))",
+    );
 
     // Step 6: create the W5-only tables + stamp the version.
     for (const stmt of W5_FRESH_ADDITIONS) sql.exec(stmt);

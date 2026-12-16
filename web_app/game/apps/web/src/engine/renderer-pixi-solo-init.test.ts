@@ -141,6 +141,20 @@ vi.mock("pixi.js", () => {
     Filter: FakeShader,
     Rectangle: FakeRectangle,
     Assets: { load: async () => ({}) },
+    // T24: BitmapFont is installed at app init; BitmapText is used by HudPixi.
+    BitmapFont: { install: (_opts: { name: string }) => {} },
+    BitmapText: class {
+      text: string;
+      anchor = { set: (_x: number, _y: number) => {} };
+      x = 0;
+      y = 0;
+      alpha = 1;
+      visible = true;
+      constructor(opts: { text: string; style?: unknown }) {
+        this.text = opts.text;
+      }
+      destroy() {}
+    },
     // Pixi v8 default filter vertex shader — the mock just needs a stable
     // truthy value so the scanline Filter's `GlProgram.from({ vertex })` works.
     defaultFilterVert: "void main() {}",

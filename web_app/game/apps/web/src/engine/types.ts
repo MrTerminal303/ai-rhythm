@@ -20,9 +20,12 @@ export interface GameSnapshot {
   frozen: boolean;
   endTimeMs: number;
   events: readonly JudgementEvent[];
-  // W3 T21 (B4): additive run-level aggregates (NOT a per-note array — T6 compact shape kept).
+  // W3 T21 (B4): additive run-level aggregates (NOT a per-array — T6 compact shape kept).
   maxCombo: number;
   judgementCounts: Record<Grade, number>;
+  // W7 skill economy: 0..1 player energy for the HUD bar. Not yet wired into the
+  // engine snapshot — the HUD renders 0% until the multiplayer snapshot carries it.
+  energy?: number;
 }
 
 /** W5 T7 — the §6.3 presentation surface. The WebGL renderer's historical

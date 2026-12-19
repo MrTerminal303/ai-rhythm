@@ -206,6 +206,19 @@ export class RoomDO extends DurableObject<unknown> {
     return this.state.nowMs ? this.state.nowMs() : Date.now();
   }
 
+  /** Derive the current song timestamp in ms from the round's start_at_ms anchor.
+   *  Mirrors the client's `serverSongMs(anchor, perfNowMs, startAtServerTimeMs)`:
+   *  songMs = now - startAtMs. Returns 0 if no round is active or start_at_ms is null. */
+  private getSongTimestampMs(sql: SqlLike, roundId: string | null, now: number): number {
+    if (!roundId) return 0;
+    const startAtRow = sql
+      .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
+      .toArray();
+    const startMs = startAtRow.length > 0 ? startAtRow[0]!.start_at_ms : null;
+    if (startMs === null || startMs === undefined) return 0;
+    return now - startMs;
+  }
+
   // --- routes: POST /create | GET /ws (the Worker rewrites the public URL)
 
   override async fetch(request: Request): Promise<Response> {
@@ -1208,7 +1221,9 @@ export class RoomDO extends DurableObject<unknown> {
           endsAtMs: now + 1000 + skill.durationMs,
         });
       });
-      const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId });
+      // Derive song timestamp from round's start_at_ms anchor for visual effects (fade/speed).
+      const songTimestampMs = this.getSongTimestampMs(sql, room.round_attempt_id, now);
+      const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId, songTimestampMs });
       const telegraph = JSON.stringify({
         type: "fx_telegraph",
         loadoutSlot,
@@ -1260,7 +1275,9 @@ export class RoomDO extends DurableObject<unknown> {
           break;
       }
     });
-    const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId });
+    // Derive song timestamp from round's start_at_ms anchor for visual effects (fade/speed).
+    const songTimestampMs = this.getSongTimestampMs(sql, room.round_attempt_id, now);
+    const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId, songTimestampMs });
     for (const r of this.recipients(room.generation)) r.send(start);
     this.broadcastState();
     // Expiry timers: shield → has_shield = 0 + fx_end; cleanse → fx_end at +4 s.

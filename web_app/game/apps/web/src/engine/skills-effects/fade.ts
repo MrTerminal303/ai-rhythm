@@ -71,7 +71,7 @@ export function computeFadeAlpha(
     // Static mode: discrete steps through control points
     // At progress=0: alpha=1.0, progress=1/3: alpha=0.7, progress=2/3: alpha=0.5, progress=1: alpha=0.35
     const stepIndex = Math.min(Math.floor(progress * 4), 3);
-    return ALPHA_LEVELS[stepIndex];
+    return ALPHA_LEVELS[stepIndex]!; // stepIndex is clamped to [0,3]
   } else {
     // Full mode: linear interpolation between control points
     // Control points: at progress [0, 1/3, 2/3, 1] we have alpha [1.0, 0.7, 0.5, 0.35]

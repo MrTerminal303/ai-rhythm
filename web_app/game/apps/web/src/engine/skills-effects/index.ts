@@ -38,11 +38,13 @@ import {
   applyFadeToHighway,
   removeFadeFromHighway,
   getFadeState,
+  computeFadeAlpha,
 } from "./fade.js";
 import {
   applySpeedToHighway,
   removeSpeedFromHighway,
   getSpeedState,
+  computeEffectiveScrollPxPerMs,
 } from "./speed.js";
 import type { Container } from "pixi.js";
 import type {
@@ -77,15 +79,17 @@ export {
   applyFadeToHighway,
   removeFadeFromHighway,
   getFadeState,
+  computeFadeAlpha,
   applySpeedToHighway,
   removeSpeedFromHighway,
   getSpeedState,
+  computeEffectiveScrollPxPerMs,
 };
 
 // ── Renderer registration maps ─────────────────────────────────────────────
 
 /**
- * Runtime context the renderer entries close over. The web engine supplies
+ * Runtime context for renderer entries. The web engine supplies
  * `highwayLayer` when wiring live cast frames in W8; the renderer map
  * itself is a pure registry — it carries the function, not the layer.
  */
@@ -96,6 +100,10 @@ export interface RendererCtx {
   paneRect?: { x: number; y: number; width: number; height: number };
   /** T58.5 — the per-cast seed (the fx_start frame's seq). */
   seed?: number;
+  /** T59 — the server song timestamp when fx_start was received (for fade/speed effects). */
+  fxStartSongMs?: number;
+  /** T59 — whether the effect is in static mode (discrete steps vs interpolation). */
+  staticMode?: boolean;
 }
 
 /**

@@ -521,12 +521,15 @@ export type CastRejectionCode = (typeof CAST_REJECTION_CODES)[number];
 
 // `fx_start`: a cast resolved successfully; broadcast to all recipients.
 // Carries `skillId` (M5): even the visual layer must know which effect to render.
+// `songTimestampMs` (T59): the server's song time when fx_start was sent —
+// required by fade/speed effects to compute elapsed time for interpolation.
 const fxStartSchema = z.strictObject({
   type: z.literal("fx_start"),
   loadoutSlot: slotSchema,
   seq: z.number(),
   skillId: z.string(),
   playerId: z.string(),
+  songTimestampMs: z.number(),
 });
 
 // `fx_telegraph`: 1000 ms tell window before the effect lands on the target.

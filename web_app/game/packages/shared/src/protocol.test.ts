@@ -390,6 +390,33 @@ describe("W5 server->client additions", () => {
     });
     expect(bad.success).toBe(false);
   });
+
+  // T59 fix round 2 — fx_start must carry songTimestampMs for fade/speed effects.
+  it("fx_start carries songTimestampMs (T59) and strictObject rejects unknown fields", () => {
+    // DO-shaped fx_start with songTimestampMs (what the Room DO emits):
+    const doFxStart = {
+      type: "fx_start" as const,
+      loadoutSlot: "p2" as const,
+      seq: 1,
+      skillId: "fade",
+      playerId: "opp",
+      songTimestampMs: 12345,
+    };
+    const ok = serverMessageSchema.safeParse(doFxStart);
+    expect(ok.success, "DO fx_start with songTimestampMs must validate").toBe(true);
+    if (ok.success && ok.data.type === "fx_start") {
+      expect(ok.data.songTimestampMs).toBe(12345);
+    }
+
+    // A frame without songTimestampMs MUST fail (strictObject):
+    const missing = { ...doFxStart };
+    delete (missing as any).songTimestampMs;
+    expect(serverMessageSchema.safeParse(missing).success).toBe(false);
+
+    // An extra unknown field MUST fail:
+    const extra = { ...doFxStart, forged: "x" };
+    expect(serverMessageSchema.safeParse(extra).success).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

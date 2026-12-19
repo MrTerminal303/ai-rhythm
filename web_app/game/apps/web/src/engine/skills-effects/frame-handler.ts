@@ -132,6 +132,8 @@ export function createFxFrameHandler(surface: FxSurface): FxFrameHandler {
       seed: m.seq,
       // Song timestamp for fade/speed effects that need elapsed time.
       fxStartSongMs: m.songTimestampMs,
+      // Static mode: full mode (interpolation/wobble) by default for T59 v1 promotion.
+      staticMode: false,
     } as RendererCtx;
     arm(ctx);
     // A cast is a protocol promise of exactly one fx_end — overwrite the key.

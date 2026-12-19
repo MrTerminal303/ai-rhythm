@@ -1,0 +1,58 @@
+[
+  {
+    "slot": "pool-ascend",
+    "songKey": "file:w1-pool-ascend",
+    "audioHash": "b6ab3ea3e6e6c8e5e3416165acc4732b97f2414c54d5d6e303a9a1cc974dfb35",
+    "seed": 3547451393,
+    "notes": 663,
+    "nps": 3.38,
+    "laneShare": [
+      0.282,
+      0.249,
+      0.244,
+      0.225
+    ]
+  },
+  {
+    "slot": "pool-starting-over",
+    "songKey": "file:w1-pool-starting-over",
+    "audioHash": "970964dce0e0bc38f53b71c5aab71596646ca94e6cbbbc2d300c51657f3ebe9f",
+    "seed": 4050408791,
+    "notes": 826,
+    "nps": 3.26,
+    "laneShare": [
+      0.259,
+      0.237,
+      0.249,
+      0.254
+    ]
+  },
+  {
+    "slot": "pool-lost-utopia",
+    "songKey": "file:w1-pool-lost-utopia",
+    "audioHash": "36be868885e65727c95debc20708a05c141604d06cf6fb2866258157b5f22885",
+    "seed": 447555134,
+    "notes": 553,
+    "nps": 3.37,
+    "laneShare": [
+      0.275,
+      0.25,
+      0.226,
+      0.25
+    ]
+  },
+  {
+    "slot": "pool-extended",
+    "songKey": "file:w1-pool-extended",
+    "audioHash": "25227c065ca255d16e613d8f5a72e899354652a8f00af8151579ac0cd17644e5",
+    "seed": 523642942,
+    "notes": 522,
+    "nps": 3.07,
+    "laneShare": [
+      0.245,
+      0.255,
+      0.251,
+      0.249
+    ]
+  }
+]

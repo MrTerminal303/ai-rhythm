@@ -51,7 +51,7 @@ export function computeSpeedMultiplier(
     // Static mode: discrete 4-level schedule
     // stepIndex = floor((songMs - fxStartSongMs) / 500) % 4
     const stepIndex = Math.floor(elapsed / STATIC_STEP_MS) % 4;
-    return STATIC_SPEED_LEVELS[stepIndex];
+    return STATIC_SPEED_LEVELS[stepIndex]!; // stepIndex is clamped to [0,3]
   } else {
     // Full mode: 1000ms sine wave wobble, 25% amplitude
     // rate(t) = 1.0 + 0.25 * sin(2π × (t - fxStartSongMs) / 1000)

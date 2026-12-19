@@ -81,6 +81,12 @@ import { SCANLINE_FRAGMENT } from "./shaders/scanline.js";
 import { scaleForTier, type EffectsIntensity } from "./effects.js";
 import { PARTICLE_CAP, beatPulse } from "./effects.js";
 import { HudPixi } from "../ui/hud-pixi.js";
+import {
+  getFadeState,
+  getSpeedState,
+  computeFadeAlpha,
+  computeEffectiveScrollPxPerMs,
+} from "./skills-effects/index.js";
 
 const HIT_LINE_FRAC = 0.82;
 const HIT_LINE_H = 2;
@@ -1109,17 +1115,43 @@ export class PixiRenderer implements Renderer {
     // Item 7 voff fix: px = visualOffsetMs × (px per ms). The old
     // `/1000` hop converted ms→s and then multiplied by px/ms —
     // dimensionally wrong, shrinking the offset 1000×.
-    const voff = this.visualOffsetMs * this.scrollPxPerMs;
+    let voff = this.visualOffsetMs * this.scrollPxPerMs;
     const height = this.canvas.clientHeight || 600;
     const laneW = paneW / 4;
     const accent = isOpp ? MAGENTA : 0x5ce1e6; // DUELBEAT: magenta opp, cyan player
     const innerColor = 0xe8ecf2; // DUELBEAT: inner lanes (1,2) get white notes
     const outerColor = accent;   // DUELBEAT: outer lanes (0,3) get the accent color
 
+    // T59: Read fade/speed effect state from highwayLayer (D57/C4 — scoped to target pane).
+    // The frame handler sets filterArea to the target pane rect, so we check if
+    // the current pane matches the effect's filterArea.
+    const filterArea = this.highwayLayer.filterArea as Rectangle | null | undefined;
+    const isTargetPane = filterArea != null
+      && filterArea.x === paneX
+      && filterArea.y === 0
+      && filterArea.width === paneW
+      && filterArea.height === height;
+
+    let fadeState: { fxStartSongMs: number; staticMode: boolean } | undefined;
+    let speedState: { fxStartSongMs: number; staticMode: boolean } | undefined;
+    let effectiveScrollPxPerMs = this.scrollPxPerMs;
+    if (isTargetPane) {
+      fadeState = getFadeState(this.highwayLayer);
+      speedState = getSpeedState(this.highwayLayer);
+      if (speedState !== undefined) {
+        effectiveScrollPxPerMs = computeEffectiveScrollPxPerMs(this.scrollPxPerMs, chartTimeMs, speedState);
+      }
+      // visualOffsetMs scales with the effective scroll speed for the target pane
+      const effectiveVoff = this.visualOffsetMs * effectiveScrollPxPerMs;
+
+      // Recompute voff for the target pane using effective scroll speed
+      voff = effectiveVoff;
+    }
+
     // DUELBEAT: beat grid lines — horizontal lines at each pulse (measure = 1.0, beat = 0.5)
     const beatGfx = new Graphics();
     for (const p of this.beatPulses) {
-      const y = noteY(p.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+      const y = noteY(p.t, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
       if (y < -40 || y > height + 40) continue;
       const isMeasure = p.s >= 0.99;
       beatGfx.moveTo(paneX + 4, y).lineTo(paneX + paneW - 4, y)
@@ -1202,20 +1234,22 @@ export class PixiRenderer implements Renderer {
       const rimColor = accent;
       const nx = paneX + lane * laneW + 4;
       const nw = laneW - 8; // capsule width (DUELBEAT: 22px inset on 144px lane)
+      // T59: compute fade alpha for this note (per-note, not per-pane)
+      const fadeAlpha = fadeState ? computeFadeAlpha(note.t, chartTimeMs, fadeState.fxStartSongMs, fadeState.staticMode) : 1.0;
       const g = new Graphics();
 
       if (note.type === "hold" && note.d !== undefined && note.d > 0) {
         // DUELBEAT hold body: rounded rect with 26% alpha fill + 75% alpha stroke
         // + central white "conduit" rail (6px wide, 72% alpha).
-        const yHead = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
-        const yTail = noteY(note.t + note.d, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const effYHead = noteY(note.t, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
+        const effYTail = noteY(note.t + note.d, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
         let top: number, bottom: number;
         if (this.downscroll) {
-          top = Math.min(yHead, yTail);
-          bottom = Math.max(yHead + NOTE_H, yTail + NOTE_H);
+          top = Math.min(effYHead, effYTail);
+          bottom = Math.max(effYHead + NOTE_H, effYTail + NOTE_H);
         } else {
-          top = Math.min(yHead - NOTE_H, yTail - NOTE_H);
-          bottom = Math.max(yHead, yTail);
+          top = Math.min(effYHead - NOTE_H, effYTail - NOTE_H);
+          bottom = Math.max(effYHead, effYTail);
         }
         if (bottom < -40 || top > height + 40) continue;
         const holdH = bottom - top;
@@ -1225,31 +1259,31 @@ export class PixiRenderer implements Renderer {
           const clampedH = botClamped - topClamped;
           // hold body (DUELBEAT: rounded, semi-transparent fill + stroke)
           g.roundRect(nx + 6, topClamped, nw - 12, clampedH, 6)
-            .fill({ color: accent, alpha: 0.26 })
-            .stroke({ width: 1.5, color: accent, alpha: 0.75 });
+            .fill({ color: accent, alpha: 0.26 * fadeAlpha })
+            .stroke({ width: 1.5, color: accent, alpha: 0.75 * fadeAlpha });
           // central conduit rail (DUELBEAT: 6px white center line, 72% alpha)
           const railH = Math.max(0, clampedH - 8);
           if (railH > 4) {
-            g.rect(nx + nw / 2 - 3, topClamped + 4, 6, railH).fill({ color: 0xffffff, alpha: 0.72 });
+            g.rect(nx + nw / 2 - 3, topClamped + 4, 6, railH).fill({ color: 0xffffff, alpha: 0.72 * fadeAlpha });
           }
         }
-        // head cap (DUELBEAT: full-opacity capsule)
-        const capTop = this.downscroll ? yHead : yHead - NOTE_H;
+        // head cap (DUELBEAT: fade-modulated alpha capsule)
+        const capTop = this.downscroll ? effYHead : effYHead - NOTE_H;
         g.roundRect(nx, capTop, nw, NOTE_H, 7)
-          .fill({ color: noteColor, alpha: 0.96 })
+          .fill({ color: noteColor, alpha: 0.96 * fadeAlpha })
           .stroke({ width: 1.5, color: rimColor, alpha: 1.0 });
         // top specular highlight (DUELBEAT: 4px white band at top of capsule)
-        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 });
+        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 * fadeAlpha });
       } else {
         // DUELBEAT tap note: rounded capsule
-        const yHead = noteY(note.t, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const yHead = noteY(note.t, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
         const capTop = this.downscroll ? yHead : yHead - NOTE_H;
         if (capTop + NOTE_H < -40 || capTop > height + 40) continue;
         g.roundRect(nx, capTop, nw, NOTE_H, 7)
-          .fill({ color: noteColor, alpha: 0.96 })
+          .fill({ color: noteColor, alpha: 0.96 * fadeAlpha })
           .stroke({ width: 1.5, color: rimColor, alpha: 1.0 });
         // top specular highlight
-        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 });
+        g.roundRect(nx + 6, capTop + 3, nw - 12, 4, 2).fill({ color: 0xffffff, alpha: 0.85 * fadeAlpha });
       }
       this.notes.addChild(g);
     }
@@ -1259,7 +1293,7 @@ export class PixiRenderer implements Renderer {
       for (const entry of oppFlash) {
         const note = this.chart.notes.find((n) => n.id === entry.noteId);
         if (note === undefined) continue;
-        const yEdge = noteY(entry.atMs, chartTimeMs, this.hitLineY, this.scrollPxPerMs, this.downscroll, voff);
+        const yEdge = noteY(entry.atMs, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
         const g = new Graphics();
         g.rect(paneX + note.lane * laneW, yEdge - NOTE_H / 2, laneW - 4, NOTE_H).fill(entry.miss ? 0xff5555 : 0xffffff, 0.5);
         this.notes.addChild(g);

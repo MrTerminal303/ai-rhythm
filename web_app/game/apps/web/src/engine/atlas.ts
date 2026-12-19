@@ -383,6 +383,181 @@ export function bakeSpriteAtlas(): AtlasResult {
     ctx.stroke();
   });
 
+  // T57 — 8 new V1.1 skill icons (Lucide, D60). Each is a 48x48 white-stroke
+  // vector, baked via the same `bakeLucide` helper used for the 4 V1 icons.
+  // All 8 are distinct from the existing 4 (flip-horizontal-2, droplets,
+  // shield, sparkles).
+
+  bakeLucide("move-horizontal", (ctx) => {
+    // Two arrows pointing left/right, separated by a vertical bar.
+    ctx.beginPath();
+    ctx.moveTo(6, 18);
+    ctx.lineTo(24, 18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 18);
+    ctx.lineTo(16, 12);
+    ctx.moveTo(24, 18);
+    ctx.lineTo(16, 24);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(42, 30);
+    ctx.lineTo(24, 30);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 30);
+    ctx.lineTo(32, 24);
+    ctx.moveTo(24, 30);
+    ctx.lineTo(32, 36);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 12);
+    ctx.lineTo(24, 36);
+    ctx.stroke();
+  });
+
+  bakeLucide("cloud", (ctx) => {
+    // Simple cloud outline.
+    ctx.beginPath();
+    ctx.arc(18, 28, 8, Math.PI, 0, false);
+    ctx.bezierCurveTo(26, 20, 36, 20, 40, 28);
+    ctx.arc(36, 28, 6, 0, Math.PI, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(10, 34);
+    ctx.lineTo(40, 34);
+    ctx.stroke();
+  });
+
+  bakeLucide("contrast", (ctx) => {
+    // Half-filled circle (contrast symbol).
+    ctx.beginPath();
+    ctx.arc(24, 24, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 8);
+    ctx.arc(24, 24, 16, -Math.PI / 2, Math.PI / 2, false);
+    ctx.closePath();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+  });
+
+  bakeLucide("eye-off", (ctx) => {
+    // Eye with a diagonal slash.
+    ctx.beginPath();
+    ctx.moveTo(8, 24);
+    ctx.bezierCurveTo(14, 14, 34, 14, 40, 24);
+    ctx.bezierCurveTo(34, 34, 14, 34, 8, 24);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(24, 24, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, 8);
+    ctx.lineTo(40, 40);
+    ctx.stroke();
+  });
+
+  bakeLucide("gauge", (ctx) => {
+    // Speedometer arc + needle.
+    ctx.beginPath();
+    ctx.arc(24, 28, 14, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 28);
+    ctx.lineTo(34, 18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(24, 28, 2, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  bakeLucide("trophy", (ctx) => {
+    // Trophy cup outline.
+    ctx.beginPath();
+    ctx.moveTo(14, 12);
+    ctx.lineTo(34, 12);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(24, 20, 8, 0, Math.PI * 2, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(14, 16);
+    ctx.lineTo(8, 24);
+    ctx.lineTo(14, 28);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(34, 16);
+    ctx.lineTo(40, 24);
+    ctx.lineTo(34, 28);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(20, 36);
+    ctx.lineTo(28, 36);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 28);
+    ctx.lineTo(24, 36);
+    ctx.stroke();
+  });
+
+  bakeLucide("maximize", (ctx) => {
+    // Four corner arrows pointing outward.
+    ctx.beginPath();
+    ctx.moveTo(14, 10);
+    ctx.lineTo(10, 10);
+    ctx.lineTo(10, 14);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(38, 10);
+    ctx.lineTo(42, 10);
+    ctx.lineTo(42, 14);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(14, 38);
+    ctx.lineTo(10, 38);
+    ctx.lineTo(10, 34);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(38, 38);
+    ctx.lineTo(42, 38);
+    ctx.lineTo(42, 34);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(10, 10);
+    ctx.lineTo(20, 20);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(42, 10);
+    ctx.lineTo(32, 20);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(10, 38);
+    ctx.lineTo(20, 28);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(42, 38);
+    ctx.lineTo(32, 28);
+    ctx.stroke();
+  });
+
+  bakeLucide("app-window", (ctx) => {
+    // Two overlapping rectangles (window / popup collide symbol).
+    ctx.beginPath();
+    ctx.rect(8, 8, 24, 24);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(16, 16, 24, 24);
+    ctx.stroke();
+    // Small title bar dots on the top window
+    ctx.beginPath();
+    ctx.arc(12, 12, 1.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(16, 12, 1.2, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
   // 12. amber_chevron — 48x48 hazard glyph.
   {
     const c = makeCanvas(48, 48);

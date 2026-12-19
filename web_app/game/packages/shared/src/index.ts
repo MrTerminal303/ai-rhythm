@@ -9,6 +9,7 @@ export * from "./engine-flash.js";
 export * from "./server-time.js";
 export * from "./protocol.js";
 export * from "./skills.js";
+export * from "./skill-gates.js";
 export * from "./multiplayer/seed.js";
 export * from "./multiplayer/pool.js";
 export * from "./multiplayer/clock.js";

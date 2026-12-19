@@ -141,7 +141,7 @@ describe("cast economy — fx_rejected precedence (sender-only)", () => {
     const { h, doer } = await create();
     const { host, guest, hostId } = await activate(h, doer);
     h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
-    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "flare", loadoutSlot: "p1", seq: 1 }) as never);
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "shake", loadoutSlot: "p1", seq: 1 }) as never);
     const reject = frames(host).find((f) => f.type === "fx_rejected");
     expect((reject as { code: string }).code).toBe("unsupported_in_v1");
     expect(row(h, hostId).energy).toBe(100);

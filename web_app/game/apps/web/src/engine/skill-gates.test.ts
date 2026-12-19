@@ -26,7 +26,7 @@ import {
 } from "./skills-effects/index.js";
 
 describe("T57 web release gate (T56 Case B, renderer side)", () => {
-  it("all 4 v1 rows have a real entry in IMPLEMENTED_RENDERERS", () => {
+  it("all 7 v1 rows have a real entry in IMPLEMENTED_RENDERERS", () => {
     for (const id of V1_SKILL_IDS) {
       expect(IMPLEMENTED_RENDERERS[id], `v1 row '${id}' missing implemented renderer`).toBeDefined();
     }
@@ -38,7 +38,7 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
     }
   });
 
-  it("all 8 v1.1 rows appear in RESERVED_RENDERERS", () => {
+  it("all 5 v1.1 rows appear in RESERVED_RENDERERS", () => {
     for (const id of ALL_SKILL_IDS) {
       if (SKILLS[id].release === "v1.1") {
         expect(RESERVED_RENDERERS[id], `v1.1 row '${id}' missing reserved renderer stub`).toBeDefined();
@@ -58,8 +58,8 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
   });
 
   // ── I1: Red-build flip tests (renderer side) ───────────────────────
-  it("I1 red-build: flipping 'shake' to v1 without a real renderer FAILS the gate", () => {
-    const syntheticV1Ids = [...V1_SKILL_IDS, "shake" as SkillId];
+  it("I1 red-build: flipping 'fade' to v1 without a real renderer FAILS the gate", () => {
+    const syntheticV1Ids = [...V1_SKILL_IDS, "fade" as SkillId];
     const violations = validateReleaseGates(
       syntheticV1Ids,
       {} as ImplementedGameplayHandlers,
@@ -67,12 +67,12 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
       {} as ReservedGameplayHandlers,
       RESERVED_RENDERERS,
     );
-    // 'shake' is in RESERVED but NOT in IMPLEMENTED → violation expected
-    expect(violations.some((v) => v.includes("shake"))).toBe(true);
+    // 'fade' is in RESERVED but NOT in IMPLEMENTED → violation expected
+    expect(violations.some((v) => v.includes("fade"))).toBe(true);
   });
 
-  it("I1 red-build: flipping 'fog' to v1 without a real renderer FAILS the gate", () => {
-    const syntheticV1Ids = [...V1_SKILL_IDS, "fog" as SkillId];
+  it("I1 red-build: flipping 'collide' to v1 without a real renderer FAILS the gate", () => {
+    const syntheticV1Ids = [...V1_SKILL_IDS, "collide" as SkillId];
     const violations = validateReleaseGates(
       syntheticV1Ids,
       {} as ImplementedGameplayHandlers,
@@ -80,10 +80,10 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
       {} as ReservedGameplayHandlers,
       RESERVED_RENDERERS,
     );
-    expect(violations.some((v) => v.includes("fog"))).toBe(true);
+    expect(violations.some((v) => v.includes("collide"))).toBe(true);
   });
 
-  it("I1 control: all 4 real v1 rows pass the gate with no renderer violations", () => {
+  it("I1 control: all 7 real v1 rows pass the gate with no renderer violations", () => {
     const violations = validateReleaseGates(
       V1_SKILL_IDS,
       {} as ImplementedGameplayHandlers,

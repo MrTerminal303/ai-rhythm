@@ -86,11 +86,11 @@ describe("T17 energy sim (D64 constants, 4 V1 skills)", () => {
     // The 20–30 s benchmark binds only the cheapest equipped ATTACK in Scenario A
     // (type=attack — the rows that carry damage to the opponent;
     // shield/cleanse are buffs and are not "equipped attacks").
-    const attackCosts = results
-      .filter((r) => SKILLS[r.skillId].type === "attack")
-      .map((r) => r.cost);
-    const cheapest = results.find((r) => r.skillId === "blur")!;
-    expect(cheapest.cost).toBe(Math.min(...attackCosts));
+    // T58: shake (30) and invert (30) joined the v1 attack set, so the
+    // cheapest attack is no longer blur — find it dynamically by cost.
+    const attackResults = results.filter((r) => SKILLS[r.skillId].type === "attack");
+    const cheapest = attackResults.reduce((min, r) => (r.cost < min.cost ? r : min));
+    expect(cheapest.cost).toBe(Math.min(...attackResults.map((r) => r.cost)));
     expect(cheapest.firstCastMs).toBeGreaterThanOrEqual(20_000 - 100); // 100 ms tick
     expect(cheapest.firstCastMs).toBeLessThanOrEqual(30_000);
     // Higher-cost skills are documented, not forced: every first-cast is finite.

@@ -1226,6 +1226,14 @@ export class RoomDO extends DurableObject<unknown> {
       setTimeout(() => {
         this.landObscure(oppId, playerId, skillId, mySlotName, seq);
       }, 1000);
+      // Obscure expiry: the effect wears off after skill.durationMs from cast,
+      // matching the fx_start/fx_end protocol used by self-buffs (shield/cleanse).
+      setTimeout(() => {
+        const end = JSON.stringify({ type: "fx_end", loadoutSlot, seq });
+        const rowNow = this.roomRow();
+        if (rowNow === null) return;
+        for (const r of this.recipients(rowNow.generation)) r.send(end);
+      }, skill.durationMs);
       return;
     }
 

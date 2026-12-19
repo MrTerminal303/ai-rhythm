@@ -141,10 +141,80 @@ describe("cast economy — fx_rejected precedence (sender-only)", () => {
     const { h, doer } = await create();
     const { host, guest, hostId } = await activate(h, doer);
     h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
-    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "shake", loadoutSlot: "p1", seq: 1 }) as never);
+    // T58: shake is now release='v1' (supported); fade is still v1.1 (rejected).
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "fade", loadoutSlot: "p1", seq: 1 }) as never);
     const reject = frames(host).find((f) => f.type === "fx_rejected");
     expect((reject as { code: string }).code).toBe("unsupported_in_v1");
     expect(row(h, hostId).energy).toBe(100);
+    void guest;
+  });
+
+  it("T58: shake cast now resolves (release='v1', slot-occupant branch)", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "shake", loadoutSlot: "p1", seq: 1 }) as never);
+    const start = frames(host).find((f) => f.type === "fx_start");
+    expect(start).toMatchObject({ type: "fx_start", loadoutSlot: "p1", seq: 1, skillId: "shake" });
+    const telegraph = frames(host).find((f) => f.type === "fx_telegraph");
+    expect(telegraph).toMatchObject({ type: "fx_telegraph", skillId: "shake", targetSlot: "p2" });
+    const r = row(h, hostId);
+    expect(r.energy).toBe(100 - SKILLS.shake.cost);
+    expect(r.last_cast_ms).toBeGreaterThan(0);
+    expect(r.last_cast_seq).toBe(1);
+    void guest;
+  });
+
+  it("T58: fog cast now resolves (release='v1')", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "fog", loadoutSlot: "p1", seq: 1 }) as never);
+    const start = frames(host).find((f) => f.type === "fx_start");
+    expect(start).toMatchObject({ type: "fx_start", loadoutSlot: "p1", seq: 1, skillId: "fog" });
+    const r = row(h, hostId);
+    expect(r.energy).toBe(100 - SKILLS.fog.cost);
+    void guest;
+  });
+
+  it("T58: invert cast now resolves (release='v1')", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "invert", loadoutSlot: "p1", seq: 1 }) as never);
+    const start = frames(host).find((f) => f.type === "fx_start");
+    expect(start).toMatchObject({ type: "fx_start", loadoutSlot: "p1", seq: 1, skillId: "invert" });
+    const r = row(h, hostId);
+    expect(r.energy).toBe(100 - SKILLS.invert.cost);
+    void guest;
+  });
+
+  it("T58: overlap rejects shake cast while flip is active (no energy spent, no cooldown started)", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "flip", loadoutSlot: "p1", seq: 1 }) as never);
+    expect(frames(host).some((f) => f.type === "fx_start")).toBe(true);
+    // Drop the cooldown anchor so overlap fires, not cooldown.
+    h.sql.exec("UPDATE players SET last_cast_ms = 0 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "shake", loadoutSlot: "p1", seq: 2 }) as never);
+    const reject = frames(host).filter((f) => f.type === "fx_rejected").pop();
+    expect((reject as { code: string }).code).toBe("overlap");
+    // No energy spent on rejection, no cooldown set.
+    expect(row(h, hostId).energy).toBe(100 - SKILLS.flip.cost);
+    void guest;
+  });
+
+  it("T58: fx_end broadcast after shake durationMs (D57 layer law)", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "shake", loadoutSlot: "p1", seq: 1 }) as never);
+    expect(frames(host).some((f) => f.type === "fx_start")).toBe(true);
+    // Wait for durationMs (2500) + small margin.
+    await new Promise((r) => setTimeout(r, SKILLS.shake.durationMs + 100));
+    const end = frames(host).find((f) => f.type === "fx_end");
+    expect(end).toMatchObject({ type: "fx_end", loadoutSlot: "p1", seq: 1 });
     void guest;
   });
 

@@ -17,6 +17,9 @@
  */
 import { applyFlipToHighway, removeFlipFromHighway, mirrorLaneLane } from "./flip.js";
 import { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./blur.js";
+import { applyShakeToHighway, removeShakeFromHighway } from "./shake.js";
+import { applyFogToHighway, removeFogFromHighway } from "./fog.js";
+import { applyInvertToHighway, removeInvertFromHighway } from "./invert.js";
 import {
   createShieldState,
   applyShieldDamage,
@@ -45,6 +48,12 @@ export {
   applyBlurToHighway,
   removeBlurFromHighway,
   BLUR_STRENGTH_PX,
+  applyShakeToHighway,
+  removeShakeFromHighway,
+  applyFogToHighway,
+  removeFogFromHighway,
+  applyInvertToHighway,
+  removeInvertFromHighway,
   createShieldState,
   applyShieldDamage,
   isShieldActive,
@@ -70,7 +79,8 @@ export interface RendererCtx {
 }
 
 /**
- * The implemented renderers — real functions for the 4 V1 rows.
+ * The implemented renderers — real functions for the 7 V1 rows
+ * (the 4 original + 3 promoted: shake, fog, invert).
  * `satisfies` against the shared contract: the type system proves this map
  * is an `ImplementedRenderers` (Partial<Record<SkillId, (ctx?: unknown) => void>>).
  *
@@ -98,23 +108,37 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
     // cleanse.ts: renderEffect.kind === "none" — one-shot panel clear.
     // No layer filter; No-op body certifies the gate.
   },
+  shake: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    // shake.ts: applyShakeToHighway(ctx.highwayLayer, seed, paneRect, staticMode)
+    // The seed and paneRect are carried on the RendererCtx at call time.
+    const { highwayLayer } = c;
+    const seed = (c as unknown as { seed?: number }).seed ?? 0;
+    const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
+    applyShakeToHighway(highwayLayer, seed, undefined, staticMode);
+  }) as unknown as (ctx?: unknown) => void,
+  fog: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    const { highwayLayer } = c;
+    const seed = (c as unknown as { seed?: number }).seed ?? 0;
+    const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
+    applyFogToHighway(highwayLayer, seed, undefined, staticMode);
+  }) as unknown as (ctx?: unknown) => void,
+  invert: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    applyInvertToHighway(c.highwayLayer);
+  }) as unknown as (ctx?: unknown) => void,
 } satisfies ImplementedRenderers;
 
 /**
  * The reserved renderer stubs — fail-closed (refuse, log, don't crash)
- * for all 8 V1.1 rows. Each stub refuses and logs; it never throws.
- * T58–T61 replace these with real implementations + flip `release`.
+ * for the remaining 5 V1.1 rows. Each stub refuses and logs; it never throws.
+ * T59–T61 replace these with real implementations + flip `release`.
  */
 export const RESERVED_RENDERERS: ReservedRenderers = {
-  shake: () => {
-    console.warn("[skills-effects] reserved renderer stub: shake (v1.1) — fail-closed refuse");
-  },
-  fog: () => {
-    console.warn("[skills-effects] reserved renderer stub: fog (v1.1) — fail-closed refuse");
-  },
-  invert: () => {
-    console.warn("[skills-effects] reserved renderer stub: invert (v1.1) — fail-closed refuse");
-  },
   fade: () => {
     console.warn("[skills-effects] reserved renderer stub: fade (v1.1) — fail-closed refuse");
   },

@@ -11,12 +11,12 @@ import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, C10_FROZEN, type SkillId } from ".
 import { ENERGY } from "./constants.js";
 
 describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
-  // 1. Exactly 12 registry rows; 4 v1, 8 v1.1
-  it("registry has 12 rows (4 v1 + 8 v1.1)", () => {
+  // 1. Exactly 12 registry rows; 7 v1, 5 v1.1
+  it("registry has 12 rows (7 v1 + 5 v1.1)", () => {
     expect(ALL_SKILL_IDS).toHaveLength(12);
-    expect(V1_SKILL_IDS).toHaveLength(4);
+    expect(V1_SKILL_IDS).toHaveLength(7);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(8);
+    expect(v11).toHaveLength(5);
   });
 
   // 2. V1 skill field values match §S table exactly
@@ -63,38 +63,8 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
     });
   });
 
-  // 3. V1.1 rows 5–12 match §S table exactly
+  // 3. V1.1 rows 8–12 match §S table exactly (T58 promoted shake/fog/invert to v1)
   it("V1.1 skill field values are exact (§S mirror)", () => {
-    // Row 5: shake
-    expect(SKILLS.shake).toMatchObject({
-      release: "v1.1",
-      type: "attack",
-      target: "opp",
-      durationMs: 2500,
-      cost: 30,
-      cooldownMs: 10000,
-      icon: "move-horizontal",
-    });
-    // Row 6: fog
-    expect(SKILLS.fog).toMatchObject({
-      release: "v1.1",
-      type: "attack",
-      target: "opp",
-      durationMs: 4000,
-      cost: 40,
-      cooldownMs: 14000,
-      icon: "cloud",
-    });
-    // Row 7: invert
-    expect(SKILLS.invert).toMatchObject({
-      release: "v1.1",
-      type: "attack",
-      target: "opp",
-      durationMs: 3000,
-      cost: 30,
-      cooldownMs: 10000,
-      icon: "contrast",
-    });
     // Row 8: fade
     expect(SKILLS.fade).toMatchObject({
       release: "v1.1",
@@ -144,6 +114,37 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
       cost: 50,
       cooldownMs: 20000,
       icon: "app-window",
+    });
+  });
+
+  // 3b. T58: shake, fog, invert are now V1 rows
+  it("T58: shake/fog/invert are release='v1' with exact field values", () => {
+    expect(SKILLS.shake).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 2500,
+      cost: 30,
+      cooldownMs: 10000,
+      icon: "move-horizontal",
+    });
+    expect(SKILLS.fog).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 4000,
+      cost: 40,
+      cooldownMs: 14000,
+      icon: "cloud",
+    });
+    expect(SKILLS.invert).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3000,
+      cost: 30,
+      cooldownMs: 10000,
+      icon: "contrast",
     });
   });
 

@@ -59,7 +59,8 @@ type _Shared = (ctx?: unknown) => void;
 function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
 
 /**
- * The four v1 gameplay handlers.
+ * The six v1 gameplay handlers: the four original v1 rows plus the three
+ * promoted rows (shake, fog, invert).
  *
  * `flip` and `blur` are slot occupants: their real work lives in
  * handleCast's `SLOT_OCCUPANT_KINDS` branch (immune/overlap/shield-block
@@ -70,6 +71,8 @@ function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
  *
  * `shield`: sets has_shield=1 on the caster's row; expires after durationMs.
  * `cleanse`: clears own incoming + active obscure, grants 4 s immunity.
+ * `shake`/`fog`/`invert`: slot occupants — their real work lives in
+ * handleCast's SLOT_OCCUPANT_KINDS branch; the entry certifies the gate.
  */
 export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
   flip: asShared(() => {}),
@@ -93,24 +96,23 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
     );
     ctx.do.broadcastState();
   }),
+  shake: asShared(() => {}),
+  fog: asShared(() => {}),
+  invert: asShared(() => {}),
 } satisfies ImplementedGameplayHandlers;
 
 /**
  * Fail-closed reservation stubs — refuse, log, don't crash.
- * Each v1.1 row MUST appear here until its DO handler lands (T58–T61).
+ * The remaining v1.1 rows MUST appear here until their DO handler lands (T59–T61).
  * A v1 row that ever pointed at this map would fail validateReleaseGates().
  */
 export const RESERVED_GAMEPLAY_HANDLERS: ReservedGameplayHandlers = {
-  shake: reservedStub("shake"),
-  fog: reservedStub("fog"),
-  invert: reservedStub("invert"),
   fade: reservedStub("fade"),
   speed: reservedStub("speed"),
   score: reservedStub("score"),
   wide: reservedStub("wide"),
   collide: reservedStub("collide"),
 } satisfies ReservedGameplayHandlers;
-
 function reservedStub(id: SkillId): _Shared {
   return () => {
     console.warn(

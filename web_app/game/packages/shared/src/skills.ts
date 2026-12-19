@@ -260,9 +260,9 @@ export const SKILLS = {
   },
 
   // ── V1.1 rows 5–12 ────────────────────────────────────────────────────────
-  /** V1.1 skill: Shake — highway displacement, 12 px max, 9 frozen offsets. */
+  /** V1 skill: Shake — highway displacement, 12 px max, 9 frozen offsets. */
   shake: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: {
@@ -302,9 +302,9 @@ export const SKILLS = {
     staticEquiv: "stepped static offset, ≤3 fixed positions, ≤2 Hz (C10 static equivalence)",
   },
 
-  /** V1.1 skill: Fog — noise overlay, upper 60%, opacity ≤0.6. */
+  /** V1 skill: Fog — noise overlay, upper 60%, opacity ≤0.6. */
   fog: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: {
@@ -320,9 +320,9 @@ export const SKILLS = {
     staticEquiv: "same noise, same opacity, no drift (C10 static equivalence)",
   },
 
-  /** V1.1 skill: Invert — full ColorMatrixFilter negative on highwayLayer. */
+  /** V1 skill: Invert — full ColorMatrixFilter negative on highwayLayer. */
   invert: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: { kind: "invert" as const, full: true },

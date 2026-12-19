@@ -86,10 +86,11 @@ describe("T27 bot simulation — §19 balance gates", () => {
     expect(report.gates.energyNotAt100For10s).toBe(true);
   });
 
-  it("gate 4: cast share has one column per §S release=v1 id — all four V1 skills (N=4)", () => {
+  it("gate 4: cast share has one column per §S release=v1 id — all seven V1 skills (T58: N=7)", () => {
     // Registry-driven: the share column set is exactly the §S release=v1 ids.
+    // T58 promoted shake/fog/invert to v1 — the share set grows 4 → 7.
     expect(SHARE_IDS).toEqual(V1_SKILL_IDS.filter((id) => SKILLS[id].release === "v1"));
-    expect(SHARE_IDS).toHaveLength(4);
+    expect(SHARE_IDS).toHaveLength(7);
     expect(report.gates.castShareCompleteAllFourV1).toBe(true);
   });
 

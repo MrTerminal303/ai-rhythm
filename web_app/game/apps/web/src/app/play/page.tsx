@@ -23,6 +23,7 @@ import { initPixiRenderer, UnsupportedGraphicsError } from "../../engine/pixi-in
 import { PixiRenderer, SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-pixi.js";
 import { UnsupportedDevice } from "../../components/unsupported-device.js";
 import { OppFlash } from "../../engine/opp-flash.js";
+import { createFxFrameHandler } from "../../engine/skills-effects/frame-handler.js";
 import { asAudioOffsetMs, asPerfMs, type ChartMs } from "../../engine/branded.js";
 import { resolveChartSource, resolveAudioSource, isSafeFixtureName, type AudioSource } from "../../chart-source.js";
 import { loadVerifiedAudio, loadVerifiedChart } from "../../library/db.js";
@@ -1489,6 +1490,10 @@ function RoomPlayPage({ code }: { code: string }) {
   const e2ePool = e2eRoom ? search.get("e2eRoomPool") : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const flashRef = useRef<OppFlash | null>(null);
+  // W8 T58.5 — the fx frame handler (set inside the run effect once the
+  // renderer exists; the onMessage callback reads it through the ref).
+  const fxHandlerRef = useRef<import("../../engine/skills-effects/frame-handler.js").FxFrameHandler | null>(null);
+  const myPlayerIdRef = useRef<string | null>(null);
   // The hook exposes the protocol fields; the clock anchor and the batch sender are
   // RoomConnection's own (the hook's snapshot has no anchor, and scoring may only travel
   // through enqueueEvents — never the general transport).
@@ -1538,6 +1543,12 @@ function RoomPlayPage({ code }: { code: string }) {
         // nothing here can reach the score path.
         if (m.type === "opp_judge") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: m.grade });
         else if (m.type === "opp_miss") flashRef.current?.push({ noteId: m.noteId, kind: m.kind, grade: "miss" });
+        // W8 T58.5 — the skill-cast lifecycle frames drive the renderer arms
+        // (the C4 target-only pane law lives in the handler).
+        else if (m.type === "fx_start") fxHandlerRef.current?.start(m);
+        else if (m.type === "fx_end") fxHandlerRef.current?.end(m);
+        // The fx frames classify against MY playerId — captured from state_self.
+        else if (m.type === "state_self") myPlayerIdRef.current = m.playerId;
         // W5 T15 — the results frames open their overlays (presentation only;
         // the server's absolute `result_advance` alarm owns all advancement).
         else if (m.type === "round_result") setRoundResult(m);
@@ -1691,6 +1702,15 @@ function RoomPlayPage({ code }: { code: string }) {
 
     const flashes = new OppFlash(slot.chart);
     flashRef.current = flashes;
+    // W8 T58.5 — the fx frame handler: fx_start/fx_end → renderer arms. The
+    // surface reads the run effect's own state (identity, layer, viewport) at
+    // frame time; the onMessage callback drives it through fxHandlerRef.
+    const fxHandler = createFxFrameHandler({
+      myPlayerId: () => myPlayerIdRef.current,
+      highwayLayer: () => (renderer as PixiRenderer | null)?.layers.highway ?? null,
+      viewport: () => ({ width: canvas.clientWidth, height: canvas.clientHeight }),
+    });
+    fxHandlerRef.current = fxHandler;
     // The opponent pane renders the SAME chart at the SAME time. The server sends aggregates +
     // flashes only, so every opponent note body is pending and its RESOLVED targets come from
     // the flash set — never from a second judgement of our own.
@@ -2125,6 +2145,9 @@ function RoomPlayPage({ code }: { code: string }) {
       }
       renderer?.dispose();
       flashRef.current = null;
+      // W8 T58.5 — strip any still-active skill effect before the layer dies.
+      fxHandler.dispose();
+      fxHandlerRef.current = null;
     };
   }, [adopted, slot, handoff, fatal]);
 

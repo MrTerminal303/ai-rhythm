@@ -76,6 +76,10 @@ export {
 export interface RendererCtx {
   /** The D57-filtered highway layer — the only layer effect filters attach to. */
   highwayLayer: Container;
+  /** T58.5 — the target pane's rect: scope's the filter pass to the pane (D57/C4). */
+  paneRect?: { x: number; y: number; width: number; height: number };
+  /** T58.5 — the per-cast seed (the fx_start frame's seq). */
+  seed?: number;
 }
 
 /**
@@ -113,23 +117,21 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
     if (!c) return;
     // shake.ts: applyShakeToHighway(ctx.highwayLayer, seed, paneRect, staticMode)
     // The seed and paneRect are carried on the RendererCtx at call time.
-    const { highwayLayer } = c;
-    const seed = (c as unknown as { seed?: number }).seed ?? 0;
+    const { highwayLayer, paneRect, seed } = c;
     const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
-    applyShakeToHighway(highwayLayer, seed, undefined, staticMode);
+    applyShakeToHighway(highwayLayer, seed ?? 0, paneRect, staticMode);
   }) as unknown as (ctx?: unknown) => void,
   fog: ((ctx: unknown) => {
     const c = ctx as RendererCtx | undefined;
     if (!c) return;
-    const { highwayLayer } = c;
-    const seed = (c as unknown as { seed?: number }).seed ?? 0;
+    const { highwayLayer, paneRect, seed } = c;
     const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
-    applyFogToHighway(highwayLayer, seed, undefined, staticMode);
+    applyFogToHighway(highwayLayer, seed ?? 0, paneRect, staticMode);
   }) as unknown as (ctx?: unknown) => void,
   invert: ((ctx: unknown) => {
     const c = ctx as RendererCtx | undefined;
     if (!c) return;
-    applyInvertToHighway(c.highwayLayer);
+    applyInvertToHighway(c.highwayLayer, c.paneRect);
   }) as unknown as (ctx?: unknown) => void,
 } satisfies ImplementedRenderers;
 

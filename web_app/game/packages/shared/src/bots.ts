@@ -377,7 +377,7 @@ export interface ArchetypeReport {
   avgEnergyEnd: number;
   maxEnergy100RunMs: number;
   pctTimeAtEnergy100: number;
-  /** Cast share per §S `id` — one column per release=v1 row (N=4). */
+  /** Cast share per §S `id` — one column per release=v1 row (N=9, T59: fade + speed). */
   castShare: Record<SkillId, number>;
   /** Representative 1 s energy trajectory (first match this archetype played). */
   sampleTrajectory: number[];
@@ -393,7 +393,7 @@ export interface BotTournamentReport {
     headToHeadMissFarmNotAhead: boolean;
     castCadenceAtLeast1Per30s: boolean;
     energyNotAt100For10s: boolean;
-    castShareCompleteAllFourV1: boolean;
+    castShareCompleteAllNineV1: boolean;
   };
 }
 
@@ -487,7 +487,7 @@ export function runBotTournament(chart: Beatmap, matches = 1000): BotTournamentR
       headToHeadMissFarmNotAhead: headToHead.missFarmWins <= headToHead.humanLikeWins,
       castCadenceAtLeast1Per30s: allCadence,
       energyNotAt100For10s: maxRun < 10_000,
-      castShareCompleteAllFourV1: shareComplete,
+      castShareCompleteAllNineV1: shareComplete,
     },
   };
 }

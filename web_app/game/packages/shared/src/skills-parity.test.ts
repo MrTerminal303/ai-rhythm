@@ -11,12 +11,12 @@ import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, C10_FROZEN, type SkillId } from ".
 import { ENERGY } from "./constants.js";
 
 describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
-  // 1. Exactly 12 registry rows; 7 v1, 5 v1.1
-  it("registry has 12 rows (7 v1 + 5 v1.1)", () => {
+  // 1. Exactly 12 registry rows; 9 v1, 3 v1.1 (T59: fade + speed promoted)
+  it("registry has 12 rows (9 v1 + 3 v1.1)", () => {
     expect(ALL_SKILL_IDS).toHaveLength(12);
-    expect(V1_SKILL_IDS).toHaveLength(7);
+    expect(V1_SKILL_IDS).toHaveLength(9);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(5);
+    expect(v11).toHaveLength(3);
   });
 
   // 2. V1 skill field values match §S table exactly
@@ -63,28 +63,8 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
     });
   });
 
-  // 3. V1.1 rows 8–12 match §S table exactly (T58 promoted shake/fog/invert to v1)
+  // 3. V1.1 rows 10–12 match §S table exactly (T59: fade + speed promoted)
   it("V1.1 skill field values are exact (§S mirror)", () => {
-    // Row 8: fade
-    expect(SKILLS.fade).toMatchObject({
-      release: "v1.1",
-      type: "attack",
-      target: "opp",
-      durationMs: 3000,
-      cost: 45,
-      cooldownMs: 18000,
-      icon: "eye-off",
-    });
-    // Row 9: speed
-    expect(SKILLS.speed).toMatchObject({
-      release: "v1.1",
-      type: "attack",
-      target: "opp",
-      durationMs: 4000,
-      cost: 40,
-      cooldownMs: 15000,
-      icon: "gauge",
-    });
     // Row 10: score
     expect(SKILLS.score).toMatchObject({
       release: "v1.1",
@@ -114,6 +94,28 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
       cost: 50,
       cooldownMs: 20000,
       icon: "app-window",
+    });
+  });
+
+  // 3b. T59: fade + speed are now V1 rows with exact field values
+  it("T59: fade + speed are release='v1' with exact field values", () => {
+    expect(SKILLS.fade).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3000,
+      cost: 45,
+      cooldownMs: 18000,
+      icon: "eye-off",
+    });
+    expect(SKILLS.speed).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 4000,
+      cost: 40,
+      cooldownMs: 15000,
+      icon: "gauge",
     });
   });
 

@@ -334,9 +334,9 @@ export const SKILLS = {
     staticEquiv: "same inversion, no animation (C10 static equivalence)",
   },
 
-  /** V1.1 skill: Fade — notes fade over last 40% before hit line. */
+  /** V1 skill: Fade — notes fade over last 40% before hit line. */
   fade: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: {
@@ -353,9 +353,9 @@ export const SKILLS = {
       "discrete steps: 1.0 on [0,1/3), 0.7 on [1/3,2/3), 0.5 on [2/3,1), 0.35 at hit line (C10 static equivalence)",
   },
 
-  /** V1.1 skill: Speed — scroll speed oscillates ±25% (visual only). */
+  /** V1 skill: Speed — scroll speed oscillates ±25% (visual only). */
   speed: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: {

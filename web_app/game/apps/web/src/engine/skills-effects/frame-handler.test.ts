@@ -128,12 +128,62 @@ describe("T58.5 fx frame handler", () => {
   it("reserved v1.1 skillId is ignored (fail-closed)", () => {
     const hl = new Container();
     const fx = createFxFrameHandler(makeSurface(hl));
-    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "fade", playerId: OPP_ID });
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "score", playerId: OPP_ID });
     expect(hl.filters).toEqual([]);
     expect(hl.filterArea).toBeUndefined();
     // and its fx_end restores nothing
     fx.end({ type: "fx_end", loadoutSlot: "p2", seq: 1 });
     expect(hl.filterArea).toBeUndefined();
+  });
+
+  it("opponent fx_start invokes the fade arm with pane rect (T59)", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    const FX_START_MS = 10000;
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "fade", playerId: OPP_ID, songTimestampMs: FX_START_MS });
+    const layer = hl as unknown as {
+      _fadeStartSongMs?: number;
+      _fadeStaticMode?: boolean;
+      filterArea?: { x: number; y: number; width: number; height: number };
+    };
+    expect(layer._fadeStartSongMs).toBe(FX_START_MS);
+    expect(layer.filterArea).toMatchObject({ x: OWN_X, y: 0, width: OWN_W, height: 600 });
+  });
+
+  it("opponent fx_start invokes the speed arm with pane rect (T59)", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    const FX_START_MS = 10000;
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "speed", playerId: OPP_ID, songTimestampMs: FX_START_MS });
+    const layer = hl as unknown as {
+      _speedStartSongMs?: number;
+      _speedStaticMode?: boolean;
+      filterArea?: { x: number; y: number; width: number; height: number };
+    };
+    expect(layer._speedStartSongMs).toBe(FX_START_MS);
+    expect(layer.filterArea).toMatchObject({ x: OWN_X, y: 0, width: OWN_W, height: 600 });
+  });
+
+  it("fade fx_end removes state and restores full-canvas pass", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    const FX_START_MS = 10000;
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "fade", playerId: OPP_ID, songTimestampMs: FX_START_MS });
+    fx.end({ type: "fx_end", loadoutSlot: "p2", seq: 1 });
+    const layer = hl as unknown as { _fadeStartSongMs?: number; filterArea?: unknown };
+    expect(layer._fadeStartSongMs).toBeUndefined();
+    expect(layer.filterArea).toMatchObject({ x: 0, width: 800, height: 600 });
+  });
+
+  it("speed fx_end removes state and restores full-canvas pass", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    const FX_START_MS = 10000;
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "speed", playerId: OPP_ID, songTimestampMs: FX_START_MS });
+    fx.end({ type: "fx_end", loadoutSlot: "p2", seq: 1 });
+    const layer = hl as unknown as { _speedStartSongMs?: number; filterArea?: unknown };
+    expect(layer._speedStartSongMs).toBeUndefined();
+    expect(layer.filterArea).toMatchObject({ x: 0, width: 800, height: 600 });
   });
 
   it("self-buff (shield) cast applies no filter state; its fx_end matches", () => {

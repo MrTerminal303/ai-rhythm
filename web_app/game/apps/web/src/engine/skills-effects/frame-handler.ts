@@ -31,6 +31,8 @@ import {
   removeShakeFromHighway,
   removeFogFromHighway,
   removeInvertFromHighway,
+  removeFadeFromHighway,
+  removeSpeedFromHighway,
   type RendererCtx,
 } from "./index.js";
 
@@ -51,6 +53,8 @@ export interface FxStartFrame {
   seq: number;
   skillId: string;
   playerId: string;
+  /** Song timestamp in ms for effects that need elapsed time (fade, speed). */
+  songTimestampMs?: number;
 }
 export interface FxEndFrame {
   type: "fx_end";
@@ -71,6 +75,8 @@ const REMOVERS: Partial<Record<SkillId, (hl: Container) => void>> = {
   shake: removeShakeFromHighway,
   fog: removeFogFromHighway,
   invert: removeInvertFromHighway,
+  fade: removeFadeFromHighway,
+  speed: removeSpeedFromHighway,
   // shield/cleanse: renderEffect "none" — the apply side never touched the layer.
 };
 
@@ -124,6 +130,8 @@ export function createFxFrameHandler(surface: FxSurface): FxFrameHandler {
       paneRect: rect,
       // The cast seq is the per-cast seed (the shake/fog arms consume it).
       seed: m.seq,
+      // Song timestamp for fade/speed effects that need elapsed time.
+      fxStartSongMs: m.songTimestampMs,
     } as RendererCtx;
     arm(ctx);
     // A cast is a protocol promise of exactly one fx_end — overwrite the key.

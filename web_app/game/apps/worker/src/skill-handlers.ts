@@ -59,8 +59,8 @@ type _Shared = (ctx?: unknown) => void;
 function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
 
 /**
- * The six v1 gameplay handlers: the four original v1 rows plus the three
- * promoted rows (shake, fog, invert).
+ * The nine v1 gameplay handlers: the four original v1 rows plus the five
+ * promoted rows (shake, fog, invert, fade, speed).
  *
  * `flip` and `blur` are slot occupants: their real work lives in
  * handleCast's `SLOT_OCCUPANT_KINDS` branch (immune/overlap/shield-block
@@ -99,6 +99,8 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
   shake: asShared(() => {}),
   fog: asShared(() => {}),
   invert: asShared(() => {}),
+  fade: asShared(() => {}),
+  speed: asShared(() => {}),
 } satisfies ImplementedGameplayHandlers;
 
 /**
@@ -107,8 +109,6 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
  * A v1 row that ever pointed at this map would fail validateReleaseGates().
  */
 export const RESERVED_GAMEPLAY_HANDLERS: ReservedGameplayHandlers = {
-  fade: reservedStub("fade"),
-  speed: reservedStub("speed"),
   score: reservedStub("score"),
   wide: reservedStub("wide"),
   collide: reservedStub("collide"),

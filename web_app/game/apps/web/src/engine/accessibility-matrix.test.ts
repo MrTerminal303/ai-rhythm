@@ -114,10 +114,10 @@ describe("C10: Accessibility Invariant", () => {
     // so the Pixi renderer draws the exact same geometry as "full" intensity.
     // This is the core C10 static-equivalence invariant.
     const costs = V1_SKILL_IDS.map((sid) => SKILLS[sid].cost);
-    // All 7 v1 row costs (T58: shake/fog/invert promoted) are positive integers —
+    // All 9 v1 row costs (T59: fade + speed promoted) are positive integers —
     // the off path uses identity uniforms, the full path applies the same
     // geometry at full strength.
-    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30]);
+    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30, 45, 40]);
   });
 });
 
@@ -265,23 +265,23 @@ describe("effectiveReduceMotion resolver (T57, F9 ruling)", () => {
 });
 
 // ----------------------------------------------------------------------------
-// T58: V1.1 a11y-matrix rows — shake, fog, invert (promoted to v1)
+// T58–T59: v1 a11y-matrix rows — shake, fog, invert (T58 promoted), fade, speed (T59 promoted)
 // Six combinations per row: (intensity ∈ {off, low, full}) × (effectiveReduceMotion ∈ {false, true})
 // Intensity NEVER weakens the restriction:
-//   Low keeps 12 px displacement / 0.6 opacity / full inversion.
+//   Low keeps 12 px displacement / 0.6 opacity / full inversion / fade alpha floor.
 // Off = static equivalent (frozen C10 values, no animation).
 // ----------------------------------------------------------------------------
-const T58_SKILL_IDS: Array<import("@airhythm/shared").SkillId> = ["shake", "fog", "invert"];
+const V1_A11Y_SKILL_IDS: Array<import("@airhythm/shared").SkillId> = ["shake", "fog", "invert", "fade", "speed"];
 const INTENSITY_LEVELS = ["off", "low", "full"] as const;
 const REDUCE_MOTION_FLAGS = [false, true] as const;
 
-describe("T58: V1.1 a11y-matrix rows — shake, fog, invert (six combinations each)", () => {
-  for (const id of T58_SKILL_IDS) {
+describe("T58–T59: v1 a11y-matrix rows — shake, fog, invert, fade, speed (six combinations each)", () => {
+  for (const id of V1_A11Y_SKILL_IDS) {
     for (const intensity of INTENSITY_LEVELS) {
       for (const reduceMotion of REDUCE_MOTION_FLAGS) {
         it(`${id} — intensity=${intensity}, effectiveReduceMotion=${reduceMotion}`, () => {
           const skill = SKILLS[id];
-          // All three promoted rows must be release 'v1'
+          // All promoted rows must be release 'v1'
           expect(skill.release).toBe("v1");
           // Low / Full intensity preserves the full C10 magnitude
           const isStatic = intensity === "off" || reduceMotion;
@@ -307,6 +307,23 @@ describe("T58: V1.1 a11y-matrix rows — shake, fog, invert (six combinations ea
               expect(skill.gameplayEffect.full).toBe(true);
             }
           }
+          if (id === "fade") {
+            expect(skill.gameplayEffect.kind).toBe("noteFade");
+            if (skill.gameplayEffect.kind === "noteFade") {
+              // Alpha floor 0.35, levels [1.0, 0.7, 0.5, 0.35]
+              expect(skill.gameplayEffect.alphaFloor).toBe(0.35);
+              expect(skill.gameplayEffect.alphaLevels).toEqual([1.0, 0.7, 0.5, 0.35]);
+            }
+          }
+          if (id === "speed") {
+            expect(skill.gameplayEffect.kind).toBe("speedWobble");
+            if (skill.gameplayEffect.kind === "speedWobble") {
+              // Wobble 25%, static [1.25, 1.0, 0.75, 1.0], step 500ms
+              expect(skill.gameplayEffect.wobblePct).toBe(25);
+              expect(skill.gameplayEffect.staticSpeedLevels).toEqual([1.25, 1.0, 0.75, 1.0]);
+              expect(skill.gameplayEffect.staticStepMs).toBe(500);
+            }
+          }
           // Static equivalent: same frozen values, no animation
           void isStatic;
           // The effectiveReduceMotion resolver is exercised in the 4-case truth table
@@ -320,13 +337,13 @@ describe("T58: V1.1 a11y-matrix rows — shake, fog, invert (six combinations ea
 });
 
 // ----------------------------------------------------------------------------
-// T58–T61: remaining V1.1 placeholder rows (5 rows: fade, speed, score, wide, collide)
+// T58–T61: remaining V1.1 placeholder rows (3 rows: score, wide, collide)
 // Six combinations per row (intensity × effectiveReduceMotion)
 // Marked pending their promotion task.
 // ----------------------------------------------------------------------------
 const V11_SKILL_IDS = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
 
-describe("T58: remaining V1.1 a11y-matrix placeholder rows (pending T59–T61)", () => {
+describe("T58–T61: remaining V1.1 a11y-matrix placeholder rows (pending T60–T61)", () => {
   for (const id of V11_SKILL_IDS) {
     for (const intensity of INTENSITY_LEVELS) {
       for (const reduceMotion of REDUCE_MOTION_FLAGS) {

@@ -80,6 +80,19 @@ import {
   removeInvertFromHighway,
   INVERT_MATRIX,
 } from "./invert.js";
+import {
+  applyFadeToHighway,
+  removeFadeFromHighway,
+  getFadeState,
+  computeFadeAlpha,
+} from "./fade.js";
+import {
+  applySpeedToHighway,
+  removeSpeedFromHighway,
+  getSpeedState,
+  computeSpeedMultiplier,
+  computeEffectiveScrollPxPerMs,
+} from "./speed.js";
 
 /** A synthetic "lanes" child under `highwayLayer`: children i carry home x = i·colW. */
 function makeHighway(colW = 100): { highwayLayer: Container; lanes: Container } {
@@ -347,5 +360,248 @@ describe("T58: invert renderer arm (ColorMatrixFilter negative)", () => {
     const paneRect = { x: 0, y: 0, width: 240, height: 400 };
     applyInvertToHighway(hl, paneRect);
     expect((hl.filters[0] as unknown as { filterArea?: unknown }).filterArea).toBe(paneRect);
+  });
+});
+
+// ── T59: fade renderer arm (noteFade alpha multiplier) ────────────────────────
+
+describe("T59: fade renderer arm (noteFade alpha multiplier)", () => {
+  const FX_START_SONG_MS = 10000;
+
+  describe("computeFadeAlpha (Full mode: linear interpolation)", () => {
+    it("returns 1.0 before fade interval starts (elapsed < 1800ms)", () => {
+      // At elapsed = 1700ms (still before 40% final phase), alpha should be 1.0
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 1700, FX_START_SONG_MS, false);
+      expect(result).toBe(1.0);
+    });
+
+    it("returns alpha 0.85 at progress 1/6 (boundary test)", () => {
+      // Progress 1/6 = 0.1667 within the 1200ms fade interval
+      // At 1800ms + (1200 * 1/6) = 1800 + 200 = 2000ms elapsed
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2000, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(0.85, 5);
+    });
+
+    it("returns alpha 0.6 at progress 1/2 (boundary test)", () => {
+      // Progress 1/2 = 0.5 within the 1200ms fade interval
+      // At 1800ms + (1200 * 0.5) = 1800 + 600 = 2400ms elapsed
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2400, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(0.6, 5);
+    });
+
+    it("returns alpha 0.425 at progress 5/6 (boundary test)", () => {
+      // Progress 5/6 = 0.8333 within the 1200ms fade interval
+      // At 1800ms + (1200 * 5/6) = 1800 + 1000 = 2800ms elapsed
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2800, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(0.425, 5);
+    });
+
+    it("returns alpha 0.35 at hit line (progress = 1)", () => {
+      // At 3000ms elapsed, at hit line, alpha = 0.35 (alpha floor)
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 3000, FX_START_SONG_MS, false);
+      expect(result).toBe(0.35);
+    });
+  });
+
+  describe("computeFadeAlpha (Static mode: discrete steps)", () => {
+    it("returns 1.0 on [0, 1/3) boundary (step 0)", () => {
+      // At elapsed = 1900ms (progress ~0.083), still in step 0
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 1900, FX_START_SONG_MS, true);
+      expect(result).toBe(1.0);
+    });
+
+    it("returns 0.7 on [1/3, 2/3) boundary (step 1)", () => {
+      // At progress = 1/3, step = 1, alpha = 0.7
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2100, FX_START_SONG_MS, true);
+      expect(result).toBe(0.7);
+    });
+
+    it("returns 0.5 on [2/3, 1) boundary (step 2)", () => {
+      // At progress = 2/3, step = 2, alpha = 0.5
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2600, FX_START_SONG_MS, true);
+      expect(result).toBe(0.5);
+    });
+
+    it("returns 0.35 at hit line (step 3)", () => {
+      // At elapsed = 3000ms, step 3
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 3000, FX_START_SONG_MS, true);
+      expect(result).toBe(0.35);
+    });
+
+    it("test 1/3 boundary: elapsed=2100ms → alpha=0.7", () => {
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2100, FX_START_SONG_MS, true);
+      expect(result).toBe(0.7);
+    });
+
+    it("test 2/3 boundary: elapsed=2600ms → alpha=0.5", () => {
+      const result = computeFadeAlpha(FX_START_SONG_MS + 3000, FX_START_SONG_MS + 2600, FX_START_SONG_MS, true);
+      expect(result).toBe(0.5);
+    });
+  });
+
+  describe("applyFadeToHighway / removeFadeFromHighway", () => {
+    it("stores fxStartSongMs on the highway layer", () => {
+      const hl = new Container();
+      applyFadeToHighway(hl, FX_START_SONG_MS, undefined, false);
+      const state = (hl as unknown as { _fadeStartSongMs?: number })._fadeStartSongMs;
+      expect(state).toBe(FX_START_SONG_MS);
+    });
+
+    it("stores staticMode flag on the highway layer", () => {
+      const hl = new Container();
+      applyFadeToHighway(hl, FX_START_SONG_MS, undefined, true);
+      const state = (hl as unknown as { _fadeStaticMode?: boolean })._fadeStaticMode;
+      expect(state).toBe(true);
+    });
+
+    it("sets filterArea when paneRect is provided (C4 pane scoping)", () => {
+      const hl = new Container();
+      const paneRect = { x: 432, y: 0, width: 240, height: 600 };
+      applyFadeToHighway(hl, FX_START_SONG_MS, paneRect, false);
+      expect((hl as unknown as { filterArea?: unknown }).filterArea).toBe(paneRect);
+    });
+
+    it("removeFadeFromHighway clears the fade state", () => {
+      const hl = new Container();
+      applyFadeToHighway(hl, FX_START_SONG_MS, undefined, false);
+      removeFadeFromHighway(hl);
+      const state = (hl as unknown as { _fadeStartSongMs?: number })._fadeStartSongMs;
+      expect(state).toBeUndefined();
+    });
+
+    it("getFadeState returns the fade state when active", () => {
+      const hl = new Container();
+      applyFadeToHighway(hl, FX_START_SONG_MS, undefined, true);
+      const state = getFadeState(hl);
+      expect(state).toEqual({ fxStartSongMs: FX_START_SONG_MS, staticMode: true });
+    });
+
+    it("getFadeState returns undefined when no fade is active", () => {
+      const hl = new Container();
+      const state = getFadeState(hl);
+      expect(state).toBeUndefined();
+    });
+  });
+});
+
+// ── T59: speed renderer arm (speedWobble modulation) ───────────────────────────
+
+describe("T59: speed renderer arm (speedWobble modulation)", () => {
+  const FX_START_SONG_MS = 10000;
+
+  describe("computeSpeedMultiplier (Full mode: sine wave wobble)", () => {
+    it("returns 1.0 at elapsed = 0 (starts at baseline)", () => {
+      const result = computeSpeedMultiplier(FX_START_SONG_MS, FX_START_SONG_MS, false);
+      expect(result).toBe(1.0);
+    });
+
+    it("returns 1.25 at elapsed = 250ms (max wobble)", () => {
+      // At phase = π/2, sin = 1, so 1.0 + 0.25 * 1 = 1.25
+      const result = computeSpeedMultiplier(FX_START_SONG_MS + 250, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(1.25, 5);
+    });
+
+    it("returns 0.75 at elapsed = 750ms (min wobble)", () => {
+      // At phase = 3π/2, sin = -1, so 1.0 + 0.25 * (-1) = 0.75
+      const result = computeSpeedMultiplier(FX_START_SONG_MS + 750, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(0.75, 5);
+    });
+
+    it("returns 1.0 at elapsed = 500ms (one full cycle at 1000ms)", () => {
+      const result = computeSpeedMultiplier(FX_START_SONG_MS + 500, FX_START_SONG_MS, false);
+      expect(result).toBeCloseTo(1.0, 5);
+    });
+
+    it("wobble stays within [0.75, 1.25] range", () => {
+      // Sample multiple points
+      for (let elapsed = 0; elapsed <= 1000; elapsed += 50) {
+        const result = computeSpeedMultiplier(
+          FX_START_SONG_MS + elapsed,
+          FX_START_SONG_MS,
+          false,
+        );
+        expect(result).toBeGreaterThanOrEqual(0.75);
+        expect(result).toBeLessThanOrEqual(1.25);
+      }
+    });
+  });
+
+  describe("computeSpeedMultiplier (Static mode: discrete steps)", () => {
+    it("returns 1.25 at elapsed = 0 (step 0: [0,500))", () => {
+      const result = computeSpeedMultiplier(FX_START_SONG_MS, FX_START_SONG_MS, true);
+      expect(result).toBe(1.25);
+    });
+
+    it("returns 0.75 at elapsed = 500 (step 2: [1000,1500))", () => {
+      const result = computeSpeedMultiplier(FX_START_SONG_MS + 1000, FX_START_SONG_MS, true);
+      expect(result).toBe(0.75);
+    });
+
+    it("exact frozen schedule at fx_start (1.25)", () => {
+      // Server clock determines the "frozen" schedule at fx_start
+      // Static mode locks to the step index at the moment of activation
+      const result = computeSpeedMultiplier(FX_START_SONG_MS + 100, FX_START_SONG_MS, true);
+      expect(result).toBe(1.25);
+    });
+  });
+
+  describe("applySpeedToHighway / removeSpeedFromHighway", () => {
+    it("stores fxStartSongMs on the highway layer", () => {
+      const hl = new Container();
+      applySpeedToHighway(hl, FX_START_SONG_MS, undefined, false);
+      const state = (hl as unknown as { _speedStartSongMs?: number })._speedStartSongMs;
+      expect(state).toBe(FX_START_SONG_MS);
+    });
+
+    it("stores staticMode flag on the highway layer", () => {
+      const hl = new Container();
+      applySpeedToHighway(hl, FX_START_SONG_MS, undefined, true);
+      const state = (hl as unknown as { _speedStaticMode?: boolean })._speedStaticMode;
+      expect(state).toBe(true);
+    });
+
+    it("sets filterArea when paneRect is provided (C4 pane scoping)", () => {
+      const hl = new Container();
+      const paneRect = { x: 432, y: 0, width: 240, height: 600 };
+      applySpeedToHighway(hl, FX_START_SONG_MS, paneRect, false);
+      expect((hl as unknown as { filterArea?: unknown }).filterArea).toBe(paneRect);
+    });
+
+    it("removeSpeedFromHighway clears the speed state", () => {
+      const hl = new Container();
+      applySpeedToHighway(hl, FX_START_SONG_MS, undefined, false);
+      removeSpeedFromHighway(hl);
+      const state = (hl as unknown as { _speedStartSongMs?: number })._speedStartSongMs;
+      expect(state).toBeUndefined();
+    });
+
+    it("getSpeedState returns the speed state when active", () => {
+      const hl = new Container();
+      applySpeedToHighway(hl, FX_START_SONG_MS, undefined, true);
+      const state = getSpeedState(hl);
+      expect(state).toEqual({ fxStartSongMs: FX_START_SONG_MS, staticMode: true });
+    });
+
+    it("getSpeedState returns undefined when no speed effect is active", () => {
+      const hl = new Container();
+      const state = getSpeedState(hl);
+      expect(state).toBeUndefined();
+    });
+  });
+
+  describe("computeEffectiveScrollPxPerMs", () => {
+    it("returns baseScrollPxPerMs when no speed effect is active", () => {
+      const result = computeEffectiveScrollPxPerMs(0.5, 10000, undefined);
+      expect(result).toBe(0.5);
+    });
+
+    it("applies speed multiplier to base scroll speed", () => {
+      const baseSpeed = 0.5;
+      const multiplier = 1.25;
+      const songTime = FX_START_SONG_MS + 250; // at max wobble
+      const speedState = { fxStartSongMs: FX_START_SONG_MS, staticMode: false };
+      const result = computeEffectiveScrollPxPerMs(baseSpeed, songTime, speedState);
+      expect(result).toBeCloseTo(baseSpeed * multiplier, 5);
+    });
   });
 });

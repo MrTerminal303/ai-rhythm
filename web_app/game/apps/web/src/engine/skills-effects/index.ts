@@ -34,6 +34,16 @@ import {
   isCleanseImmunityActive,
   type CleanseState,
 } from "./cleanse.js";
+import {
+  applyFadeToHighway,
+  removeFadeFromHighway,
+  getFadeState,
+} from "./fade.js";
+import {
+  applySpeedToHighway,
+  removeSpeedFromHighway,
+  getSpeedState,
+} from "./speed.js";
 import type { Container } from "pixi.js";
 import type {
   ImplementedRenderers,
@@ -64,6 +74,12 @@ export {
   updateCleanse,
   isCleanseImmunityActive,
   type CleanseState,
+  applyFadeToHighway,
+  removeFadeFromHighway,
+  getFadeState,
+  applySpeedToHighway,
+  removeSpeedFromHighway,
+  getSpeedState,
 };
 
 // ── Renderer registration maps ─────────────────────────────────────────────
@@ -83,8 +99,8 @@ export interface RendererCtx {
 }
 
 /**
- * The implemented renderers — real functions for the 7 V1 rows
- * (the 4 original + 3 promoted: shake, fog, invert).
+ * The implemented renderers — real functions for the 9 V1 rows
+ * (the 4 original + 5 promoted: shake, fog, invert, fade, speed).
  * `satisfies` against the shared contract: the type system proves this map
  * is an `ImplementedRenderers` (Partial<Record<SkillId, (ctx?: unknown) => void>>).
  *
@@ -133,20 +149,38 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
     if (!c) return;
     applyInvertToHighway(c.highwayLayer, c.paneRect);
   }) as unknown as (ctx?: unknown) => void,
+  fade: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    const { highwayLayer, paneRect } = c;
+    const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
+    // fade.ts: applyFadeToHighway(ctx.highwayLayer, fxStartSongMs, paneRect, staticMode)
+    // fxStartSongMs is carried as a separate field on RendererCtx (T58.5 pattern)
+    const fxStartSongMs = (c as unknown as { fxStartSongMs?: number }).fxStartSongMs;
+    if (fxStartSongMs !== undefined) {
+      applyFadeToHighway(highwayLayer, fxStartSongMs, paneRect, staticMode);
+    }
+  }) as unknown as (ctx?: unknown) => void,
+  speed: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    const { highwayLayer, paneRect } = c;
+    const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
+    // speed.ts: applySpeedToHighway(ctx.highwayLayer, fxStartSongMs, paneRect, staticMode)
+    // fxStartSongMs is carried as a separate field on RendererCtx
+    const fxStartSongMs = (c as unknown as { fxStartSongMs?: number }).fxStartSongMs;
+    if (fxStartSongMs !== undefined) {
+      applySpeedToHighway(highwayLayer, fxStartSongMs, paneRect, staticMode);
+    }
+  }) as unknown as (ctx?: unknown) => void,
 } satisfies ImplementedRenderers;
 
 /**
  * The reserved renderer stubs — fail-closed (refuse, log, don't crash)
- * for the remaining 5 V1.1 rows. Each stub refuses and logs; it never throws.
- * T59–T61 replace these with real implementations + flip `release`.
+ * for the remaining 3 V1.1 rows. Each stub refuses and logs; it never throws.
+ * T60–T61 replace these with real implementations + flip `release`.
  */
 export const RESERVED_RENDERERS: ReservedRenderers = {
-  fade: () => {
-    console.warn("[skills-effects] reserved renderer stub: fade (v1.1) — fail-closed refuse");
-  },
-  speed: () => {
-    console.warn("[skills-effects] reserved renderer stub: speed (v1.1) — fail-closed refuse");
-  },
   score: () => {
     console.warn("[skills-effects] reserved renderer stub: score (v1.1) — fail-closed refuse");
   },

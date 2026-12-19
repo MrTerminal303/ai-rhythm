@@ -26,9 +26,9 @@ export const SHARE_IDS: readonly SkillId[] = V1_SKILL_IDS.filter(
   (id) => SKILLS[id].release === "v1",
 );
 
-/** Registry-driven reference to "an attack skill": the first §S v1 obscure row. */
+/** Registry-driven reference to "an attack skill": the first §S v1 attack row. */
 const ATTACK_SKILL: SkillId =
-  V1_SKILL_IDS.find((id) => SKILLS[id].kind === "obscure") ?? V1_SKILL_IDS[0]!;
+  V1_SKILL_IDS.find((id) => SKILLS[id].type === "attack") ?? V1_SKILL_IDS[0]!;
 
 /** mulberry32 — tiny seeded PRNG; enough for a deterministic balance sim. */
 function mulberry32(seed: number): () => number {
@@ -171,7 +171,7 @@ function cast(
       ? "insufficient_energy"
       : "cooldown";
   }
-  if (skill.kind === "obscure") {
+  if (skill.type === "attack" && skill.target === "opp") {
     if (opp.immunityUntilMs > nowMs) return "immune";
     if (opp.incomingLandMs !== null || opp.obscureEndsAtMs > nowMs) return "overlap";
     if (opp.shieldUntilMs > nowMs) {
@@ -183,7 +183,7 @@ function cast(
       return "blocked";
     }
     opp.incomingLandMs = nowMs + TELEGRAPH_MS;
-  } else if (id === "shield" as SkillId) {
+  } else if (skill.gameplayEffect.kind === "shield") {
     p.shieldUntilMs = nowMs + skill.durationMs;
   } else {
     // cleanse (§8.5.9): end the negative effect now, cancel the queued
@@ -204,8 +204,8 @@ function decideCast(p: SimPlayer, opp: SimPlayer, nowMs: number, chartEndMs: num
   const ready = SHARE_IDS.filter((id) => readyCast(p, id, nowMs));
   if (ready.length === 0) return null;
   const cheapest = ready.reduce((a, b) => (SKILLS[b].cost < SKILLS[a].cost ? b : a));
-  // Attack rows (§S kind=obscure) are the threat every archetype banks for.
-  const attacks = ready.filter((id) => SKILLS[id].kind === "obscure");
+  // Attack rows (§S type=attack, target=opp) are the threat every archetype banks for.
+  const attacks = ready.filter((id) => SKILLS[id].type === "attack" && SKILLS[id].target === "opp");
   // The energy sink: above this, spend the cheapest ready row so the bar
   // never pins at 100 (the §19 "not at 100% for >10 s" property).
   const SINK_AT = 70;
@@ -222,7 +222,7 @@ function decideCast(p: SimPlayer, opp: SimPlayer, nowMs: number, chartEndMs: num
       // row is merely energy-blocked; buff rows still fill the gaps.
       if (ready.includes(p.preferredSkill)) return p.preferredSkill;
       const prefBlocked = p.energy < SKILLS[p.preferredSkill].cost;
-      if (prefBlocked && SKILLS[p.preferredSkill].kind === "obscure") {
+      if (prefBlocked && SKILLS[p.preferredSkill].type === "attack") {
         return p.energy >= SINK_AT ? cheapest : null;
       }
       if (attacks.length > 0) return attacks[p.cycleIdx++ % attacks.length]!;

@@ -1151,7 +1151,39 @@ export class RoomDO extends DurableObject<unknown> {
       );
     };
 
-    if (skill.kind === "obscure") {
+    // T57: dispatch on gameplayEffect.kind + per-row slot-occupancy registration.
+    // The obscuring slot is occupied by: mirror/blur/noise/invert/noteFade/displace/collide.
+    // Non-occupants: speedWobble (transient wobble, coexists with anything),
+    // self buffs (scoreBoost/wideTiming/shield/cleanse).
+    const gkind = skill.gameplayEffect.kind;
+    const isSlotOccupant = (kind: string): boolean => {
+      switch (kind) {
+        case "mirror":
+        case "blur":
+        case "noise":
+        case "invert":
+        case "noteFade":
+        case "displace":
+        case "collide":
+          return true;
+        default:
+          return false;
+      }
+    };
+    const isSelfBuff = (kind: string): boolean => {
+      switch (kind) {
+        case "shield":
+        case "cleanse":
+        case "scoreBoost":
+        case "wideTiming":
+        case "speedWobble":
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    if (isSlotOccupant(gkind)) {
       if (oppId === undefined) return fxRejected("overlap");
       const opp = sql
         .exec<{ immunity_end_ms: number; has_shield: number }>(
@@ -1214,29 +1246,37 @@ export class RoomDO extends DurableObject<unknown> {
       return;
     }
 
-    // Buff skills — self-casts, no target-side checks.
+    // Self-buff or transient (non-slot-occupant) skills — self-casts, no target-side checks.
     this.state.storage.transactionSync(() => {
       payAndAnchor();
-      if (skillId === "shield") {
-        sql.exec("UPDATE players SET has_shield = 1 WHERE player_id = ?", playerId);
-      } else {
-        // cleanse: clear own incoming + active obscure (in-memory), grant 4 s immunity.
-        this.pendingLandAt.delete(playerId);
-        this.obscureActive.delete(playerId);
-        sql.exec(
-          "UPDATE players SET immunity_end_ms = ? WHERE player_id = ?",
-          now + 4000,
-          playerId,
-        );
+      switch (gkind) {
+        case "shield":
+          sql.exec("UPDATE players SET has_shield = 1 WHERE player_id = ?", playerId);
+          break;
+        case "cleanse":
+          // cleanse: clear own incoming + active obscure (in-memory), grant 4 s immunity.
+          this.pendingLandAt.delete(playerId);
+          this.obscureActive.delete(playerId);
+          sql.exec(
+            "UPDATE players SET immunity_end_ms = ? WHERE player_id = ?",
+            now + 4000,
+            playerId,
+          );
+          break;
+        // T58+ v1.1 self buffs: scoreBoost, wideTiming — no DB columns needed yet.
+        // speedWobble: transient visual-only, no state change.
+        default:
+          break;
       }
     });
     const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId });
     for (const r of this.recipients(room.generation)) r.send(start);
     this.broadcastState();
     // Expiry timers: shield → has_shield = 0 + fx_end; cleanse → fx_end at +4 s.
-    const expiryMs = skillId === "shield" ? skill.durationMs : 4000;
+    const expiryMs =
+      gkind === "shield" ? skill.durationMs : gkind === "cleanse" ? 4000 : skill.durationMs;
     setTimeout(() => {
-      if (skillId === "shield") {
+      if (gkind === "shield") {
         this.sql().exec("UPDATE players SET has_shield = 0 WHERE player_id = ?", playerId);
       }
       const end = JSON.stringify({ type: "fx_end", loadoutSlot, seq });

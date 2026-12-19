@@ -20,7 +20,7 @@ describe("skill dock state machine — registry-driven (§S)", () => {
   // (a) A buff row (shield, kind from the registry) reports "active" while a
   // buff duration remains, and "cooling" once it is in cooldown.
   it("buff row (shield) is active while buff time remains", () => {
-    expect(SKILLS.shield.kind).toBe("buff"); // sanity: registry says buff
+    expect(SKILLS.shield.type).toBe("buff"); // sanity: registry says buff
     expect(
       updateDockSlotState(deps({ skillId: "shield", activeBuffRemainingMs: 5000 }))
     ).toBe("active");
@@ -37,7 +37,7 @@ describe("skill dock state machine — registry-driven (§S)", () => {
   // (b) A non-buff row (flip, kind "obscure") does NOT take the active branch
   // even when a buff-remaining value is present — data-driven off kind.
   it("non-buff row (flip) ignores activeBuffRemainingMs", () => {
-    expect(SKILLS.flip.kind).toBe("obscure"); // sanity: registry says obscure
+    expect(SKILLS.flip.type).toBe("attack"); // sanity: registry says attack
     expect(
       updateDockSlotState(deps({ skillId: "flip", activeBuffRemainingMs: 5000 }))
     ).toBe("ready");

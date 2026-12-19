@@ -45,15 +45,15 @@ export interface DockSlotDeps {
   inPlaying: boolean;
   /** Callback to notify parent of state change. */
   onStateChange?: (slotIndex: number, state: DockSlotState) => void;
-  /** The skill ID for this slot (from §S V1 rows). */
-  skillId: "flip" | "blur" | "shield" | "cleanse";
+  /** The skill ID for this slot (from §S registry). */
+  skillId: SkillId;
 }
 
-import { SKILLS } from "./skills.js";
+import { SKILLS, type SkillId } from "./skills.js";
 
 /**
  * Update the dock slot state machine. Returns the new state.
- * All per-skill data (kind, cost) is read from the §S registry (SKILLS) —
+ * All per-skill data (type, cost) is read from the §S registry (SKILLS) —
  * no hard-coded skill-name branches.
  */
 export function updateDockSlotState(
@@ -72,11 +72,11 @@ export function updateDockSlotState(
     return "cast-confirmed";
   }
 
-  // --- Active: buff rows have active duration (registry-driven: kind === "buff") ---
+  // --- Active: buff rows have active duration (registry-driven: type === "buff") ---
   // Only buff rows (shield, cleanse) show as active while a buff duration is
-  // remaining. Obscure rows (flip, blur) are not buffs, so their active state
+  // remaining. Attack rows (flip, blur) are not buffs, so their active state
   // is handled differently (see Rejected/Ready).
-  if (SKILLS[skillId].kind === "buff" && activeBuffRemainingMs !== undefined) {
+  if (SKILLS[skillId].type === "buff" && activeBuffRemainingMs !== undefined) {
     if (activeBuffRemainingMs > 0) {
       return "active";
     }

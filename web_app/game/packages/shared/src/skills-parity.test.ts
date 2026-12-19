@@ -1,110 +1,225 @@
+/**
+ * §S ↔ SKILLS parity (W8 T57 — restored W6 SkillDefBase contract).
+ *
+ * Every field on every registry row is cross-checked against the §S table
+ * in PLAN-4week.md: `id`/`release`/`type`/`target`/`durationMs`↔`dur`/
+ * `cost`/`cooldownMs`↔`cd`/`icon`/`gameplayEffect`/`renderEffect`/`staticEquiv`.
+ * Cross-field rules: target:'opp' ⟺ type:'attack'; target:'self' ⟺ type:'buff'.
+ */
 import { describe, it, expect } from "vitest";
-import { SKILLS } from "./skills.js";
+import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, C10_FROZEN, type SkillId } from "./skills.js";
 import { ENERGY } from "./constants.js";
 
-describe("§S ↔ SKILLS parity", () => {
-  // 1. The four V1 skill IDs must map to registered skills
-  it("four V1 skills are registered", () => {
-    expect(SKILLS.flip).toBeTruthy();
-    expect(SKILLS.blur).toBeTruthy();
-    expect(SKILLS.shield).toBeTruthy();
-    expect(SKILLS.cleanse).toBeTruthy();
+describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
+  // 1. Exactly 12 registry rows; 4 v1, 8 v1.1
+  it("registry has 12 rows (4 v1 + 8 v1.1)", () => {
+    expect(ALL_SKILL_IDS).toHaveLength(12);
+    expect(V1_SKILL_IDS).toHaveLength(4);
+    const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
+    expect(v11).toHaveLength(8);
   });
 
-  // 2. V1 skill fields match spec exactly
-  it("V1 skill field values are exact", () => {
-    // Flip values
-    expect(SKILLS.flip.release).toBe("v1");
-    expect(SKILLS.flip.kind).toBe("obscure");
-    expect(SKILLS.flip.durationMs).toBe(4000);
-    expect(SKILLS.flip.cost).toBe(45);
-    expect(SKILLS.flip.cooldownMs).toBe(18000);
-
-    // Blur values
-    expect(SKILLS.blur.release).toBe("v1");
-    expect(SKILLS.blur.kind).toBe("obscure");
-    expect(SKILLS.blur.durationMs).toBe(3500);
-    expect(SKILLS.blur.cost).toBe(35);
-    expect(SKILLS.blur.cooldownMs).toBe(12000);
-
-    // Shield values
-    expect(SKILLS.shield.release).toBe("v1");
-    expect(SKILLS.shield.kind).toBe("buff");
-    expect(SKILLS.shield.durationMs).toBe(8000);
-    expect(SKILLS.shield.cost).toBe(30);
-    expect(SKILLS.shield.cooldownMs).toBe(15000);
-
-    // Cleanse values
-    expect(SKILLS.cleanse.release).toBe("v1");
-    expect(SKILLS.cleanse.kind).toBe("buff");
-    expect(SKILLS.cleanse.durationMs).toBe(0);
-    expect(SKILLS.cleanse.cost).toBe(25);
-    expect(SKILLS.cleanse.cooldownMs).toBe(12000);
+  // 2. V1 skill field values match §S table exactly
+  it("V1 skill field values are exact (§S mirror)", () => {
+    // Row 1: flip
+    expect(SKILLS.flip).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 4000,
+      cost: 45,
+      cooldownMs: 18000,
+      icon: "flip-horizontal-2",
+    });
+    // Row 2: blur
+    expect(SKILLS.blur).toMatchObject({
+      release: "v1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3500,
+      cost: 35,
+      cooldownMs: 12000,
+      icon: "droplets",
+    });
+    // Row 3: shield
+    expect(SKILLS.shield).toMatchObject({
+      release: "v1",
+      type: "buff",
+      target: "self",
+      durationMs: 8000,
+      cost: 30,
+      cooldownMs: 15000,
+      icon: "shield",
+    });
+    // Row 4: cleanse
+    expect(SKILLS.cleanse).toMatchObject({
+      release: "v1",
+      type: "buff",
+      target: "self",
+      durationMs: 0,
+      cost: 25,
+      cooldownMs: 12000,
+      icon: "sparkles",
+    });
   });
 
-  // 3. §S parser result must never be empty for V1 skills
-  it("V1 skills §S rows exist", () => {
-    const rows = ["flip", "blur", "shield", "cleanse"];
-    expect(rows.length).toBe(4);
+  // 3. V1.1 rows 5–12 match §S table exactly
+  it("V1.1 skill field values are exact (§S mirror)", () => {
+    // Row 5: shake
+    expect(SKILLS.shake).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 2500,
+      cost: 30,
+      cooldownMs: 10000,
+      icon: "move-horizontal",
+    });
+    // Row 6: fog
+    expect(SKILLS.fog).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 4000,
+      cost: 40,
+      cooldownMs: 14000,
+      icon: "cloud",
+    });
+    // Row 7: invert
+    expect(SKILLS.invert).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3000,
+      cost: 30,
+      cooldownMs: 10000,
+      icon: "contrast",
+    });
+    // Row 8: fade
+    expect(SKILLS.fade).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3000,
+      cost: 45,
+      cooldownMs: 18000,
+      icon: "eye-off",
+    });
+    // Row 9: speed
+    expect(SKILLS.speed).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 4000,
+      cost: 40,
+      cooldownMs: 15000,
+      icon: "gauge",
+    });
+    // Row 10: score
+    expect(SKILLS.score).toMatchObject({
+      release: "v1.1",
+      type: "buff",
+      target: "self",
+      durationMs: 6000,
+      cost: 40,
+      cooldownMs: 20000,
+      icon: "trophy",
+    });
+    // Row 11: wide
+    expect(SKILLS.wide).toMatchObject({
+      release: "v1.1",
+      type: "buff",
+      target: "self",
+      durationMs: 6000,
+      cost: 35,
+      cooldownMs: 18000,
+      icon: "maximize",
+    });
+    // Row 12: collide
+    expect(SKILLS.collide).toMatchObject({
+      release: "v1.1",
+      type: "attack",
+      target: "opp",
+      durationMs: 3500,
+      cost: 50,
+      cooldownMs: 20000,
+      icon: "app-window",
+    });
   });
 
-  // 4. Every skill record has required core fields
-  it("every skill has core fields", () => {
-    expect(SKILLS.flip).toHaveProperty("release");
-    expect(SKILLS.flip).toHaveProperty("kind");
-    expect(SKILLS.flip).toHaveProperty("durationMs");
-    expect(SKILLS.flip).toHaveProperty("cost");
-    expect(SKILLS.flip).toHaveProperty("cooldownMs");
-
-    expect(SKILLS.blur).toHaveProperty("release");
-    expect(SKILLS.blur).toHaveProperty("kind");
-    expect(SKILLS.blur).toHaveProperty("durationMs");
-    expect(SKILLS.blur).toHaveProperty("cost");
-    expect(SKILLS.blur).toHaveProperty("cooldownMs");
-
-    expect(SKILLS.shield).toHaveProperty("release");
-    expect(SKILLS.shield).toHaveProperty("kind");
-    expect(SKILLS.shield).toHaveProperty("durationMs");
-    expect(SKILLS.shield).toHaveProperty("cost");
-    expect(SKILLS.shield).toHaveProperty("cooldownMs");
-
-    expect(SKILLS.cleanse).toHaveProperty("release");
-    expect(SKILLS.cleanse).toHaveProperty("kind");
-    expect(SKILLS.cleanse).toHaveProperty("durationMs");
-    expect(SKILLS.cleanse).toHaveProperty("cost");
-    expect(SKILLS.cleanse).toHaveProperty("cooldownMs");
+  // 4. Cross-field rule: target 'opp' ⟺ type 'attack'
+  it("target:'opp' ⟺ type:'attack' and target:'self' ⟺ type:'buff'", () => {
+    for (const id of ALL_SKILL_IDS) {
+      const row = SKILLS[id];
+      if (row.target === "opp") expect(row.type).toBe("attack");
+      if (row.target === "self") expect(row.type).toBe("buff");
+    }
   });
 
-  // 5. Every skill record has optional fields (gameplayEffect, renderEffect)
-  it("every skill has optional fields", () => {
-    // Flip has gameplayEffect and renderEffect
-    expect(SKILLS.flip).toHaveProperty("gameplayEffect");
-    expect(SKILLS.flip).toHaveProperty("renderEffect");
-
-    // Blur has gameplayEffect and renderEffect
-    expect(SKILLS.blur).toHaveProperty("gameplayEffect");
-    expect(SKILLS.blur).toHaveProperty("renderEffect");
-
-    // Shield has no gameplayEffect, has renderEffect with kind "none"
-    expect(SKILLS.shield).toHaveProperty("renderEffect");
-    expect(SKILLS.shield).not.toHaveProperty("gameplayEffect");
-
-    // Cleanse has no gameplayEffect, has renderEffect with kind "none"
-    expect(SKILLS.cleanse).toHaveProperty("renderEffect");
-    expect(SKILLS.cleanse).not.toHaveProperty("gameplayEffect");
+  // 5. Every row has a non-empty icon and staticEquiv
+  it("every row has icon + staticEquiv (mandatory)", () => {
+    for (const id of ALL_SKILL_IDS) {
+      expect(SKILLS[id].icon, `${id}.icon`).toBeTruthy();
+      expect(SKILLS[id].staticEquiv, `${id}.staticEquiv`).toBeTruthy();
+    }
   });
 
-  // 6. C10 static-equiv fields are present on all V1 skills
-  it("every V1 skill has static-equiv field", () => {
-    expect(SKILLS.flip["static-equiv"]).toBeDefined();
-    expect(SKILLS.blur["static-equiv"]).toBeDefined();
-    expect(SKILLS.shield["static-equiv"]).toBeDefined();
-    expect(SKILLS.cleanse["static-equiv"]).toBeDefined();
+  // 6. Every highwayLayer render effect has static-equivalent coverage
+  it("highwayLayer render effects all have staticEquiv coverage", () => {
+    const highwayLayerKinds = ["mirror", "blur", "displace", "noise", "invert", "noteFade", "speedWobble", "collide"];
+    for (const id of ALL_SKILL_IDS) {
+      const row = SKILLS[id];
+      if (highwayLayerKinds.includes(row.renderEffect.kind)) {
+        expect(row.staticEquiv, `${id} (renderEffect ${row.renderEffect.kind})`).toBeTruthy();
+      }
+    }
   });
 
-  // M1 — real economy values (D64 numbers, D70 caps). These assertions replace
-  // the vacuous `ENERGY_CONSTANTS_TEST` booleans that compared a constant to
-  // itself and proved nothing.
+  // 7. C10 frozen control points match registry values
+  it("C10 frozen control points match registry", () => {
+    const shake = SKILLS.shake.gameplayEffect;
+    if (shake.kind === "displace") {
+      expect(shake.displaceMagPx).toBe(C10_FROZEN.shake.displaceMagPx);
+      expect(shake.offsets).toEqual(C10_FROZEN.shake.offsets);
+    }
+    const fog = SKILLS.fog.gameplayEffect;
+    if (fog.kind === "noise") {
+      expect(fog.opacityMax).toBe(C10_FROZEN.fog.opacityMax);
+    }
+    const invert = SKILLS.invert.gameplayEffect;
+    if (invert.kind === "invert") {
+      expect(invert.full).toBe(C10_FROZEN.invert.full);
+    }
+    const fade = SKILLS.fade.gameplayEffect;
+    if (fade.kind === "noteFade") {
+      expect(fade.alphaFloor).toBe(C10_FROZEN.fade.alphaFloor);
+      expect(fade.alphaLevels).toEqual(C10_FROZEN.fade.alphaLevels);
+    }
+    const speed = SKILLS.speed.gameplayEffect;
+    if (speed.kind === "speedWobble") {
+      expect(speed.wobblePct).toBe(C10_FROZEN.speed.wobblePct);
+      // F1 ruling: the 4-level form is the binding contract
+      expect(speed.staticSpeedLevels).toEqual(C10_FROZEN.speed.STATIC_SPEED_LEVELS);
+      expect(speed.staticSpeedLevels).toHaveLength(4);
+    }
+    const collide = SKILLS.collide.gameplayEffect;
+    if (collide.kind === "collide") {
+      expect(collide.magnPct).toBe(C10_FROZEN.collide.magnPct);
+      expect(collide.popup).toBe(true);
+    }
+  });
+
+  // 8. The collide kind carries magnPct (the W6 {kind:'collide'; popup:true} contract)
+  it("collide gameplayEffect carries magnPct + popup", () => {
+    const collide = SKILLS.collide.gameplayEffect;
+    expect(collide.kind).toBe("collide");
+    if (collide.kind === "collide") {
+      expect(collide.magnPct).toBe(20);
+      expect(collide.popup).toBe(true);
+    }
+  });
+
+  // 9. M1 — D64/D70 energy values
   it("ENERGY gain values are exact (D64)", () => {
     expect(ENERGY.gain.perfect).toBe(0.3);
     expect(ENERGY.gain.great).toBe(0.2);

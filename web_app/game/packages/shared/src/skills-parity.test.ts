@@ -11,12 +11,12 @@ import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, C10_FROZEN, type SkillId } from ".
 import { ENERGY } from "./constants.js";
 
 describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
-  // 1. Exactly 12 registry rows; 9 v1, 3 v1.1 (T59: fade + speed promoted)
-  it("registry has 12 rows (9 v1 + 3 v1.1)", () => {
+  // 1. Exactly 12 registry rows; 11 v1, 1 v1.1 (T60: score + wide promoted)
+  it("registry has 12 rows (11 v1 + 1 v1.1)", () => {
     expect(ALL_SKILL_IDS).toHaveLength(12);
-    expect(V1_SKILL_IDS).toHaveLength(9);
+    expect(V1_SKILL_IDS).toHaveLength(11);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(3);
+    expect(v11).toHaveLength(1);
   });
 
   // 2. V1 skill field values match §S table exactly
@@ -63,11 +63,10 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
     });
   });
 
-  // 3. V1.1 rows 10–12 match §S table exactly (T59: fade + speed promoted)
-  it("V1.1 skill field values are exact (§S mirror)", () => {
-    // Row 10: score
+  // 3. T60: score + wide promoted to v1 with exact field values (collide stays v1.1)
+  it("T60: score + wide are release='v1' with exact field values; collide v1.1", () => {
     expect(SKILLS.score).toMatchObject({
-      release: "v1.1",
+      release: "v1",
       type: "buff",
       target: "self",
       durationMs: 6000,
@@ -75,9 +74,8 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
       cooldownMs: 20000,
       icon: "trophy",
     });
-    // Row 11: wide
     expect(SKILLS.wide).toMatchObject({
-      release: "v1.1",
+      release: "v1",
       type: "buff",
       target: "self",
       durationMs: 6000,
@@ -85,7 +83,6 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
       cooldownMs: 18000,
       icon: "maximize",
     });
-    // Row 12: collide
     expect(SKILLS.collide).toMatchObject({
       release: "v1.1",
       type: "attack",

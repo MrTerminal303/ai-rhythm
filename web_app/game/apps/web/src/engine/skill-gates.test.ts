@@ -26,7 +26,7 @@ import {
 } from "./skills-effects/index.js";
 
 describe("T57 web release gate (T56 Case B, renderer side)", () => {
-  it("all 9 v1 rows have a real entry in IMPLEMENTED_RENDERERS (T59: fade + speed promoted)", () => {
+  it("all 11 v1 rows have a real entry in IMPLEMENTED_RENDERERS", () => {
     for (const id of V1_SKILL_IDS) {
       expect(IMPLEMENTED_RENDERERS[id], `v1 row '${id}' missing implemented renderer`).toBeDefined();
     }
@@ -38,7 +38,7 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
     }
   });
 
-  it("all 3 remaining v1.1 rows appear in RESERVED_RENDERERS (T59: fade + speed left)", () => {
+  it("1 v1.1 row appears in RESERVED_RENDERERS (T60: score + wide promoted, collide remaining)", () => {
     for (const id of ALL_SKILL_IDS) {
       if (SKILLS[id].release === "v1.1") {
         expect(RESERVED_RENDERERS[id], `v1.1 row '${id}' missing reserved renderer stub`).toBeDefined();
@@ -83,7 +83,7 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
     expect(violations.some((v) => v.includes("collide"))).toBe(true);
   });
 
-  it("I1 control: all 9 real v1 rows pass the gate with no renderer violations", () => {
+  it("I1 control: all 11 real v1 rows pass the gate with no renderer violations", () => {
     const violations = validateReleaseGates(
       V1_SKILL_IDS,
       {} as ImplementedGameplayHandlers,

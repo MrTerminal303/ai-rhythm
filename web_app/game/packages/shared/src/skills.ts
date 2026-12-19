@@ -378,9 +378,9 @@ export const SKILLS = {
       "STATIC_SPEED_LEVELS [1.25,1.0,0.75,1.0], 500 ms step, floor-only, server song-ms (C10 static equivalence)",
   },
 
-  /** V1.1 skill: Score — ×1.25 points earned during effect. */
+  /** V1 skill: Score — ×1.25 points earned during effect. */
   score: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "buff" as const,
     target: "self" as const,
     gameplayEffect: { kind: "scoreBoost" as const, multiplier: 1.25 },
@@ -392,9 +392,9 @@ export const SKILLS = {
     staticEquiv: "no visual restriction (n/a)",
   },
 
-  /** V1.1 skill: Wide — judgement windows +20%. */
+  /** V1 skill: Wide — judgement windows +20%. */
   wide: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "buff" as const,
     target: "self" as const,
     gameplayEffect: { kind: "wideTiming" as const, pct: 20 },

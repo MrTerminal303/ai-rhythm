@@ -181,20 +181,25 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
       applySpeedToHighway(highwayLayer, fxStartSongMs, paneRect, staticMode);
     }
   }) as unknown as (ctx?: unknown) => void,
+  /** T60 self buffs — HUD state only, no highwayLayer filter. No-op bodies certify
+   * the promotion gate; the caster's own HUD indicator and the mirror-pane
+   * indicator are registry-driven, not layer-filter-driven. */
+  score: () => {
+    // renderEffect.kind === "scoreBoost" — HUD-state multiplier only,
+    // no layer filter. No-op body is correct; entry certifies the gate.
+  },
+  wide: () => {
+    // renderEffect.kind === "wideTiming" — HUD-state window scale only,
+    // no layer filter. No-op body is correct; entry certifies the gate.
+  },
 } satisfies ImplementedRenderers;
 
 /**
  * The reserved renderer stubs — fail-closed (refuse, log, don't crash)
- * for the remaining 3 V1.1 rows. Each stub refuses and logs; it never throws.
- * T60–T61 replace these with real implementations + flip `release`.
+ * for the remaining V1.1 rows. Each stub refuses and logs; it never throws.
+ * T61 replaces collide's stub with a real implementation + flip `release`.
  */
 export const RESERVED_RENDERERS: ReservedRenderers = {
-  score: () => {
-    console.warn("[skills-effects] reserved renderer stub: score (v1.1) — fail-closed refuse");
-  },
-  wide: () => {
-    console.warn("[skills-effects] reserved renderer stub: wide (v1.1) — fail-closed refuse");
-  },
   collide: () => {
     console.warn("[skills-effects] reserved renderer stub: collide (v1.1) — fail-closed refuse");
   },

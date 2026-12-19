@@ -36,13 +36,17 @@ import { appendBatchEntry } from "./log.js";
  *  `transactionSync`'s SQL view — no nested transactions, no awaits). */
 export type Tx = SqlLike;
 
-/** The per-kind window: 110 tap/head (the Good cap), 150 tail. The ACCEPTANCE
+/** The per-kind window: 110 tap/head when wide buff NOT active,
+ *  132 tap/head when wide buff IS active (×1.2 scale). The ACCEPTANCE
  *  bound as well as the plausibility window's base (spec §5.6a). */
-const maxWindowMs = (kind: TargetKind): number => (kind === "tail" ? TAIL_WINDOW_MS : JUDGE_WINDOWS.good);
+const maxWindowMs = (kind: TargetKind, wideActive: boolean): number => {
+  const base = kind === "tail" ? TAIL_WINDOW_MS : JUDGE_WINDOWS.good;
+  return wideActive ? Math.round(base * 1.2) : base;
+};
 
 /** `plausibilityBounds` (spec §5.6a) — inclusive; the tail uses `t + d`. */
-export function plausibilityBounds(kind: TargetKind, tMs: number): { lo: number; hi: number } {
-  const w = maxWindowMs(kind);
+export function plausibilityBounds(kind: TargetKind, tMs: number, wideActive: boolean): { lo: number; hi: number } {
+  const w = maxWindowMs(kind, wideActive);
   return { lo: tMs - w - PLAUSIBILITY_MARGIN_MS, hi: tMs + w + PLAUSIBILITY_MARGIN_MS + GRACE_MS };
 }
 
@@ -110,8 +114,11 @@ interface TargetRow {
  * returns `[]`). Invalid events are dropped and counted, never fatal. The
  * `judge_ack` the handler persists (step 9) is built from THIS outcome — the
  * post-sweep state — so the ack and the commit are one unit.
+ *
+ * wideActive: whether a wide self-buff is active for the judging player,
+ * scaling the four window concepts by ×1.2 at consumption.
  */
-export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
+export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOutcome {
   // Chart order `(t, note_id, kind)` — the join orders it; the combo recompute
   // walks it treating a still-`pending` target as a Miss for combo purposes only.
   const rows = tx
@@ -138,10 +145,10 @@ export function processBatch(tx: Tx, a: BatchArgs): BatchOutcome {
     if (row.state !== "pending") continue; // already reported → drop
     // ACCEPTANCE (no margin): |dt| <= the per-kind window — the exclusive
     // 1 ms past is the drop path (the target stays pending, swept later).
-    if (Math.abs(ev.dt) > maxWindowMs(ev.kind)) continue;
+    if (Math.abs(ev.dt) > maxWindowMs(ev.kind, wideActive)) continue;
     // PLAUSIBILITY (spec §5.6a): the reported hit time `t + dt` inside the
     // bounds — a backstop; acceptance is the tighter gate on every side.
-    const b = plausibilityBounds(ev.kind, row.t_ms);
+    const b = plausibilityBounds(ev.kind, row.t_ms, wideActive);
     const hitMs = row.t_ms + ev.dt;
     if (hitMs < b.lo || hitMs > b.hi) continue;
     // (tail) HEAD ELIGIBLE: the same note's head must itself be a hit — one

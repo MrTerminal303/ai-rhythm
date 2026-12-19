@@ -114,10 +114,10 @@ describe("C10: Accessibility Invariant", () => {
     // so the Pixi renderer draws the exact same geometry as "full" intensity.
     // This is the core C10 static-equivalence invariant.
     const costs = V1_SKILL_IDS.map((sid) => SKILLS[sid].cost);
-    // All 9 v1 row costs (T59: fade + speed promoted) are positive integers —
+    // All 11 v1 row costs (T60 added score:40, wide:35) are positive integers —
     // the off path uses identity uniforms, the full path applies the same
     // geometry at full strength.
-    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30, 45, 40]);
+    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30, 45, 40, 40, 35]);
   });
 });
 
@@ -337,9 +337,38 @@ describe("T58–T59: v1 a11y-matrix rows — shake, fog, invert, fade, speed (si
 });
 
 // ----------------------------------------------------------------------------
-// T58–T61: remaining V1.1 placeholder rows (3 rows: score, wide, collide)
+// T60: score + wide a11y-matrix rows — promoted to v1 (gameplay-neutral)
+// Six combinations per row: (intensity ∈ {off, low, full}) × (effectiveReduceMotion ∈ {false, true})
+// Score/wide are self buffs that affect judging/scoring only — never touch
+// the highwayLayer, so their invariant is gameplay-neutral: the same
+// multiplier/window-scale values hold at every intensity/reduceMotion setting.
+// ----------------------------------------------------------------------------
+const V1_A11Y_SELF_BUFF_IDS: Array<import("@airhythm/shared").SkillId> = ["score", "wide"];
+
+describe("T60: score + wide a11y-matrix rows (six combinations each, gameplay-neutral)", () => {
+  for (const id of V1_A11Y_SELF_BUFF_IDS) {
+    for (const intensity of INTENSITY_LEVELS) {
+      for (const reduceMotion of REDUCE_MOTION_FLAGS) {
+        it(`${id} — intensity=${intensity}, effectiveReduceMotion=${reduceMotion}`, () => {
+          const skill = SKILLS[id];
+          // Promoted rows must be release 'v1'
+          expect(skill.release).toBe("v1");
+          // Self buffs: gameplay-neutral — effect values identical at every setting
+          expect(skill.staticEquiv).toBeTruthy();
+          // No highwayLayer involvement: the renderEffect does not touch any layer
+          expect(skill.renderEffect.kind).not.toMatch(/mirror|blur|displace|noise|invert|noteFade|speedWobble|collide/);
+          void intensity;
+          void reduceMotion;
+        });
+      }
+    }
+  }
+});
+
+// ----------------------------------------------------------------------------
+// T58–T61: remaining V1.1 placeholder rows (collide only now — score+wide promoted at T60)
 // Six combinations per row (intensity × effectiveReduceMotion)
-// Marked pending their promotion task.
+// Marked pending T61 (collide promotion).
 // ----------------------------------------------------------------------------
 const V11_SKILL_IDS = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
 

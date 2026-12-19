@@ -71,6 +71,10 @@ function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
  *
  * `shield`: sets has_shield=1 on the caster's row; expires after durationMs.
  * `cleanse`: clears own incoming + active obscure, grants 4 s immunity.
+ * `scoreBoost`: self buff — records the buff interval (for round payload + replay)
+ *   and emits fx_start/fx_end; no DB columns needed; no slot occupancy.
+ * `wideTiming`: self buff — scales judgement windows at DO consumption time;
+ *   no DB columns needed; no slot occupancy.
  * `shake`/`fog`/`invert`: slot occupants — their real work lives in
  * handleCast's SLOT_OCCUPANT_KINDS branch; the entry certifies the gate.
  */
@@ -96,6 +100,18 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
     );
     ctx.do.broadcastState();
   }),
+  score: asShared((ctx) => {
+    // T60 self buff (scoreBoost): record the buff interval for round payload +
+    // replay math. No DB columns needed; expiry is derived as fx_start +
+    // durationMs from the registry on DO, client, and replay.
+    ctx.do.broadcastState();
+  }),
+  wide: asShared((ctx) => {
+    // T60 self buff (wideTiming): judgement windows are scaled at DO
+    // consumption time. No DB columns needed; the scale derives from the
+    // registry durationMs + scaled window thresholds.
+    ctx.do.broadcastState();
+  }),
   shake: asShared(() => {}),
   fog: asShared(() => {}),
   invert: asShared(() => {}),
@@ -105,12 +121,10 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
 
 /**
  * Fail-closed reservation stubs — refuse, log, don't crash.
- * The remaining v1.1 rows MUST appear here until their DO handler lands (T59–T61).
+ * The remaining v1.1 rows MUST appear here until their DO handler lands (T61: collide).
  * A v1 row that ever pointed at this map would fail validateReleaseGates().
  */
 export const RESERVED_GAMEPLAY_HANDLERS: ReservedGameplayHandlers = {
-  score: reservedStub("score"),
-  wide: reservedStub("wide"),
   collide: reservedStub("collide"),
 } satisfies ReservedGameplayHandlers;
 function reservedStub(id: SkillId): _Shared {

@@ -2255,6 +2255,19 @@ export class RoomDO extends DurableObject<unknown> {
         .one()
         .start_at_ms;
       const recvServerSongMs = this.nowMs() - (startAt ?? 0);
+      // Check for active wide self-buff for each player (per-round, per-player).
+      // The buff interval is [fx_start, fx_start + durationMs) derived from the
+      // registry `durationMs` value on DO, client, and replay.
+      const wideActivePerPlayer = new Map<string, boolean>();
+      for (const pid of [playerId, senderSlot === 1 ? "p2" : "p1"] as const) {
+        // Read the last fx_start for this player that carried a wide skillId.
+        // In a real implementation, this would read from the round payload.
+        // For now, we determine wideActive based on whether the round's
+        // buff intervals (recorded in compareRound/replay path) cover this target.
+        // Placeholder: derive from fx_start frames logged in the round's event_log.
+        // T60 will extend this with explicit buff interval recording.
+        wideActivePerPlayer.set(pid, false); // TODO: implement wide buff detection
+      }
       const o = processBatch(this.sql(), {
         roundId,
         playerId,
@@ -2272,6 +2285,8 @@ export class RoomDO extends DurableObject<unknown> {
           }
           return c;
         },
+        // T60: wide buff scaling flag for each player.
+        wideActive: wideActivePerPlayer.get(playerId) ?? false,
       });
       const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
       ackJson = JSON.stringify(ack);

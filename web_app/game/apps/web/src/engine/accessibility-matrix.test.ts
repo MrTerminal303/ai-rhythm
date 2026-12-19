@@ -9,7 +9,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { Beatmap } from "@airhythm/shared";
-import { SKILLS, V1_SKILL_IDS } from "../../../../packages/shared/src/skills.js";
+import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, effectiveReduceMotion } from "../../../../packages/shared/src/skills.js";
 import { PixiRenderer } from "./renderer-pixi.js";
 import { noteY } from "./note-y.js";
 import { SCROLL_PX_PER_MS } from "./renderer-pixi.js";
@@ -93,7 +93,7 @@ describe("C10: Accessibility Invariant", () => {
     // across tiers; only the renderEffect strength varies (static-equiv invariant).
     // Verified by reading SKILLS: all tiers use renderEffect.kind = "mirror",
     // no tier-specific geometry changes.
-    expect(SKILLS.flip.kind).toBe("obscure");
+    expect(SKILLS.flip.type).toBe("attack");
     // Cost varies: 45 across all tiers (static-equiv confirmed)
     expect(SKILLS.flip.cost).toBe(45);
   });
@@ -102,7 +102,7 @@ describe("C10: Accessibility Invariant", () => {
     // BlurFilter ≤6 px on highwayLayer only. The 6 px obstruction is identical
     // across tiers; only the animation varies (or doesn't in Reduce-motion).
     // Verified by reading SKILLS: renderEffect.maxPx = 6 for all tiers.
-    expect(SKILLS.blur.kind).toBe("obscure");
+    expect(SKILLS.blur.type).toBe("attack");
     expect(SKILLS.blur.cost).toBe(35);
   });
 
@@ -239,6 +239,55 @@ describe("Step 3: Blur-Never-Touches-HUD (SKIPPED-HARDWARE — needs live fixtur
     // SKIPPED-HARDWARE: promotes to @playwright/test e2e spec.
     expect(true).toBe(true); // placeholder — promoted to e2e
   });
+});
+
+// ----------------------------------------------------------------------------
+// T57: effectiveReduceMotion resolver — 4-case truth table
+// ----------------------------------------------------------------------------
+describe("effectiveReduceMotion resolver (T57, F9 ruling)", () => {
+  // effectiveReduceMotion = prefersReducedMotion ∨ inGameReduceMotion
+  it("false when both inputs are false", () => {
+    expect(effectiveReduceMotion(false, false)).toBe(false);
+  });
+  it("true when only OS prefersReducedMotion is true", () => {
+    expect(effectiveReduceMotion(true, false)).toBe(true);
+  });
+  it("true when only in-game toggle is true", () => {
+    expect(effectiveReduceMotion(false, true)).toBe(true);
+  });
+  it("true when both inputs are true", () => {
+    expect(effectiveReduceMotion(true, true)).toBe(true);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// T57: 8 a11y-matrix placeholder rows (one per V1.1 skill × 6 combinations)
+// Each row spans (intensity × effective Reduce Motion):
+//   intensity: Off / Low / Full
+//   effectiveReduceMotion: false / true
+// Marked pending their promotion task (T58–T61).
+// ----------------------------------------------------------------------------
+const V11_SKILL_IDS = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
+const INTENSITY_LEVELS = ["off", "low", "full"] as const;
+const REDUCE_MOTION_FLAGS = [false, true] as const;
+
+describe("T57: V1.1 a11y-matrix placeholder rows (pending T58–T61)", () => {
+  for (const id of V11_SKILL_IDS) {
+    for (const intensity of INTENSITY_LEVELS) {
+      for (const reduceMotion of REDUCE_MOTION_FLAGS) {
+        it(`${id} — intensity=${intensity}, effectiveReduceMotion=${reduceMotion} (placeholder)`, () => {
+          // Placeholder: the real C10 static-equivalence assertion lands with
+          // the promotion task that flips this row's release to v1.
+          // At T57 the row must exist in the matrix (presence check),
+          // marked pending.
+          expect(SKILLS[id].release).toBe("v1.1");
+          expect(SKILLS[id].staticEquiv).toBeTruthy();
+          void intensity;
+          void reduceMotion;
+        });
+      }
+    }
+  }
 });
 
 // ----------------------------------------------------------------------------

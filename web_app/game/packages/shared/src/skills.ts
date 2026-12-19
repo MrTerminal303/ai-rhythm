@@ -78,8 +78,6 @@ export interface GfxDisplace {
   displaceMagPx: number;
   /** Frozen 9-position offsets (C10 control points) */
   offsets: ReadonlyArray<{ x: number; y: number }>;
-  /** slotOccupancy: true = occupies the obscuring slot */
-  slotOccupancy: boolean;
 }
 export interface GfxNoise {
   kind: "noise";
@@ -87,13 +85,11 @@ export interface GfxNoise {
   opacityMax: number;
   /** upper fraction of highway affected */
   upperFraction: number;
-  slotOccupancy: boolean;
 }
 export interface GfxInvert {
   kind: "invert";
   /** full ColorMatrixFilter negative on highwayLayer */
   full: boolean;
-  slotOccupancy: boolean;
 }
 export interface GfxNoteFade {
   kind: "noteFade";
@@ -101,7 +97,6 @@ export interface GfxNoteFade {
   alphaFloor: number;
   /** Frozen alpha levels (Full mode linear interpolation between these) */
   alphaLevels: readonly number[];
-  slotOccupancy: boolean;
 }
 export interface GfxSpeedWobble {
   kind: "speedWobble";
@@ -110,28 +105,22 @@ export interface GfxSpeedWobble {
   /** Frozen static schedule: 4-level sequence, 500 ms step, floor-only */
   staticSpeedLevels: readonly number[];
   staticStepMs: number;
-  /** speed never occupies the obscuring slot */
-  slotOccupancy: false;
 }
 export interface GfxScoreBoost {
   kind: "scoreBoost";
   /** score: ×1.25 points earned during effect */
   multiplier: number;
-  /** self buff, never occupies */
-  slotOccupancy: false;
 }
 export interface GfxWideTiming {
   kind: "wideTiming";
   /** wide: judgement windows +20% */
   pct: number;
-  slotOccupancy: false;
 }
 export interface GfxCollide {
   kind: "collide";
   /** collide: displacement as % of target pane width (magnPct 20) */
   magnPct: number;
   popup: boolean;
-  slotOccupancy: boolean;
 }
 
 export type GameplayEffect =
@@ -290,7 +279,6 @@ export const SKILLS = {
         { x: 0, y: 12 },
         { x: 0, y: -12 },
       ],
-      slotOccupancy: true,
     },
     renderEffect: {
       kind: "displace" as const,
@@ -323,7 +311,6 @@ export const SKILLS = {
       kind: "noise" as const,
       opacityMax: 0.6,
       upperFraction: 0.6,
-      slotOccupancy: true,
     },
     renderEffect: { kind: "noise" as const, opacityMax: 0.6, upperFraction: 0.6 },
     durationMs: 4000,
@@ -338,7 +325,7 @@ export const SKILLS = {
     release: "v1.1" as const,
     type: "attack" as const,
     target: "opp" as const,
-    gameplayEffect: { kind: "invert" as const, full: true, slotOccupancy: true },
+    gameplayEffect: { kind: "invert" as const, full: true },
     renderEffect: { kind: "invert" as const, full: true },
     durationMs: 3000,
     cost: 30,
@@ -356,7 +343,6 @@ export const SKILLS = {
       kind: "noteFade" as const,
       alphaFloor: 0.35,
       alphaLevels: [1.0, 0.7, 0.5, 0.35],
-      slotOccupancy: true,
     },
     renderEffect: { kind: "noteFade" as const, alphaFloor: 0.35, alphaLevels: [1.0, 0.7, 0.5, 0.35] },
     durationMs: 3000,
@@ -377,7 +363,6 @@ export const SKILLS = {
       wobblePct: 25,
       staticSpeedLevels: [1.25, 1.0, 0.75, 1.0],
       staticStepMs: 500,
-      slotOccupancy: false,
     },
     renderEffect: {
       kind: "speedWobble" as const,
@@ -398,7 +383,7 @@ export const SKILLS = {
     release: "v1.1" as const,
     type: "buff" as const,
     target: "self" as const,
-    gameplayEffect: { kind: "scoreBoost" as const, multiplier: 1.25, slotOccupancy: false },
+    gameplayEffect: { kind: "scoreBoost" as const, multiplier: 1.25 },
     renderEffect: { kind: "scoreBoost" as const, multiplier: 1.25 },
     durationMs: 6000,
     cost: 40,
@@ -412,7 +397,7 @@ export const SKILLS = {
     release: "v1.1" as const,
     type: "buff" as const,
     target: "self" as const,
-    gameplayEffect: { kind: "wideTiming" as const, pct: 20, slotOccupancy: false },
+    gameplayEffect: { kind: "wideTiming" as const, pct: 20 },
     renderEffect: { kind: "wideTiming" as const, pct: 20 },
     durationMs: 6000,
     cost: 35,
@@ -430,7 +415,6 @@ export const SKILLS = {
       kind: "collide" as const,
       magnPct: 20,
       popup: true,
-      slotOccupancy: true,
     },
     renderEffect: { kind: "collide" as const, magnPct: 20, popup: true },
     durationMs: 3500,
@@ -511,43 +495,36 @@ export const skillRecordSchema = z.object({
       kind: z.literal("displace"),
       displaceMagPx: z.number().min(0),
       offsets: z.array(z.object({ x: z.number(), y: z.number() })),
-      slotOccupancy: z.boolean(),
     }),
     z.object({
       kind: z.literal("noise"),
       opacityMax: z.number().min(0).max(1),
       upperFraction: z.number().min(0).max(1),
-      slotOccupancy: z.boolean(),
     }),
-    z.object({ kind: z.literal("invert"), full: z.boolean(), slotOccupancy: z.boolean() }),
+    z.object({ kind: z.literal("invert"), full: z.boolean() }),
     z.object({
       kind: z.literal("noteFade"),
       alphaFloor: z.number().min(0).max(1),
       alphaLevels: z.array(z.number()),
-      slotOccupancy: z.boolean(),
     }),
     z.object({
       kind: z.literal("speedWobble"),
       wobblePct: z.number().min(0),
       staticSpeedLevels: z.array(z.number()),
       staticStepMs: z.number().int().min(0),
-      slotOccupancy: z.literal(false),
     }),
     z.object({
       kind: z.literal("scoreBoost"),
       multiplier: z.number().min(1),
-      slotOccupancy: z.literal(false),
     }),
     z.object({
       kind: z.literal("wideTiming"),
       pct: z.number().min(0),
-      slotOccupancy: z.literal(false),
     }),
     z.object({
       kind: z.literal("collide"),
       magnPct: z.number().min(0),
       popup: z.boolean(),
-      slotOccupancy: z.boolean(),
     }),
   ]),
   renderEffect: z.discriminatedUnion("kind", [

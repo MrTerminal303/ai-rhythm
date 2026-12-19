@@ -27,7 +27,7 @@ import {
   type Selection,
   type SkillId,
 } from "@airhythm/shared";
-import { poolSlot } from "@airhythm/shared";
+import { poolSlot, SLOT_OCCUPANT_KINDS } from "@airhythm/shared";
 import { scheduleEvent, type ApplyOutcome, nextDueMs } from "./room/scheduler.js";
 import { ensureSchema, matchSeedHex, mintMatchSeed, deriveDeadlines, type RoomRow, type SqlLike } from "./room/schema.js";
 import type { RoomState } from "./room/state.js";
@@ -1151,25 +1151,8 @@ export class RoomDO extends DurableObject<unknown> {
       );
     };
 
-    // T57: dispatch on gameplayEffect.kind + per-row slot-occupancy registration.
-    // The obscuring slot is occupied by: mirror/blur/noise/invert/noteFade/displace/collide.
-    // Non-occupants: speedWobble (transient wobble, coexists with anything),
-    // self buffs (scoreBoost/wideTiming/shield/cleanse).
+    // T57: dispatch on gameplayEffect.kind + shared SLOT_OCCUPANT_KINDS Set.
     const gkind = skill.gameplayEffect.kind;
-    const isSlotOccupant = (kind: string): boolean => {
-      switch (kind) {
-        case "mirror":
-        case "blur":
-        case "noise":
-        case "invert":
-        case "noteFade":
-        case "displace":
-        case "collide":
-          return true;
-        default:
-          return false;
-      }
-    };
     const isSelfBuff = (kind: string): boolean => {
       switch (kind) {
         case "shield":
@@ -1183,7 +1166,7 @@ export class RoomDO extends DurableObject<unknown> {
       }
     };
 
-    if (isSlotOccupant(gkind)) {
+    if (SLOT_OCCUPANT_KINDS.has(gkind)) {
       if (oppId === undefined) return fxRejected("overlap");
       const opp = sql
         .exec<{ immunity_end_ms: number; has_shield: number }>(

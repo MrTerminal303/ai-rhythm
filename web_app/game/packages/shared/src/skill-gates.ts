@@ -10,37 +10,26 @@
  * apps/worker or apps/web (shared→app dependency the other direction
  * already forbids).
  */
-import type { SKILLS, SkillId, GameplayEffect } from "./skills.js";
+import type { SKILLS, SkillId } from "./skills.js";
 
 // ── Shared promotion-map TYPE definitions ───────────────────────────────────
 
 /**
- * A gameplay handler: the function a DO calls at fx_start / fx_end for a
- * given skill. Returns nothing (side-effects only: state mutation, frame broadcast).
- */
-export type GameplayHandler = (
-  skillId: SkillId,
-  skill: (typeof SKILLS)[SkillId],
-) => void;
-
-/**
- * A renderer: the function the web app calls on fx_start / fx_end to
- * apply / remove the visual effect on highwayLayer.
- */
-export type Renderer = (
-  skillId: SkillId,
-  skill: (typeof SKILLS)[SkillId],
-) => void;
-
-/**
- * The four promotion maps: each is a Partial<Record<SkillId, handler/renderer>>.
+ * The four promotion maps: each is a Partial<Record<SkillId, thunk>>.
  * "Implemented" = a real implementation is registered. "Reserved" = a
  * fail-closed stub (refuse, log, don't crash).
+ *
+ * Each entry is a thunk `((ctx?: unknown) => void)` so it can close over
+ * the app-local runtime context (highwayLayer: Container, sql, DO state, …)
+ * that the real handler/renderer needs, without importing those types into
+ * packages/shared (which must stay dependency-free of app types). The
+ * `ctx` param is `unknown` at the shared level; the owning app narrows it.
  */
-export type ImplementedGameplayHandlers = Partial<Record<SkillId, GameplayHandler>>;
-export type ReservedGameplayHandlers = Partial<Record<SkillId, GameplayHandler>>;
-export type ImplementedRenderers = Partial<Record<SkillId, Renderer>>;
-export type ReservedRenderers = Partial<Record<SkillId, Renderer>>;
+export type PromotionEntry = (ctx?: unknown) => void;
+export type ImplementedGameplayHandlers = Partial<Record<SkillId, PromotionEntry>>;
+export type ReservedGameplayHandlers = Partial<Record<SkillId, PromotionEntry>>;
+export type ImplementedRenderers = Partial<Record<SkillId, PromotionEntry>>;
+export type ReservedRenderers = Partial<Record<SkillId, PromotionEntry>>;
 
 // ── Release-validation helper (T56 Case B) ─────────────────────────────────
 

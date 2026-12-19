@@ -10,47 +10,93 @@
  *
  * Each map is typed `satisfies` against the shared contract from
  * `@airhythm/shared` (skill-gates.ts).
+ *
+ * Each entry is a zero-arg thunk so it can close over the runtime context
+ * the real functions need (a `highwayLayer: Container`, the renderer's
+ * effect state) without importing those types into packages/shared.
  */
-import type { ImplementedRenderers, ReservedRenderers, SkillId } from "@airhythm/shared";
-
-// Re-export the existing per-skill effect modules (W7 I4, untouched bodies)
-export { applyFlipToHighway, removeFlipFromHighway, mirrorLaneLane } from "./flip.js";
-export { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./blur.js";
-export {
+import { applyFlipToHighway, removeFlipFromHighway, mirrorLaneLane } from "./flip.js";
+import { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./blur.js";
+import {
   createShieldState,
   applyShieldDamage,
   isShieldActive,
   updateShield,
   type ShieldState,
 } from "./shield.js";
-export {
+import {
   createCleanseState,
   applyCleanse,
   updateCleanse,
   isCleanseImmunityActive,
   type CleanseState,
 } from "./cleanse.js";
+import type { Container } from "pixi.js";
+import type {
+  ImplementedRenderers,
+  ReservedRenderers,
+} from "@airhythm/shared";
+
+// Re-export all symbols so consumers can import from this barrel.
+export {
+  applyFlipToHighway,
+  removeFlipFromHighway,
+  mirrorLaneLane,
+  applyBlurToHighway,
+  removeBlurFromHighway,
+  BLUR_STRENGTH_PX,
+  createShieldState,
+  applyShieldDamage,
+  isShieldActive,
+  updateShield,
+  type ShieldState,
+  createCleanseState,
+  applyCleanse,
+  updateCleanse,
+  isCleanseImmunityActive,
+  type CleanseState,
+};
 
 // ── Renderer registration maps ─────────────────────────────────────────────
 
 /**
+ * Runtime context the renderer entries close over. The web engine supplies
+ * `highwayLayer` when wiring live cast frames in W8; the renderer map
+ * itself is a pure registry — it carries the function, not the layer.
+ */
+export interface RendererCtx {
+  /** The D57-filtered highway layer — the only layer effect filters attach to. */
+  highwayLayer: Container;
+}
+
+/**
  * The implemented renderers — real functions for the 4 V1 rows.
  * `satisfies` against the shared contract: the type system proves this map
- * is an `ImplementedRenderers`.
+ * is an `ImplementedRenderers` (Partial<Record<SkillId, (ctx?: unknown) => void>>).
+ *
+ * Each entry is a thunk that narrows `ctx` to `RendererCtx` — the caller
+ * (W8 skill dock) invokes it after setting up the context.
  */
 export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
-  flip: (_id: SkillId, _skill: unknown) => {
-    // flip.ts: applyFlipToHighway / removeFlipFromHighway —
-    // the dock calls them on fx_start / fx_end (W8 wiring).
+  flip: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    // flip.ts: applyFlipToHighway(ctx.highwayLayer)
+    applyFlipToHighway(c.highwayLayer);
+  }) as unknown as (ctx?: unknown) => void,
+  blur: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    // blur.ts: applyBlurToHighway(ctx.highwayLayer)
+    applyBlurToHighway(c.highwayLayer);
+  }) as unknown as (ctx?: unknown) => void,
+  shield: () => {
+    // shield.ts: renderEffect.kind === "none" — UI-state outline only,
+    // no layer filter. No-op body is correct; entry certifies the gate.
   },
-  blur: (_id: SkillId, _skill: unknown) => {
-    // blur.ts: applyBlurToHighway / removeBlurFromHighway.
-  },
-  shield: (_id: SkillId, _skill: unknown) => {
-    // shield.ts: renderEffect.kind === "none" — UI-state outline only.
-  },
-  cleanse: (_id: SkillId, _skill: unknown) => {
+  cleanse: () => {
     // cleanse.ts: renderEffect.kind === "none" — one-shot panel clear.
+    // No layer filter; No-op body certifies the gate.
   },
 } satisfies ImplementedRenderers;
 
@@ -60,28 +106,28 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
  * T58–T61 replace these with real implementations + flip `release`.
  */
 export const RESERVED_RENDERERS: ReservedRenderers = {
-  shake: (_id: SkillId, _skill: unknown) => {
+  shake: () => {
     console.warn("[skills-effects] reserved renderer stub: shake (v1.1) — fail-closed refuse");
   },
-  fog: (_id: SkillId, _skill: unknown) => {
+  fog: () => {
     console.warn("[skills-effects] reserved renderer stub: fog (v1.1) — fail-closed refuse");
   },
-  invert: (_id: SkillId, _skill: unknown) => {
+  invert: () => {
     console.warn("[skills-effects] reserved renderer stub: invert (v1.1) — fail-closed refuse");
   },
-  fade: (_id: SkillId, _skill: unknown) => {
+  fade: () => {
     console.warn("[skills-effects] reserved renderer stub: fade (v1.1) — fail-closed refuse");
   },
-  speed: (_id: SkillId, _skill: unknown) => {
+  speed: () => {
     console.warn("[skills-effects] reserved renderer stub: speed (v1.1) — fail-closed refuse");
   },
-  score: (_id: SkillId, _skill: unknown) => {
+  score: () => {
     console.warn("[skills-effects] reserved renderer stub: score (v1.1) — fail-closed refuse");
   },
-  wide: (_id: SkillId, _skill: unknown) => {
+  wide: () => {
     console.warn("[skills-effects] reserved renderer stub: wide (v1.1) — fail-closed refuse");
   },
-  collide: (_id: SkillId, _skill: unknown) => {
+  collide: () => {
     console.warn("[skills-effects] reserved renderer stub: collide (v1.1) — fail-closed refuse");
   },
 } satisfies ReservedRenderers;

@@ -21,10 +21,10 @@ import type { Beatmap } from "./beatmap.js";
 
 export type BotArchetype = "human-like" | "miss-farm" | "skill";
 
-/** The §S release=v1 rows are the only share columns (N=11: T60 flip).
+/** The §S release=v1 rows are the only share columns (N=12: T61 flip).
  *  Self-buff kinds (scoreBoost, wideTiming) are passive — the sim's cast
  *  policy doesn't bank for them, so gate 4's "some archetype casts it"
- *  check excludes them (their column still exists for all 11). */
+ *  check excludes them (their column still exists for all 12). */
 const SELF_BUFF_KINDS = new Set(["scoreBoost", "wideTiming"]);
 export const SHARE_IDS: readonly SkillId[] = V1_SKILL_IDS.filter(
   (id) => SKILLS[id].release === "v1",
@@ -401,7 +401,7 @@ export interface BotTournamentReport {
     headToHeadMissFarmNotAhead: boolean;
     castCadenceAtLeast1Per30s: boolean;
     energyNotAt100For10s: boolean;
-    castShareCompleteAllElevenV1: boolean;
+    castShareCompleteAllTwelveV1: boolean;
   };
 }
 
@@ -495,7 +495,7 @@ export function runBotTournament(chart: Beatmap, matches = 1000): BotTournamentR
       headToHeadMissFarmNotAhead: headToHead.missFarmWins <= headToHead.humanLikeWins,
       castCadenceAtLeast1Per30s: allCadence,
       energyNotAt100For10s: maxRun < 10_000,
-      castShareCompleteAllElevenV1: shareComplete,
+      castShareCompleteAllTwelveV1: shareComplete,
     },
   };
 }

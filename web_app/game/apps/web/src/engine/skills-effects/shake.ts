@@ -73,9 +73,12 @@ export function applyShakeToHighway(
   seed: number,
   paneRect?: { x: number; y: number; width: number; height: number },
   staticMode: boolean = false,
+  /** T61: collide rides this shared displacement path with its OWN frozen
+   *  offset pair — when given, they replace shake's seeded list entirely. */
+  offsets?: ReadonlyArray<{ x: number; y: number }>,
 ): void {
   const count = staticMode ? 3 : SHAKE_OFFSETS.length;
-  const positions = shakePositions(seed, count);
+  const positions = offsets ?? shakePositions(seed, count);
   // Store the active positions on the container so the renderer arm can
   // read them during the effect lifecycle.
   (highwayLayer as unknown as { _shakePositions?: typeof positions })._shakePositions = positions;

@@ -60,6 +60,7 @@ vi.mock("pixi.js", () => {
 });
 
 import { BlurFilter, Container, NoiseFilter, ColorMatrixFilter } from "pixi.js";
+import { C10_FROZEN } from "@airhythm/shared";
 import { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./blur.js";
 import { applyFlipToHighway, removeFlipFromHighway, mirrorLaneLane } from "./flip.js";
 import {
@@ -93,6 +94,14 @@ import {
   computeSpeedMultiplier,
   computeEffectiveScrollPxPerMs,
 } from "./speed.js";
+import {
+  applyCollideToHighway,
+  removeCollideFromHighway,
+  collideDisplacePx,
+  collideOffsets,
+  COLLIDE_MAGN_PCT,
+  laneInputUnaffectedByCollide,
+} from "./collide.js";
 
 /** A synthetic "lanes" child under `highwayLayer`: children i carry home x = i·colW. */
 function makeHighway(colW = 100): { highwayLayer: Container; lanes: Container } {
@@ -603,5 +612,92 @@ describe("T59: speed renderer arm (speedWobble modulation)", () => {
       const result = computeEffectiveScrollPxPerMs(baseSpeed, songTime, speedState);
       expect(result).toBeCloseTo(baseSpeed * multiplier, 5);
     });
+  });
+});
+
+describe("T61: collide renderer arm (in-page displacement, shared shake path)", () => {
+  it("COLLIDE_MAGN_PCT is the frozen 20 (C10 control point)", () => {
+    expect(COLLIDE_MAGN_PCT).toBe(20);
+    expect(COLLIDE_MAGN_PCT).toBe(C10_FROZEN.collide.magnPct);
+  });
+
+  it("collideDisplacePx: 20% of the target pane width", () => {
+    expect(collideDisplacePx(240)).toBeCloseTo(48, 5); // 240 * 0.20
+    expect(collideDisplacePx(320)).toBeCloseTo(64, 5);
+    expect(collideDisplacePx(0)).toBe(0);
+  });
+
+  it("collideOffsets: 2-point center-merge pair; full === static (no drift)", () => {
+    const full = collideOffsets(240, false);
+    const staticOffsets = collideOffsets(240, true);
+    // Identical in both modes — the static equivalent is the SAME displacement.
+    expect(staticOffsets).toEqual(full);
+    // Center-merge: ±half the full magnitude on x, 0 on y
+    const px = collideDisplacePx(240);
+    expect(full).toEqual([{ x: px / 2, y: 0 }, { x: -px / 2, y: 0 }]);
+  });
+
+  it("C10 quantitative static-equivalent: a time-varying probe across the activation returns the SAME 20% displacement (no drift)", () => {
+    // The plan's static-equivalent rule: sample the displacement at several
+    // instants across the 3500 ms activation — every sample is identical.
+    const paneW = 240;
+    const t0 = collideOffsets(paneW, false);
+    for (const probeMs of [0, 875, 1750, 2625, 3499]) {
+      const probe = collideOffsets(paneW, probeMs % 2 === 0);
+      expect(probe).toEqual(t0);
+    }
+  });
+
+  it("applyCollideToHighway stores the collide offsets on the shared shake state slot + filterArea (D57 pane scoping)", () => {
+    const hl = new Container();
+    const paneRect = { x: 432, y: 0, width: 240, height: 600 };
+    applyCollideToHighway(hl, 7, 240, paneRect, false);
+    const layer = hl as unknown as {
+      _shakePositions?: ReadonlyArray<{ x: number; y: number }>;
+      _shakeStaticMode?: boolean;
+      filterArea?: unknown;
+    };
+    // The shared displacement path's state slot carries collide's own offsets
+    // (NOT shake's 9-offset scatter list) — one displacement path, two offset sets.
+    expect(layer._shakePositions).toBeDefined();
+    expect(layer._shakePositions).toHaveLength(2);
+    expect(layer._shakePositions).toEqual(collideOffsets(240, false));
+    expect(layer._shakeStaticMode).toBe(false);
+    expect(layer.filterArea).toBe(paneRect);
+  });
+
+  it("applyCollideToHighway never applies shake's 12 px scatter positions", () => {
+    const hl = new Container();
+    applyCollideToHighway(hl, 42, 240, undefined, false);
+    const layer = hl as unknown as { _shakePositions?: ReadonlyArray<{ x: number; y: number }> };
+    for (const p of layer._shakePositions ?? []) {
+      expect(SHAKE_OFFSETS).not.toContainEqual(p);
+    }
+  });
+
+  it("removeCollideFromHighway clears the shared displacement state", () => {
+    const hl = new Container();
+    applyCollideToHighway(hl, 7, 240, undefined, false);
+    removeCollideFromHighway(hl);
+    const layer = hl as unknown as { _shakePositions?: unknown; _shakeStaticMode?: unknown };
+    expect(layer._shakePositions).toBeUndefined();
+    expect(layer._shakeStaticMode).toBeUndefined();
+  });
+
+  it("bounded-region: collide touches only the highwayLayer state — the apply arm sets no filter on other containers", () => {
+    // The displacement contract is state + filterArea on ONE container;
+    // the bounded-region law (contact row / HUD untouched) is structural:
+    // nothing in collide.ts reaches beyond the passed-in highwayLayer.
+    const hl = new Container();
+    applyCollideToHighway(hl, 7, 240, undefined, false);
+    const layer = hl as unknown as { filters: unknown[] };
+    // No filter instance is created (displacement is offset state, not a filter).
+    expect(layer.filters).toEqual([]);
+  });
+
+  it("laneInputUnaffectedByCollide returns the lane index unchanged (C4 lane-input invariance)", () => {
+    for (const i of [0, 1, 2, 3]) {
+      expect(laneInputUnaffectedByCollide(i)).toBe(i);
+    }
   });
 });

@@ -137,15 +137,32 @@ describe("cast economy — fx_rejected precedence (sender-only)", () => {
     void guest;
   });
 
-  it("unsupported_in_v1: a v1.1 registry row parses but is refused (precedence slot 6)", async () => {
+  it("unsupported_in_v1 keeps its precedence slot: no live v1.1 row remains (T61: collide promoted), so a synthetic unknown row is the only refusal left", async () => {
     const { h, doer } = await create();
     const { host, guest, hostId } = await activate(h, doer);
     h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
-    // T59: fade + speed are now release='v1'; collide is still v1.1 (rejected).
+    // T61: collide is now release='v1' — a collide cast must RESOLVE, not reject.
     await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "collide", loadoutSlot: "p1", seq: 1 }) as never);
     const reject = frames(host).find((f) => f.type === "fx_rejected");
-    expect((reject as { code: string }).code).toBe("unsupported_in_v1");
-    expect(row(h, hostId).energy).toBe(100);
+    expect(reject).toBeUndefined();
+    expect(frames(host).some((f) => f.type === "fx_start")).toBe(true);
+    expect(row(h, hostId).energy).toBe(100 - SKILLS.collide.cost);
+    void guest;
+  });
+
+  it("T61: collide cast now resolves (release='v1', slot-occupant branch)", async () => {
+    const { h, doer } = await create();
+    const { host, guest, hostId } = await activate(h, doer);
+    h.sql.exec("UPDATE players SET energy = 100 WHERE player_id = ?", hostId).toArray();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "cast", skillId: "collide", loadoutSlot: "p1", seq: 1 }) as never);
+    const start = frames(host).find((f) => f.type === "fx_start");
+    expect(start).toMatchObject({ type: "fx_start", loadoutSlot: "p1", seq: 1, skillId: "collide" });
+    const telegraph = frames(host).find((f) => f.type === "fx_telegraph");
+    expect(telegraph).toMatchObject({ type: "fx_telegraph", skillId: "collide", targetSlot: "p2" });
+    const r = row(h, hostId);
+    expect(r.energy).toBe(100 - SKILLS.collide.cost);
+    expect(r.last_cast_ms).toBeGreaterThan(0);
+    expect(r.last_cast_seq).toBe(1);
     void guest;
   });
 

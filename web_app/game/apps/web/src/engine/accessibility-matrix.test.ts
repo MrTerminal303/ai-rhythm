@@ -114,10 +114,10 @@ describe("C10: Accessibility Invariant", () => {
     // so the Pixi renderer draws the exact same geometry as "full" intensity.
     // This is the core C10 static-equivalence invariant.
     const costs = V1_SKILL_IDS.map((sid) => SKILLS[sid].cost);
-    // All 11 v1 row costs (T60 added score:40, wide:35) are positive integers —
+    // All 12 v1 row costs (T61 added collide:50) are positive integers —
     // the off path uses identity uniforms, the full path applies the same
     // geometry at full strength.
-    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30, 45, 40, 40, 35]);
+    expect(costs).toEqual([45, 35, 30, 25, 30, 40, 30, 45, 40, 40, 35, 50]);
   });
 });
 
@@ -271,7 +271,7 @@ describe("effectiveReduceMotion resolver (T57, F9 ruling)", () => {
 //   Low keeps 12 px displacement / 0.6 opacity / full inversion / fade alpha floor.
 // Off = static equivalent (frozen C10 values, no animation).
 // ----------------------------------------------------------------------------
-const V1_A11Y_SKILL_IDS: Array<import("@airhythm/shared").SkillId> = ["shake", "fog", "invert", "fade", "speed"];
+const V1_A11Y_SKILL_IDS: Array<import("@airhythm/shared").SkillId> = ["shake", "fog", "invert", "fade", "speed", "collide"];
 const INTENSITY_LEVELS = ["off", "low", "full"] as const;
 const REDUCE_MOTION_FLAGS = [false, true] as const;
 
@@ -324,6 +324,13 @@ describe("T58–T59: v1 a11y-matrix rows — shake, fog, invert, fade, speed (si
               expect(skill.gameplayEffect.staticStepMs).toBe(500);
             }
           }
+          if (id === "collide") {
+            expect(skill.gameplayEffect.kind).toBe("collide");
+            if (skill.gameplayEffect.kind === "collide") {
+              // Frozen 20% pane-width displacement, identical at every tier
+              expect(skill.gameplayEffect.magnPct).toBe(20);
+            }
+          }
           // Static equivalent: same frozen values, no animation
           void isStatic;
           // The effectiveReduceMotion resolver is exercised in the 4-case truth table
@@ -366,26 +373,11 @@ describe("T60: score + wide a11y-matrix rows (six combinations each, gameplay-ne
 });
 
 // ----------------------------------------------------------------------------
-// T58–T61: remaining V1.1 placeholder rows (collide only now — score+wide promoted at T60)
-// Six combinations per row (intensity × effectiveReduceMotion)
-// Marked pending T61 (collide promotion).
+// T58–T61: V1.1 placeholder rows — none remain (T61 promoted collide,
+// completing the promotion of all 12 §S rows to release=v1). The former
+// placeholder loop over V11_SKILL_IDS is gone: every row now has a real
+// a11y-matrix block above.
 // ----------------------------------------------------------------------------
-const V11_SKILL_IDS = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-
-describe("T58–T61: remaining V1.1 a11y-matrix placeholder rows (pending T60–T61)", () => {
-  for (const id of V11_SKILL_IDS) {
-    for (const intensity of INTENSITY_LEVELS) {
-      for (const reduceMotion of REDUCE_MOTION_FLAGS) {
-        it(`${id} — intensity=${intensity}, effectiveReduceMotion=${reduceMotion} (placeholder)`, () => {
-          expect(SKILLS[id].release).toBe("v1.1");
-          expect(SKILLS[id].staticEquiv).toBeTruthy();
-          void intensity;
-          void reduceMotion;
-        });
-      }
-    }
-  }
-});
 
 // ----------------------------------------------------------------------------
 // Step 7: Evidence — all computed rows verified

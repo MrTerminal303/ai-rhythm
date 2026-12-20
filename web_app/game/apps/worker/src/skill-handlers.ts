@@ -11,12 +11,10 @@
 // real entry in IMPLEMENTED_GAMEPLAY_HANDLERS makes validateReleaseGates()
 // fail (red-build proof — see skill-gates.test.ts in this package).
 import {
-  SKILLS,
   V1_SKILL_IDS,
   validateReleaseGates,
   type ImplementedGameplayHandlers,
   type ReservedGameplayHandlers,
-  type SkillId,
 } from "@airhythm/shared";
 
 export type { ImplementedGameplayHandlers, ReservedGameplayHandlers };
@@ -27,7 +25,7 @@ export type { ImplementedGameplayHandlers, ReservedGameplayHandlers };
  * is the map entry — it captures the caller's runtime context, not the
  * handler signature.
  *
- * T58+ replaces each no-op body with the real v1.1 effect logic.
+ * (All 12 §S rows are v1 since T61 — the promotion track is complete.)
  */
 interface HandlerCtx {
   /** The RoomDO instance (in-memory effect maps, sql, recipients). */
@@ -59,8 +57,8 @@ type _Shared = (ctx?: unknown) => void;
 function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
 
 /**
- * The nine v1 gameplay handlers: the four original v1 rows plus the five
- * promoted rows (shake, fog, invert, fade, speed).
+ * The twelve v1 gameplay handlers: the four original v1 rows plus the eight
+ * promoted rows (shake, fog, invert, fade, speed, score, wide, collide).
  *
  * `flip` and `blur` are slot occupants: their real work lives in
  * handleCast's `SLOT_OCCUPANT_KINDS` branch (immune/overlap/shield-block
@@ -75,7 +73,7 @@ function asShared(fn: Handler): _Shared { return fn as unknown as _Shared; }
  *   and emits fx_start/fx_end; no DB columns needed; no slot occupancy.
  * `wideTiming`: self buff — scales judgement windows at DO consumption time;
  *   no DB columns needed; no slot occupancy.
- * `shake`/`fog`/`invert`: slot occupants — their real work lives in
+ * `shake`/`fog`/`invert`/`collide`: slot occupants — their real work lives in
  * handleCast's SLOT_OCCUPANT_KINDS branch; the entry certifies the gate.
  */
 export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
@@ -117,24 +115,18 @@ export const IMPLEMENTED_GAMEPLAY_HANDLERS: ImplementedGameplayHandlers = {
   invert: asShared(() => {}),
   fade: asShared(() => {}),
   speed: asShared(() => {}),
+  // T61: collide — a slot occupant like shake: its real work lives in
+  // handleCast's SLOT_OCCUPANT_KINDS branch; the entry certifies the gate.
+  collide: asShared(() => {}),
 } satisfies ImplementedGameplayHandlers;
 
 /**
  * Fail-closed reservation stubs — refuse, log, don't crash.
- * The remaining v1.1 rows MUST appear here until their DO handler lands (T61: collide).
- * A v1 row that ever pointed at this map would fail validateReleaseGates().
+ * No v1.1 rows remain (T61 promoted collide — every §S row is now v1), so
+ * this map is empty. A v1 row that ever pointed at this map would fail
+ * validateReleaseGates().
  */
-export const RESERVED_GAMEPLAY_HANDLERS: ReservedGameplayHandlers = {
-  collide: reservedStub("collide"),
-} satisfies ReservedGameplayHandlers;
-function reservedStub(id: SkillId): _Shared {
-  return () => {
-    console.warn(
-      `[T57 skill-gate] reserved handler '${id}' invoked before its DO implementation landed; ` +
-        `release='${SKILLS[id].release}' — refusing to apply the effect.`,
-    );
-  };
-}
+export const RESERVED_GAMEPLAY_HANDLERS: ReservedGameplayHandlers = {} satisfies ReservedGameplayHandlers;
 
 /**
  * The T56 promotion gate. `V1_SKILL_IDS` is derived from the registry

@@ -406,22 +406,22 @@ export const SKILLS = {
     staticEquiv: "no visual restriction (n/a)",
   },
 
-  /** V1.1 skill: Collide — real browser popup collide/merge. */
+  /** V1 skill: Collide — in-page pane displacement (20 % pane width, center-merge). */
   collide: {
-    release: "v1.1" as const,
+    release: "v1" as const,
     type: "attack" as const,
     target: "opp" as const,
     gameplayEffect: {
       kind: "collide" as const,
       magnPct: 20,
-      popup: true,
+      popup: false,
     },
-    renderEffect: { kind: "collide" as const, magnPct: 20, popup: true },
+    renderEffect: { kind: "collide" as const, magnPct: 20, popup: false },
     durationMs: 3500,
     cost: 50,
     cooldownMs: 20000,
     icon: "app-window" as const,
-    staticEquiv: "same displacement, no popup (C10 static equivalence)",
+    staticEquiv: "same 20 % displacement, no popup, no drift (C10 static equivalence)",
   },
 } as const;
 

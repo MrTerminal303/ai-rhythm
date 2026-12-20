@@ -26,7 +26,7 @@ import {
 } from "./skills-effects/index.js";
 
 describe("T57 web release gate (T56 Case B, renderer side)", () => {
-  it("all 11 v1 rows have a real entry in IMPLEMENTED_RENDERERS", () => {
+  it("all 12 v1 rows have a real entry in IMPLEMENTED_RENDERERS", () => {
     for (const id of V1_SKILL_IDS) {
       expect(IMPLEMENTED_RENDERERS[id], `v1 row '${id}' missing implemented renderer`).toBeDefined();
     }
@@ -38,12 +38,13 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
     }
   });
 
-  it("1 v1.1 row appears in RESERVED_RENDERERS (T60: score + wide promoted, collide remaining)", () => {
+  it("0 v1.1 rows appear in RESERVED_RENDERERS (T61: none remain)", () => {
     for (const id of ALL_SKILL_IDS) {
       if (SKILLS[id].release === "v1.1") {
         expect(RESERVED_RENDERERS[id], `v1.1 row '${id}' missing reserved renderer stub`).toBeDefined();
       }
     }
+    expect(RESERVED_RENDERERS).toEqual({});
   });
 
   it("validateReleaseGates() reports no violation for the web renderer maps", () => {
@@ -71,19 +72,23 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
     expect(violations.some((v) => v.includes("score"))).toBe(true);
   });
 
-  it("I1 red-build: flipping 'collide' to v1 without a real renderer FAILS the gate", () => {
-    const syntheticV1Ids = [...V1_SKILL_IDS, "collide" as SkillId];
+  it("I1 red-build: a v1 row LOSING its real renderer FAILS the gate (collide removed synthetically)", () => {
+    // Since T61 there are no v1.1 rows left to flip, so the red-build proof
+    // flips direction: remove collide's implemented entry synthetically and
+    // the gate must FAIL for that row.
+    const syntheticImplemented = { ...IMPLEMENTED_RENDERERS };
+    delete syntheticImplemented.collide;
     const violations = validateReleaseGates(
-      syntheticV1Ids,
+      V1_SKILL_IDS,
       {} as ImplementedGameplayHandlers,
-      IMPLEMENTED_RENDERERS,
+      syntheticImplemented,
       {} as ReservedGameplayHandlers,
       RESERVED_RENDERERS,
     );
     expect(violations.some((v) => v.includes("collide"))).toBe(true);
   });
 
-  it("I1 control: all 11 real v1 rows pass the gate with no renderer violations", () => {
+  it("I1 control: all 12 real v1 rows pass the gate with no renderer violations", () => {
     const violations = validateReleaseGates(
       V1_SKILL_IDS,
       {} as ImplementedGameplayHandlers,

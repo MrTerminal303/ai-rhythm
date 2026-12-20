@@ -26,14 +26,14 @@ import {
 } from "./skill-handlers.js";
 
 describe("T57 worker release gate (T56 Case B)", () => {
-  it("exactly 11 rows are release='v1'; the other 1 is release='v1.1' (T60: 9→11)", () => {
-    expect(V1_SKILL_IDS).toHaveLength(11);
+  it("exactly 12 rows are release='v1'; the other 0 are release='v1.1' (T61: 11→12)", () => {
+    expect(V1_SKILL_IDS).toHaveLength(12);
     expect(ALL_SKILL_IDS).toHaveLength(12);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(1);
+    expect(v11).toHaveLength(0);
   });
 
-  it("all 11 v1 rows have a real entry in IMPLEMENTED_GAMEPLAY_HANDLERS", () => {
+  it("all 12 v1 rows have a real entry in IMPLEMENTED_GAMEPLAY_HANDLERS", () => {
     for (const id of V1_SKILL_IDS) {
       expect(IMPLEMENTED_GAMEPLAY_HANDLERS[id], `v1 row '${id}' missing implemented handler`).toBeDefined();
     }
@@ -45,12 +45,13 @@ describe("T57 worker release gate (T56 Case B)", () => {
     }
   });
 
-  it("all 1 v1.1 rows appear in RESERVED_GAMEPLAY_HANDLERS", () => {
+  it("all 0 v1.1 rows appear in RESERVED_GAMEPLAY_HANDLERS (T61: none remain)", () => {
     for (const id of ALL_SKILL_IDS) {
       if (SKILLS[id].release === "v1.1") {
         expect(RESERVED_GAMEPLAY_HANDLERS[id], `v1.1 row '${id}' missing reserved stub`).toBeDefined();
       }
     }
+    expect(RESERVED_GAMEPLAY_HANDLERS).toEqual({});
   });
 
   it("checkReleaseGate() returns zero violations in the current registry state", () => {
@@ -75,11 +76,15 @@ describe("T57 worker release gate (T56 Case B)", () => {
     expect(violations.some((v) => v.includes("fade"))).toBe(true);
   });
 
-  it("I1 red-build: flipping 'collide' to v1 without a real handler FAILS the gate", () => {
-    const syntheticV1Ids = [...V1_SKILL_IDS, "collide" as SkillId];
+  it("I1 red-build: a v1 row LOSING its implemented handler FAILS the gate (collide removed synthetically)", () => {
+    // Since T61 there are no v1.1 rows left to flip, so the red-build proof
+    // flips direction: remove collide's implemented entry synthetically and
+    // the gate must FAIL for that row.
+    const syntheticImplemented = { ...IMPLEMENTED_GAMEPLAY_HANDLERS };
+    delete syntheticImplemented.collide;
     const violations = validateReleaseGates(
-      syntheticV1Ids,
-      IMPLEMENTED_GAMEPLAY_HANDLERS,
+      V1_SKILL_IDS,
+      syntheticImplemented,
       {} as ImplementedGameplayHandlers,
       RESERVED_GAMEPLAY_HANDLERS,
       {} as ReservedGameplayHandlers,

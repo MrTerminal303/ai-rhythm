@@ -81,6 +81,19 @@ import {
   applyInvertToHighway,
   removeInvertFromHighway,
 } from "./invert.js";
+import {
+  applyFadeToHighway,
+  removeFadeFromHighway,
+} from "./fade.js";
+import {
+  applySpeedToHighway,
+  removeSpeedFromHighway,
+} from "./speed.js";
+import {
+  applyCollideToHighway,
+  removeCollideFromHighway,
+  COLLIDE_MAGN_PCT,
+} from "./collide.js";
 
 // ── Pane rect helper ──────────────────────────────────────────────────────────
 
@@ -96,13 +109,13 @@ function paneRect(pane: Pane) {
 // ── C4 case descriptor ────────────────────────────────────────────────────────
 
 interface C4Case {
-  skillId: "shake" | "fog" | "invert";
+  skillId: "shake" | "fog" | "invert" | "fade" | "speed" | "collide";
   /** Apply the effect to the target's playable pane highwayLayer. */
   applyTarget: (hl: Container, seed: number, targetRect: { x: number; y: number; width: number; height: number }) => void;
   /** Remove the effect from the target's playable pane highwayLayer. */
   removeTarget: (hl: Container) => void;
   /** Verify the target pane's highwayLayer HAS the effect (non-identity state). */
-  assertTargetHasEffect: (hl: Container, seed: number) => void;
+  assertTargetHasEffect: (hl: Container, seed: number, targetRect: { x: number; y: number; width: number; height: number }) => void;
   /** Verify a layer is in the NO-EFFECT (pixel-identical) state. */
   assertNoEffect: (hl: Container) => void;
 }
@@ -113,7 +126,7 @@ const C4_CASES: C4Case[] = [
     skillId: "shake",
     applyTarget: (hl, seed, rect) => applyShakeToHighway(hl, seed, rect, false),
     removeTarget: (hl) => removeShakeFromHighway(hl),
-    assertTargetHasEffect: (hl, seed) => {
+    assertTargetHasEffect: (hl, seed, rect) => {
       const layer = hl as unknown as { _shakePositions?: unknown; filterArea?: unknown };
       // Full mode stores 9 positions
       expect(layer._shakePositions).toBeDefined();
@@ -134,7 +147,7 @@ const C4_CASES: C4Case[] = [
     skillId: "fog",
     applyTarget: (hl, seed, rect) => applyFogToHighway(hl, seed, rect, false),
     removeTarget: (hl) => removeFogFromHighway(hl),
-    assertTargetHasEffect: (hl, seed) => {
+    assertTargetHasEffect: (hl, seed, rect) => {
       const nf = hl.filters?.find((f: unknown) => f instanceof NoiseFilter) as NoiseFilter | undefined;
       expect(nf).toBeDefined();
       expect(nf!.noise).toBe(FOG_OPACITY_MAX);
@@ -149,7 +162,7 @@ const C4_CASES: C4Case[] = [
     skillId: "invert",
     applyTarget: (hl, _seed, rect) => applyInvertToHighway(hl, rect),
     removeTarget: (hl) => removeInvertFromHighway(hl),
-    assertTargetHasEffect: (hl, _seed) => {
+    assertTargetHasEffect: (hl, _seed, _rect) => {
       // The skill-owned invert filter has a negative matrix
       const skillFilters = hl.filters?.filter(
         (f: unknown) => f instanceof ColorMatrixFilter,
@@ -168,6 +181,50 @@ const C4_CASES: C4Case[] = [
         (f) => f.matrix[0] === -1 && f.matrix[6] === -1 && f.matrix[12] === -1,
       );
       expect(hasNegative).toBe(false);
+    },
+  },
+  {
+    skillId: "fade",
+    applyTarget: (hl, _seed, rect) => applyFadeToHighway(hl, 10000, rect, false),
+    removeTarget: (hl) => removeFadeFromHighway(hl),
+    assertTargetHasEffect: (hl, _seed, _rect) => {
+      const layer = hl as unknown as { _fadeStartSongMs?: number };
+      expect(layer._fadeStartSongMs).toBe(10000);
+    },
+    assertNoEffect: (hl) => {
+      const layer = hl as unknown as { _fadeStartSongMs?: unknown };
+      expect(layer._fadeStartSongMs).toBeUndefined();
+    },
+  },
+  {
+    skillId: "speed",
+    applyTarget: (hl, _seed, rect) => applySpeedToHighway(hl, 10000, rect, false),
+    removeTarget: (hl) => removeSpeedFromHighway(hl),
+    assertTargetHasEffect: (hl, _seed, _rect) => {
+      const layer = hl as unknown as { _speedStartSongMs?: number };
+      expect(layer._speedStartSongMs).toBe(10000);
+    },
+    assertNoEffect: (hl) => {
+      const layer = hl as unknown as { _speedStartSongMs?: unknown };
+      expect(layer._speedStartSongMs).toBeUndefined();
+    },
+  },
+  {
+    skillId: "collide",
+    applyTarget: (hl, seed, rect) => applyCollideToHighway(hl, seed, rect.width, rect, false),
+    removeTarget: (hl) => removeCollideFromHighway(hl),
+    assertTargetHasEffect: (hl, seed, rect) => {
+      const layer = hl as unknown as { _shakePositions?: ReadonlyArray<{ x: number; y: number }> };
+      // collide's own 2-point center-merge pair — never shake's 9-offset scatter
+      expect(layer._shakePositions).toHaveLength(2);
+      // 20 % of the pane width, center-merge
+      const px = (rect.width * COLLIDE_MAGN_PCT) / 100;
+      expect(layer._shakePositions).toEqual([{ x: px / 2, y: 0 }, { x: -px / 2, y: 0 }]);
+      void seed;
+    },
+    assertNoEffect: (hl) => {
+      const layer = hl as unknown as { _shakePositions?: unknown };
+      expect(layer._shakePositions).toBeUndefined();
     },
   },
 ];
@@ -197,7 +254,7 @@ function runC4Case(
   c4.applyTarget(targetHL, 42, targetRect);
 
   // POST-CONDITION: the target pane HAS the effect, scoped to its own rect
-  c4.assertTargetHasEffect(targetHL, 42);
+  c4.assertTargetHasEffect(targetHL, 42, targetRect);
   expect(
     (targetHL as unknown as { filterArea?: unknown }).filterArea,
   ).toEqual(targetRect);
@@ -236,7 +293,7 @@ describe("C4 pixel-isolation harness (T58, parameterized by row)", () => {
         const oppHL = new Container();
         const c4case = c4;
         c4case.applyTarget(targetHL, 42, paneRect("own"));
-        c4case.assertTargetHasEffect(targetHL, 42);
+        c4case.assertTargetHasEffect(targetHL, 42, paneRect("own"));
         c4case.assertNoEffect(oppHL);
         c4case.removeTarget(targetHL);
         c4case.assertNoEffect(targetHL);
@@ -253,9 +310,10 @@ describe("C4 pixel-isolation harness (T58, parameterized by row)", () => {
     });
   }
 
-  it("all three rows pass the C4 harness", () => {
+  it("all six rows pass the C4 harness (T58–T61: every attack effect)", () => {
+    expect(C4_CASES.map((c) => c.skillId).sort()).toEqual(["collide", "fade", "fog", "invert", "shake", "speed"]);
     for (const c4 of C4_CASES) {
-      expect(c4.skillId).toMatch(/^(shake|fog|invert)$/);
+      expect(c4.skillId).toMatch(/^(shake|fog|invert|fade|speed|collide)$/);
       expect(typeof c4.applyTarget).toBe("function");
       expect(typeof c4.removeTarget).toBe("function");
       expect(typeof c4.assertTargetHasEffect).toBe("function");

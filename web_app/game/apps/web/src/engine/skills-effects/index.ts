@@ -46,6 +46,12 @@ import {
   getSpeedState,
   computeEffectiveScrollPxPerMs,
 } from "./speed.js";
+import {
+  applyCollideToHighway,
+  removeCollideFromHighway,
+  collideDisplacePx,
+  laneInputUnaffectedByCollide,
+} from "./collide.js";
 import type { Container } from "pixi.js";
 import type {
   ImplementedRenderers,
@@ -84,6 +90,10 @@ export {
   removeSpeedFromHighway,
   getSpeedState,
   computeEffectiveScrollPxPerMs,
+  applyCollideToHighway,
+  removeCollideFromHighway,
+  collideDisplacePx,
+  laneInputUnaffectedByCollide,
 };
 
 // ── Renderer registration maps ─────────────────────────────────────────────
@@ -107,10 +117,11 @@ export interface RendererCtx {
 }
 
 /**
- * The implemented renderers — real functions for the 9 V1 rows
- * (the 4 original + 5 promoted: shake, fog, invert, fade, speed).
- * `satisfies` against the shared contract: the type system proves this map
- * is an `ImplementedRenderers` (Partial<Record<SkillId, (ctx?: unknown) => void>>).
+ * The implemented renderers — real functions for all 12 V1 rows
+ * (the 4 original + 8 promoted: shake, fog, invert, fade, speed, score,
+ * wide, collide). `satisfies` against the shared contract: the type system
+ * proves this map is an `ImplementedRenderers`
+ * (Partial<Record<SkillId, (ctx?: unknown) => void>>).
  *
  * Each entry is a thunk that narrows `ctx` to `RendererCtx` — the caller
  * (W8 skill dock) invokes it after setting up the context.
@@ -181,6 +192,17 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
       applySpeedToHighway(highwayLayer, fxStartSongMs, paneRect, staticMode);
     }
   }) as unknown as (ctx?: unknown) => void,
+  /** T61 — collide: in-page displacement of the target pane's highway via
+   * shake's shared displacement path at the frozen 20 % pane width
+   * (center-merge). The paneWidth comes from the paneRect; a paneRect-less
+   * call would displace 0, and the frame handler ALWAYS supplies one. */
+  collide: ((ctx: unknown) => {
+    const c = ctx as RendererCtx | undefined;
+    if (!c) return;
+    const { highwayLayer, paneRect, seed } = c;
+    const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
+    applyCollideToHighway(highwayLayer, seed ?? 0, paneRect?.width ?? 0, paneRect, staticMode);
+  }) as unknown as (ctx?: unknown) => void,
   /** T60 self buffs — HUD state only, no highwayLayer filter. No-op bodies certify
    * the promotion gate; the caster's own HUD indicator and the mirror-pane
    * indicator are registry-driven, not layer-filter-driven. */
@@ -196,11 +218,7 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
 
 /**
  * The reserved renderer stubs — fail-closed (refuse, log, don't crash)
- * for the remaining V1.1 rows. Each stub refuses and logs; it never throws.
- * T61 replaces collide's stub with a real implementation + flip `release`.
+ * for the remaining V1.1 rows. No v1.1 rows remain (T61 promoted collide —
+ * every §S row is now v1), so this map is empty.
  */
-export const RESERVED_RENDERERS: ReservedRenderers = {
-  collide: () => {
-    console.warn("[skills-effects] reserved renderer stub: collide (v1.1) — fail-closed refuse");
-  },
-} satisfies ReservedRenderers;
+export const RESERVED_RENDERERS: ReservedRenderers = {} satisfies ReservedRenderers;

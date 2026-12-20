@@ -33,6 +33,7 @@ import {
   removeInvertFromHighway,
   removeFadeFromHighway,
   removeSpeedFromHighway,
+  removeCollideFromHighway,
   type RendererCtx,
 } from "./index.js";
 
@@ -77,6 +78,7 @@ const REMOVERS: Partial<Record<SkillId, (hl: Container) => void>> = {
   invert: removeInvertFromHighway,
   fade: removeFadeFromHighway,
   speed: removeSpeedFromHighway,
+  collide: removeCollideFromHighway,
   // shield/cleanse: renderEffect "none" — the apply side never touched the layer.
 };
 

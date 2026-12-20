@@ -11,12 +11,12 @@ import { SKILLS, V1_SKILL_IDS, ALL_SKILL_IDS, C10_FROZEN, type SkillId } from ".
 import { ENERGY } from "./constants.js";
 
 describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
-  // 1. Exactly 12 registry rows; 11 v1, 1 v1.1 (T60: score + wide promoted)
-  it("registry has 12 rows (11 v1 + 1 v1.1)", () => {
+  // 1. Exactly 12 registry rows; all 12 v1 (T61: collide promoted — no v1.1 rows remain)
+  it("registry has 12 rows (12 v1 + 0 v1.1)", () => {
     expect(ALL_SKILL_IDS).toHaveLength(12);
-    expect(V1_SKILL_IDS).toHaveLength(11);
+    expect(V1_SKILL_IDS).toHaveLength(12);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(1);
+    expect(v11).toHaveLength(0);
   });
 
   // 2. V1 skill field values match §S table exactly
@@ -63,8 +63,8 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
     });
   });
 
-  // 3. T60: score + wide promoted to v1 with exact field values (collide stays v1.1)
-  it("T60: score + wide are release='v1' with exact field values; collide v1.1", () => {
+  // 3. T60/T61: score + wide + collide promoted to v1 with exact field values
+  it("T60/T61: score + wide + collide are release='v1' with exact field values", () => {
     expect(SKILLS.score).toMatchObject({
       release: "v1",
       type: "buff",
@@ -84,7 +84,7 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
       icon: "maximize",
     });
     expect(SKILLS.collide).toMatchObject({
-      release: "v1.1",
+      release: "v1",
       type: "attack",
       target: "opp",
       durationMs: 3500,
@@ -205,17 +205,19 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
     const collide = SKILLS.collide.gameplayEffect;
     if (collide.kind === "collide") {
       expect(collide.magnPct).toBe(C10_FROZEN.collide.magnPct);
-      expect(collide.popup).toBe(true);
+      // T61 operator ruling: in-page displacement — NO real browser popups.
+      expect(collide.popup).toBe(false);
     }
   });
 
-  // 8. The collide kind carries magnPct (the W6 {kind:'collide'; popup:true} contract)
-  it("collide gameplayEffect carries magnPct + popup", () => {
+  // 8. The collide kind carries magnPct (T61: popup=false — the W6 popup contract
+  // was superseded by the operator's in-page-fallback ruling)
+  it("collide gameplayEffect carries magnPct (popup=false per the T61 in-page ruling)", () => {
     const collide = SKILLS.collide.gameplayEffect;
     expect(collide.kind).toBe("collide");
     if (collide.kind === "collide") {
       expect(collide.magnPct).toBe(20);
-      expect(collide.popup).toBe(true);
+      expect(collide.popup).toBe(false);
     }
   });
 

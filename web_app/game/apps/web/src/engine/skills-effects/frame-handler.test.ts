@@ -186,6 +186,29 @@ describe("T58.5 fx frame handler", () => {
     expect(layer.filterArea).toMatchObject({ x: 0, width: 800, height: 600 });
   });
 
+  it("opponent fx_start invokes the collide arm with pane rect (T61)", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "collide", playerId: OPP_ID });
+    const layer = hl as unknown as {
+      _shakePositions?: ReadonlyArray<{ x: number; y: number }>;
+      filterArea?: { x: number; y: number; width: number; height: number };
+    };
+    // collide's 2-point center-merge pair at 20 % of the 240 px pane → ±24 px
+    expect(layer._shakePositions).toEqual([{ x: 24, y: 0 }, { x: -24, y: 0 }]);
+    expect(layer.filterArea).toMatchObject({ x: OWN_X, y: 0, width: OWN_W, height: 600 });
+  });
+
+  it("collide fx_end removes state and restores full-canvas pass (T61)", () => {
+    const hl = new Container();
+    const fx = createFxFrameHandler(makeSurface(hl));
+    fx.start({ type: "fx_start", loadoutSlot: "p2", seq: 1, skillId: "collide", playerId: OPP_ID });
+    fx.end({ type: "fx_end", loadoutSlot: "p2", seq: 1 });
+    const layer = hl as unknown as { _shakePositions?: unknown; filterArea?: unknown };
+    expect(layer._shakePositions).toBeUndefined();
+    expect(layer.filterArea).toMatchObject({ x: 0, width: 800, height: 600 });
+  });
+
   it("self-buff (shield) cast applies no filter state; its fx_end matches", () => {
     const hl = new Container();
     const fx = createFxFrameHandler(makeSurface(hl));

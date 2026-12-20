@@ -94,12 +94,13 @@ describe("T27 bot simulation — §19 balance gates", () => {
     expect(report.gates.energyNotAt100For10s).toBe(true);
   });
 
-  it("gate 4: cast share has one column per §S release=v1 id — all eleven V1 skills (T60: N=11)", () => {
+  it("gate 4: cast share has one column per §S release=v1 id — all twelve V1 skills (T61: N=12)", () => {
     // Registry-driven: the share column set is exactly the §S release=v1 ids.
-    // T58 promoted shake/fog/invert to v1; T59 promoted fade/speed to v1; T60 promoted score/wide to v1 — the share set grows 9 → 11.
+    // T58 promoted shake/fog/invert to v1; T59 promoted fade/speed to v1;
+    // T60 promoted score/wide to v1; T61 promoted collide — the share set grows 11 → 12.
     expect(SHARE_IDS).toEqual(V1_SKILL_IDS.filter((id) => SKILLS[id].release === "v1"));
-    expect(SHARE_IDS).toHaveLength(11);
-    expect(report.gates.castShareCompleteAllElevenV1).toBe(true);
+    expect(SHARE_IDS).toHaveLength(12);
+    expect(report.gates.castShareCompleteAllTwelveV1).toBe(true);
   });
 
   it("writes evidence/v4/bots.md (operator-freeze record, gitignored)", () => {
@@ -126,7 +127,7 @@ Fresh implementation under the operator freeze — work uncommitted, this file i
 
 ${archetypeTable()}
 
-## Cast share per §S \`id\` (every release=v1 attack row gets a share column — N=9 ruling, T59: fade + speed)
+## Cast share per §S \`id\` (every release=v1 row gets a share column — N=12 (T61))
 
 Counts are total casts across all matches for that archetype; share % is per-archetype.
 

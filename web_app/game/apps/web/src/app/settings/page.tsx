@@ -1,6 +1,5 @@
-"use client";
-
-import { useState, type ReactNode } from "react";
+//"use client";
+import { useState, useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import {
   DEFAULT_SETTINGS,
@@ -9,7 +8,6 @@ import {
   setSetting,
   validateKeybinds,
   type DefaultSettings,
-  type Keybinds,
 } from "../../settings/settings.js";
 import { normalizeBackgroundRule, type BackgroundRule } from "../../settings/background-rule.js";
 import { RouteShell } from "../../components/route-shell.js";
@@ -32,7 +30,25 @@ export default function SettingsPage() {
     dividers: getSetting("dividers"),
     keyIndicators: getSetting("keyIndicators"),
     approachTime: getSetting("approachTime"),
+    reduceMotion: getSetting("reduceMotion"),
   });
+
+  // W5 T17 / T36/UI1 — wire OS prefers-reduced-motion + in-game toggle
+  // to the reduceMotion setting. The system preference is read once on mount
+  // and whenever the media query changes; the in-game toggle overrides it.
+  useEffect(() => {
+    if (typeof window === "undefined" || window.matchMedia === undefined) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const setFromSystem = (e: MediaQueryListEvent): void => setSettings((cur) => ({
+      ...cur,
+      reduceMotion: e.matches ? true : cur.reduceMotion, // system wins unless toggle is explicitly off
+    }));
+    // Initial read
+    setFromSystem(mq);
+    // Listen for changes
+    mq.addEventListener("change", setFromSystem);
+    return () => mq.removeEventListener("change", setFromSystem);
+  }, []);
   const [settings, setSettings] = useState(readAll);
   const [conflict, setConflict] = useState<string | null>(null);
   const [syncDeferredReason, setSyncDeferredReason] = useState<null | "retry" | "invalid-remote">(null);
@@ -107,65 +123,7 @@ export default function SettingsPage() {
           {volumeRow("sfxVolume", "SFX volume")}
         </section>
 
-<section className={card} style={cardStyle} aria-label="Keybinds">
-          {cardTitle("03", "4K KEYBINDS")}
-          <div className="flex" style={{ gap: "var(--layout-control-gap)" }}>
-            {LANE_LABELS.map((label, i) => (
-              <label key={label} className="flex flex-col items-center gap-2">
-                <input
-                  readOnly
-                  data-testid={`keybind-lane-${i}`}
-                  value={settings.keybinds.lanes[i] === " " ? "SPC" : settings.keybinds.lanes[i]}
-                  onKeyDown={(e) => {
-                    e.preventDefault();
-                    rebind("lanes", i, e.key);
-                  }}
-                  className="db-keycap db-chamfer-sm w-14 border px-2 py-3 text-center text-xl"
-                  style={{
-                    borderColor: "var(--line-bright)",
-                    background: "var(--surface)",
-                    color: "var(--text)",
-                    fontFamily: "var(--font-mono)",
-                    textTransform: "uppercase",
-                  }}
-                />
-                <span className="text-[10px] tracking-[0.14em]" style={{ color: "var(--text-dim)" }}>
-                  {label}
-                </span>
-              </label>
-            ))}
-          </div>
-          {conflict && (
-            <p role="alert" data-testid="keybind-conflict" style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
-              "{conflict}" is already bound — pick a different key.
-            </p>
-          )}
-          <button
-            type="button"
-            data-testid="keybind-reset"
-            onClick={() => {
-              setConflict(null);
-              write("keybinds", DEFAULT_SETTINGS.keybinds);
-            }}
-            className="db-chamfer-sm cursor-pointer border px-4 py-2 text-sm"
-            style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
-          >
-            Reset to defaults
-          </button>
-                  <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
-            <button
-              type="button"
-              data-testid="test-hit-sound"
-              className="db-chamfer-sm cursor-pointer border"
-              style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", padding: "var(--layout-button-padding)" }}
-            >
-              Test Hit Sound
-            </button>
-          </div>
-        
-        </section>
-
-        <section className={card + " md:col-span-2"} style={cardStyle} aria-label="Playfield & Visuals">
+<section className={card + " md:col-span-2"} style={cardStyle} aria-label="Playfield & Visuals">
           {cardTitle("02", "PLAYFIELD & VISUALS")}
           <div className="grid w-full grid-cols-1 md:grid-cols-2" style={{ gap: "var(--layout-inner-grid-gap)" }}>
             <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
@@ -205,6 +163,24 @@ export default function SettingsPage() {
                   className="db-range flex-1"
                 />
                 <span className="tabular-nums" style={{ fontFamily: "var(--font-mono)" }}>{settings.visualOffsetMs} ms</span>
+              </label>
+              <label className="flex items-center text-sm" style={{ gap: "var(--layout-control-gap)" }}>
+                <input
+                  type="checkbox"
+                  data-testid="setting-keyIndicators"
+                  checked={settings.keyIndicators}
+                  onChange={(e) => write("keyIndicators", e.target.checked)}
+                />
+                Key indicators
+              </label>
+              <label className="flex items-center text-sm" style={{ gap: "var(--layout-control-gap)" }}>
+                <input
+                  type="checkbox"
+                  data-testid="setting-reduceMotion"
+                  checked={settings.reduceMotion}
+                  onChange={(e) => write("reduceMotion", e.target.checked)}
+                />
+                Reduce Motion
               </label>
               <p className="text-xs" style={{ color: "var(--text-dim)" }}>
                 Shifts the playfield only — it never changes when a note is judged. Positive = notes
@@ -259,9 +235,6 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
-        
-
-        
 
         <section className={card + " md:col-span-2"} style={cardStyle} aria-label="Ambient field & Cloud sync">
           {cardTitle("04", "AMBIENT FIELD & CLOUD SYNC")}
@@ -339,7 +312,6 @@ export default function SettingsPage() {
           </div>
         </section>
       </div>
-
     </RouteShell>
   );
 }

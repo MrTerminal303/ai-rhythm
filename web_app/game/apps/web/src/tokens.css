@@ -1,0 +1,67 @@
+/* T36 — Shared DOM design system tokens.
+   Single source of color/spacing/duration values that resolve from CSS variables.
+   Imported from globals.css via @layer or kept in sync with the :root block.
+*/
+
+/* Color tokens — these MUST match the :root block in globals.css */
+--color-bg: var(--bg);
+--color-surface: var(--surface);
+--color-surface-alt: var(--surface-alt);
+--color-you: var(--you);
+--color-opp: var(--opp);
+--color-warn: var(--warn);
+--color-energy: var(--energy);
+/* Judge colors — inherited from :root in globals.css */
+--color-judge-perfect: var(--judge-perfect);
+--color-judge-great: var(--judge-great);
+--color-judge-good: var(--judge-good);
+--color-judge-miss: var(--judge-miss);
+
+/* Spacing tokens — must match the :root spacing block in globals.css */
+--space-1: 4px;
+--space-2: 8px;
+--space-3: 12px;
+--space-4: 16px;
+--space-5: 20px;
+--space-6: 24px;
+--space-7: 28px;
+--space-8: 32px;
+--space-10: 40px;
+--space-12: 48px;
+
+/* Layout tokens — must match the :root layout block in globals.css */
+--layout-page-padding: var(--space-10) var(--space-6);
+--layout-page-gap: var(--space-5);
+--layout-header-gap: var(--space-4);
+--layout-shell-padding: var(--space-5) var(--space-7);
+--layout-shell-gap: var(--space-4);
+--layout-grid-gap: var(--space-6);
+--layout-card-padding: var(--space-6);
+--layout-card-gap: var(--space-3);
+--layout-inner-grid-gap: var(--space-4);
+--layout-section-gap: var(--space-4);
+--layout-control-gap: var(--space-3);
+--layout-input-padding: var(--space-3) var(--space-4);
+--layout-button-padding: var(--space-3) var(--space-6);
+
+/* Duration/animation tokens */
+--anim-fast: 150ms;
+--anim-normal: 200ms;
+--anim-slow: 300ms;
+--anim-pulse: 500ms;
+--anim-rail: 1400ms;
+--anim-radar-sweep: 2s;
+--anim-shockwave: 1.6s;
+
+/* Focus ring tokens */
+--focus-ring-color: var(--you);
+--focus-ring-width: 2px;
+--focus-ring-offset: 2px;
+
+/* Font tokens */
+--font-display: "Space Grotesk";
+--font-mono: "IBM Plex Mono";
+--font-size-xs: var(--text-xs);
+--font-size-sm: 0.875rem;
+--font-size-md: 1rem;
+--font-size-lg: 1.25rem;

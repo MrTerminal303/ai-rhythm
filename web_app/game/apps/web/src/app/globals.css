@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* T36 — shared DOM design system tokens. Imported here so every page
+   automatically gets the full token set from the :root block below. */
+@import "./tokens.css";
 
 /* Item 1 — expose the design tokens as Tailwind v4 utilities (the `bg-surface`,
    `text-you`, … classes in components). `inline` keeps var() references

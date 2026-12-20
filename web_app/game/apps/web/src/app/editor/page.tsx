@@ -1,0 +1,271 @@
+"use client";
+
+// T32 — /editor route: waveform + timeline.
+// Refresh-resilient: reconstructs audio from the persisted record on every mount.
+// Peak aggregation runs in a dedicated Web Worker (no main-thread jank >50 ms).
+
+import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import {
+  loadVerifiedChart,
+  loadVerifiedAudio,
+  type ChartRecord,
+} from "../../library/db.js";
+import { RouteShell } from "../../components/route-shell.js";
+import { PanelFrame } from "../../components/PanelFrame.js";
+import { SectionLabel } from "../../components/SectionLabel.js";
+import { CutButton } from "../../components/CutButton.js";
+
+const WAVEFORM_PIXELS = 10;
+const WAVEFORM_HEIGHT = 64;
+
+function EditorPageInner() {
+  const searchParams = useSearchParams();
+  const chartId = searchParams.get("chart");
+
+  const [chart, setChart] = useState<ChartRecord | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [peaks, setPeaks] = useState<Float32Array | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [volume, setVolume] = useState(1.0);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const bufferRef = useRef<AudioBuffer | null>(null);
+  const startedAtRef = useRef<number>(0);
+  const pausedAtRef = useRef<number>(0);
+  const workerRef = useRef<Worker | null>(null);
+
+  // Load chart + audio from the persisted record on mount (refresh-resilient).
+  useEffect(() => {
+    if (!chartId) {
+      setError("No chart id provided (?chart=<id> is required)");
+      return;
+    }
+
+    let disposed = false;
+
+    const load = async () => {
+      try {
+        const chartRes = await loadVerifiedChart(chartId);
+        if (!chartRes.ok) {
+          if (!disposed) setError("Chart not found or damaged");
+          return;
+        }
+        if (disposed) return;
+        setChart(chartRes.chart);
+
+        const audioRes = await loadVerifiedAudio(chartId);
+        if (!audioRes.ok) {
+          if (!disposed) setError("Audio not found or damaged");
+          return;
+        }
+        if (disposed) return;
+
+        // Decode audio on the main thread (pre-existing W7 path).
+        const ctx = new AudioContext();
+        const buffer = await ctx.decodeAudioData(audioRes.bytes);
+        if (disposed) {
+          void ctx.close();
+          return;
+        }
+        audioCtxRef.current = ctx;
+        bufferRef.current = buffer;
+
+        // Compute peaks via Worker with owned copies (never detach the
+        // AudioBuffer's channel data — the original stays attached).
+        const pixels = WAVEFORM_PIXELS;
+        const ownedCopies = Array.from({ length: buffer.numberOfChannels }, () => {
+          const data = buffer.getChannelData(0);
+          const copy = new Float32Array(data.length);
+          copy.set(data);
+          return copy;
+        });
+
+        const worker = new Worker(new URL("./peak.worker.ts", import.meta.url), {
+          type: "module",
+        });
+        workerRef.current = worker;
+        worker.onmessage = (e: MessageEvent<{ type: string; peaks?: Float32Array }>) => {
+          if (e.data.type === "peaks" && e.data.peaks && !disposed) {
+            setPeaks(e.data.peaks);
+            worker.terminate();
+          }
+        };
+        const transferables: Transferable[] = ownedCopies.map((c) => c.buffer);
+        worker.postMessage(
+          { type: "peaks", channels: transferables, sampleRate: buffer.sampleRate, pixels },
+          transferables,
+        );
+      } catch (err) {
+        if (!disposed) setError(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    void load();
+
+    return () => {
+      disposed = true;
+      workerRef.current?.terminate();
+      void audioCtxRef.current?.close();
+    };
+  }, [chartId]);
+
+  const doPlay = (): void => {
+    if (playing || !bufferRef.current || !audioCtxRef.current) return;
+    const ctx = audioCtxRef.current;
+    void ctx.resume();
+    const src = ctx.createBufferSource();
+    src.buffer = bufferRef.current;
+    src.connect(ctx.destination);
+    src.start(0, pausedAtRef.current / 1000);
+    sourceRef.current = src;
+    startedAtRef.current = ctx.currentTime;
+    setPlaying(true);
+  };
+
+  const doPause = (): void => {
+    if (!playing || !sourceRef.current || !audioCtxRef.current) return;
+    const elapsedMs =
+      (audioCtxRef.current.currentTime - startedAtRef.current) * 1000 + pausedAtRef.current;
+    sourceRef.current.stop();
+    sourceRef.current = null;
+    pausedAtRef.current = elapsedMs;
+    setPlaying(false);
+  };
+
+  const doStop = (): void => {
+    doPause();
+    pausedAtRef.current = 0;
+  };
+
+  const currentMs = (): number => {
+    if (!audioCtxRef.current) return 0;
+    const elapsed = (audioCtxRef.current.currentTime - startedAtRef.current) * 1000;
+    return Math.min(pausedAtRef.current + elapsed, bufferRef.current?.duration * 1000 ?? 0);
+  };
+
+  const durationMs = bufferRef.current ? bufferRef.current.duration * 1000 : chart?.durationMs ?? 0;
+
+  const handleSeek = (ms: number): void => {
+    pausedAtRef.current = ms;
+    if (playing && sourceRef.current && audioCtxRef.current) {
+      sourceRef.current.stop();
+      const src = audioCtxRef.current.createBufferSource();
+      if (bufferRef.current) src.buffer = bufferRef.current;
+      src.connect(audioCtxRef.current.destination);
+      src.start(0, ms / 1000);
+      sourceRef.current = src;
+      startedAtRef.current = audioCtxRef.current.currentTime;
+    }
+  };
+
+  // Draw peaks to canvas on state change
+  useEffect(() => {
+    if (!peaks) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const max = Math.max(...Array.from(peaks), 0.001);
+    const barW = canvas.width / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+      const h = (peaks[i] / max) * canvas.height;
+      ctx.fillStyle = "var(--you)";
+      ctx.fillRect(i * barW, (canvas.height - h) / 2, barW - 1, h);
+    }
+  }, [peaks]);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  if (error) {
+    return (
+      <RouteShell title="Beatmap Editor" backHref="/library">
+        <div role="alert" data-testid="editor-error" style={{ color: "var(--warn)" }}>
+          {error}
+        </div>
+      </RouteShell>
+    );
+  }
+
+  return (
+    <RouteShell title="Beatmap Editor" backHref="/library">
+      <PanelFrame aria-label="Beatmap Editor">
+        <SectionLabel data-testid="editor-waveform-label">Waveform</SectionLabel>
+        <canvas
+          ref={canvasRef}
+          data-testid="editor-waveform"
+          width={WAVEFORM_PIXELS}
+          height={WAVEFORM_HEIGHT}
+          style={{ height: WAVEFORM_HEIGHT, width: "100%", background: "var(--surface-alt)" }}
+          aria-label="Waveform"
+        />
+
+        <SectionLabel data-testid="editor-timeline-label">Timeline</SectionLabel>
+        <div data-testid="editor-timeline" style={{ width: "100%" }}>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, durationMs)}
+            value={playing ? currentMs() : pausedAtRef.current}
+            onChange={(e) => handleSeek(Number(e.target.value))}
+            style={{ width: "100%" }}
+            aria-label="Timeline seek"
+          />
+        </div>
+
+        <div data-testid="editor-controls" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <CutButton data-testid="editor-play" onClick={playing ? doPause : doPlay} variant="primary">
+            {playing ? "Pause" : "Play"}
+          </CutButton>
+          <CutButton data-testid="editor-stop" onClick={doStop} variant="secondary">
+            Stop
+          </CutButton>
+          <CutButton
+            data-testid="editor-volume"
+            variant="secondary"
+            onClick={() => setVolume((v) => (v === 1.0 ? 0.5 : 1.0))}
+          >
+            Vol {Math.round(volume * 100)}%
+          </CutButton>
+        </div>
+
+        <p data-testid="editor-chart-title" style={{ color: "var(--text)" }}>
+          {chart?.title ?? "…"}
+        </p>
+
+        {chartId && (
+          <Link
+            href={`/play?libraryChartId=${chartId}`}
+            className="db-chamfer-sm border text-sm"
+            style={{
+              padding: "var(--layout-button-padding)",
+              borderColor: "var(--line-bright)",
+              background: "var(--surface)",
+              color: "var(--you)",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            Play in Game
+          </Link>
+        )}
+      </PanelFrame>
+    </RouteShell>
+  );
+}
+
+export default function EditorPage() {
+  return (
+    <Suspense
+      fallback={
+        <RouteShell title="Beatmap Editor" backHref="/library">
+          <p>Loading…</p>
+        </RouteShell>
+      }
+    >
+      <EditorPageInner />
+    </Suspense>
+  );
+}

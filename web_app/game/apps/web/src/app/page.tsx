@@ -48,7 +48,7 @@ export default function LandingPage() {
         onPlaySolo: (poolId) => router.push(`/play?song=${poolId}`),
         onDuel: () => router.push("/room"),
         // Task 5 (Important): the parked no-ops now point at the real routes.
-        onEditor: () => router.push("/import"),
+        onEditor: () => router.push("/editor"),
         onLibrary: () => router.push("/library"),
         onSelect: () => router.push("/library"),
         openRecords: () => router.push("/library"),

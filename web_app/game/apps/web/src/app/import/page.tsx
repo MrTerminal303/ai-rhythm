@@ -864,6 +864,19 @@ export default function ImportPage() {
                 >
                   Library
                 </Link>
+                <Link
+                  href={`/editor?chart=${done.chartId}`}
+                  className="db-chamfer-sm border text-base"
+                  style={{
+                    padding: "var(--layout-button-padding)",
+                    borderColor: "var(--line-bright)",
+                    background: "var(--surface)",
+                    color: "var(--you)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  Editor
+                </Link>
               </div>
             </div>
           )}

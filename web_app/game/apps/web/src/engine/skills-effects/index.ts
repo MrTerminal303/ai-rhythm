@@ -17,7 +17,10 @@
  */
 import { applyFlipToHighway, removeFlipFromHighway, mirrorLaneLane } from "./flip.js";
 import { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./blur.js";
-import { applyShakeToHighway, removeShakeFromHighway } from "./shake.js";
+import {
+  applyShakeToHighway,
+  removeShakeFromHighway,
+} from "./shake.js";
 import { applyFogToHighway, removeFogFromHighway } from "./fog.js";
 import { applyInvertToHighway, removeInvertFromHighway } from "./invert.js";
 import {
@@ -150,11 +153,12 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
   shake: ((ctx: unknown) => {
     const c = ctx as RendererCtx | undefined;
     if (!c) return;
-    // shake.ts: applyShakeToHighway(ctx.highwayLayer, seed, paneRect, staticMode)
-    // The seed and paneRect are carried on the RendererCtx at call time.
+    // shake.ts: applyShakeToHighway(ctx.highwayLayer, seed, paneRect, staticMode, fxStartSongMs)
+    // The seed, paneRect, and fxStartSongMs are carried on the RendererCtx at call time.
     const { highwayLayer, paneRect, seed } = c;
     const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
-    applyShakeToHighway(highwayLayer, seed ?? 0, paneRect, staticMode);
+    const fxStartSongMs = (c as unknown as { fxStartSongMs?: number }).fxStartSongMs;
+    applyShakeToHighway(highwayLayer, seed ?? 0, paneRect, staticMode, undefined, fxStartSongMs);
   }) as unknown as (ctx?: unknown) => void,
   fog: ((ctx: unknown) => {
     const c = ctx as RendererCtx | undefined;
@@ -201,7 +205,8 @@ export const IMPLEMENTED_RENDERERS: ImplementedRenderers = {
     if (!c) return;
     const { highwayLayer, paneRect, seed } = c;
     const staticMode = (c as unknown as { staticMode?: boolean }).staticMode ?? false;
-    applyCollideToHighway(highwayLayer, seed ?? 0, paneRect?.width ?? 0, paneRect, staticMode);
+    const fxStartSongMs = (c as unknown as { fxStartSongMs?: number }).fxStartSongMs;
+    applyCollideToHighway(highwayLayer, seed ?? 0, paneRect?.width ?? 0, paneRect, staticMode, fxStartSongMs);
   }) as unknown as (ctx?: unknown) => void,
   /** T60 self buffs — HUD state only, no highwayLayer filter. No-op bodies certify
    * the promotion gate; the caster's own HUD indicator and the mirror-pane

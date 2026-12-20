@@ -76,6 +76,8 @@ export function applyShakeToHighway(
   /** T61: collide rides this shared displacement path with its OWN frozen
    *  offset pair — when given, they replace shake's seeded list entirely. */
   offsets?: ReadonlyArray<{ x: number; y: number }>,
+  /** Song timestamp for time-based position cycling (optional, defaults to chartTimeMs in renderer). */
+  fxStartSongMs?: number,
 ): void {
   const count = staticMode ? 3 : SHAKE_OFFSETS.length;
   const positions = offsets ?? shakePositions(seed, count);
@@ -83,6 +85,9 @@ export function applyShakeToHighway(
   // read them during the effect lifecycle.
   (highwayLayer as unknown as { _shakePositions?: typeof positions })._shakePositions = positions;
   (highwayLayer as unknown as { _shakeStaticMode?: boolean })._shakeStaticMode = staticMode;
+  if (fxStartSongMs !== undefined) {
+    (highwayLayer as unknown as { _shakeStartSongMs?: number })._shakeStartSongMs = fxStartSongMs;
+  }
   if (paneRect !== undefined) {
     (highwayLayer as unknown as { filterArea?: unknown }).filterArea = paneRect;
   }
@@ -92,6 +97,68 @@ export function applyShakeToHighway(
 export function removeShakeFromHighway(highwayLayer: Container): void {
   (highwayLayer as unknown as { _shakePositions?: unknown })._shakePositions = undefined;
   (highwayLayer as unknown as { _shakeStaticMode?: boolean })._shakeStaticMode = undefined;
+  (highwayLayer as unknown as { _shakeStartSongMs?: unknown })._shakeStartSongMs = undefined;
+}
+
+/** Get the current shake/displace state from a highway layer. */
+export function getShakeState(
+  highwayLayer: Container,
+  songTimeMs: number,
+): { offsetX: number; offsetY: number } | undefined {
+  const positions = (highwayLayer as unknown as { _shakePositions?: ReadonlyArray<{ x: number; y: number }> })._shakePositions;
+  const staticMode = (highwayLayer as unknown as { _shakeStaticMode?: boolean })._shakeStaticMode ?? false;
+  const fxStartSongMs = (highwayLayer as unknown as { _shakeStartSongMs?: number })._shakeStartSongMs;
+
+  if (!positions || positions.length === 0) return undefined;
+
+  // Compute the position index based on elapsed time
+  const startMs = fxStartSongMs ?? songTimeMs;
+  const elapsed = songTimeMs - startMs;
+
+  // Static mode: step at 500ms intervals (≤2 Hz), use at most 3 positions
+  // Full mode: cycle continuously through all positions
+  let idx: number;
+  if (staticMode) {
+    // 500ms steps, floor to nearest interval
+    const stepIdx = Math.floor(elapsed / 500);
+    idx = stepIdx % positions.length;
+  } else {
+    // Full mode: cycle through all positions continuously
+    // For 9 positions over the effect duration, we need to determine the rate
+    // Using a simple modulo based on elapsed time (could be refined based on seed order)
+    // For now, use a simple cycling approach based on total displacement count
+    idx = Math.floor(elapsed / 500) % positions.length;
+  }
+
+  const pos = positions[idx % positions.length]!;
+  return { offsetX: pos.x, offsetY: pos.y };
+}
+
+/**
+ * Get the collide displacement offset for a note in a specific lane.
+ * For collide, notes on the left side of the pane use +offset (move right toward center),
+ * and notes on the right side use -offset (move left toward center).
+ */
+export function getCollideOffsetForLane(
+  lane: number,
+  paneX: number,
+  paneW: number,
+  positions: ReadonlyArray<{ x: number; y: number }>,
+): { offsetX: number; offsetY: number } {
+  // The pane center is at paneX + paneW/2
+  // Lane centers are at paneX + (lane + 0.5) * (paneW / 4)
+  const laneCenter = paneX + (lane + 0.5) * (paneW / 4);
+  const paneCenter = paneX + paneW / 2;
+
+  // If lane center is left of pane center, use +offset (move right toward center)
+  // If lane center is right of pane center, use -offset (move left toward center)
+  const isLeftHalf = laneCenter < paneCenter;
+
+  // For collide with 2 positions: [+10%, -10%]
+  // Left half uses position 0 (+offset), right half uses position 1 (-offset)
+  const idx = isLeftHalf ? 0 : 1;
+  const pos = positions[idx % positions.length]!;
+  return { offsetX: pos.x, offsetY: pos.y };
 }
 
 /**

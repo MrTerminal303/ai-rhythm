@@ -86,6 +86,8 @@ import {
   getSpeedState,
   computeFadeAlpha,
   computeEffectiveScrollPxPerMs,
+  getShakeState,
+  getCollideOffsetForLane,
 } from "./skills-effects/index.js";
 
 const HIT_LINE_FRAC = 0.82;
@@ -1134,6 +1136,12 @@ export class PixiRenderer implements Renderer {
 
     let fadeState: { fxStartSongMs: number; staticMode: boolean } | undefined;
     let speedState: { fxStartSongMs: number; staticMode: boolean } | undefined;
+    // T61: shake/collide displacement state - stores positions array for lane-based selection
+    let displaceState: {
+      positions: ReadonlyArray<{ x: number; y: number }>;
+      staticMode: boolean;
+      startSongMs: number;
+    } | undefined;
     let effectiveScrollPxPerMs = this.scrollPxPerMs;
     if (isTargetPane) {
       fadeState = getFadeState(this.highwayLayer);
@@ -1146,9 +1154,18 @@ export class PixiRenderer implements Renderer {
 
       // Recompute voff for the target pane using effective scroll speed
       voff = effectiveVoff;
+
+      // T61: read shake/collide displacement state for the target pane
+      // Need positions array for lane-based selection in center-merge effect
+      const positions = (this.highwayLayer as unknown as { _shakePositions?: ReadonlyArray<{ x: number; y: number }> })._shakePositions;
+      const staticMode = (this.highwayLayer as unknown as { _shakeStaticMode?: boolean })._shakeStaticMode ?? false;
+      const startSongMs = (this.highwayLayer as unknown as { _shakeStartSongMs?: number })._shakeStartSongMs ?? chartTimeMs;
+      if (positions && positions.length > 0) {
+        displaceState = { positions, staticMode, startSongMs };
+      }
     }
 
-    // DUELBEAT: beat grid lines — horizontal lines at each pulse (measure = 1.0, beat = 0.5)
+    // DUELBEAT: beat grid lines — horizontal lines at each pulse (measure: 1.0, beat: 0.5)
     const beatGfx = new Graphics();
     for (const p of this.beatPulses) {
       const y = noteY(p.t, chartTimeMs, this.hitLineY, effectiveScrollPxPerMs, this.downscroll, voff);
@@ -1232,8 +1249,32 @@ export class PixiRenderer implements Renderer {
       const isInner = lane === 1 || lane === 2;
       const noteColor = isOpp ? accent : (isInner ? innerColor : outerColor);
       const rimColor = accent;
-      const nx = paneX + lane * laneW + 4;
+      // T61: compute note base x position, then apply displacement offset for shake/collide
+      const nxBase = paneX + lane * laneW + 4;
       const nw = laneW - 8; // capsule width (DUELBEAT: 22px inset on 144px lane)
+      // T61: compute displacement offset for shake/collide effects
+      // - For collide (2 positions): left half notes use +offset, right half use -offset (center-merge)
+      // - For shake (9 positions): cycle through positions based on elapsed time
+      let displaceOffsetX = 0;
+      if (displaceState) {
+        const { positions, staticMode, startSongMs } = displaceState;
+        const elapsed = chartTimeMs - startSongMs;
+        if (positions.length === 2) {
+          // Collide: center-merge effect
+          // Notes on left half (lane 0,1) move right (+offset), notes on right half (lane 2,3) move left (-offset)
+          const isLeftHalf = lane <= 1;
+          const pos = isLeftHalf ? positions[0]! : positions[1]!;
+          displaceOffsetX = pos.x;
+        } else {
+          // Shake: cycle through positions
+          // Static mode: step at 500ms intervals; Full mode: continuous cycling
+          const stepIdx = Math.floor(elapsed / 500);
+          const idx = stepIdx % positions.length;
+          const pos = positions[idx]!;
+          displaceOffsetX = pos.x;
+        }
+      }
+      const nx = nxBase + displaceOffsetX;
       // T59: compute fade alpha for this note (per-note, not per-pane)
       const fadeAlpha = fadeState ? computeFadeAlpha(note.t, chartTimeMs, fadeState.fxStartSongMs, fadeState.staticMode) : 1.0;
       const g = new Graphics();

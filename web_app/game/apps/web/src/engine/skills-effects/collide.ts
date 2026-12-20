@@ -76,10 +76,11 @@ export function applyCollideToHighway(
   paneWidth: number,
   paneRect?: { x: number; y: number; width: number; height: number },
   staticMode: boolean = false,
+  fxStartSongMs?: number,
 ): void {
   void seed; // collide's merge pair is seed-independent (see docblock)
   const offsets = collideOffsets(paneWidth, staticMode);
-  applyShakeToHighway(highwayLayer, seed, paneRect, staticMode, offsets);
+  applyShakeToHighway(highwayLayer, seed, paneRect, staticMode, offsets, fxStartSongMs);
 }
 
 /** Remove the collide effect state from highwayLayer (shared path cleanup). */

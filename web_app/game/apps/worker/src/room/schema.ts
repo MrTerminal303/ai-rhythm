@@ -107,6 +107,9 @@ const W5_PLAYERS_DDL = `CREATE TABLE IF NOT EXISTS players (
   last_cast_seq       INTEGER NOT NULL DEFAULT 0,
   immunity_end_ms     INTEGER NOT NULL DEFAULT 0,
   has_shield          INTEGER NOT NULL DEFAULT 0 CHECK (has_shield IN (0,1)),
+  -- T60 round-payload self-buff intervals (JSON); the DO's judge path + the
+  -- compareRound/replay consumer both read this column.
+  buff_intervals      TEXT NULL,
   UNIQUE (slot),
   CHECK (slot IN (1, 2))
 ) STRICT`;
@@ -618,6 +621,9 @@ export function migrateW4ToW5(
       "has_shield",
       "has_shield INTEGER NOT NULL DEFAULT 0 CHECK (has_shield IN (0,1))",
     );
+    // T60 — the round-payload self-buff intervals (JSON column); the judge
+    // path + the compareRound/replay consumer both read it.
+    addCol("buff_intervals", "buff_intervals TEXT NULL");
 
     // Step 6: create the W5-only tables + stamp the version.
     for (const stmt of W5_FRESH_ADDITIONS) sql.exec(stmt);

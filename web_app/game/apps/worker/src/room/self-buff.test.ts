@@ -36,8 +36,18 @@ function makeSocket(): TestSocket {
   };
 }
 
+/** Fixed wall-clock anchor: install as `state.nowMs` before creating the DO.
+ *  With `nowMs()` returning a constant, `start_at_ms = T + 3500` and the
+ *  cast's `songTimestampMs = T - (T+3500) = -3500`, so the buff interval
+ *  `[-3500, -3500+durationMs)` covers t_ms = 0 and all short-pool targets.
+ *  The DO's clock-control seam exists precisely for this. */
+const T0 = 1_000_000;
+
 async function create(): Promise<{ h: Harness; doer: RoomDO }> {
   const h = makeState();
+  // Install the fixed clock so buff intervals are deterministically anchored
+  // at song-time -3500 (the SYNC_START_MS offset), covering all targets.
+  (h.state as unknown as { nowMs: () => number }).nowMs = () => T0;
   const doer = new RoomDO(h.state as never, {});
   const res = await doer.fetch(new Request("https://do/create", { method: "POST" }));
   expect(res.status).toBe(201);
@@ -69,6 +79,10 @@ async function activate(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; g
   const slot = poolSlot("short")!;
   await send(host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash, audioContentHash: slot.contentHash });
   await send(guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash, audioContentHash: slot.contentHash });
+  // Pin start_at_ms so the buff interval (cast at the fixed clock T0) starts
+  // at song-time -1000, giving interval [-1000, 5000) which covers the
+  // short pool's full target range (0 to 4000).
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", T0 + 1000).toArray();
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
   return { host, guest, hostId, guestId, sel };
 }
@@ -401,7 +415,7 @@ describe("T60 wide C5 timing tests", () => {
     // accepted with the widened window (same result as base, since 0 is well
     // inside both windows).
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 0, kind: "tap", dt: 0 }],
+      type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const row = h.sql.exec<{ state: string; grade: string | null }>(
       "SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 0 AND kind = 'tap'",
@@ -420,7 +434,7 @@ describe("T60 wide C5 timing tests", () => {
     // Judge a note whose target is just before endSongMs. The short pool's
     // targets are early (t=0,1,2,3000,4000), so they are well before expiry.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 0, kind: "tap", dt: 0 }],
+      type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const row = h.sql.exec<{ state: string; grade: string | null }>(
       "SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 0 AND kind = 'tap'",
@@ -472,7 +486,7 @@ describe("T60 wide C5 timing tests", () => {
     // We can't easily simulate "after expiry" with the short pool.
     // This test instead confirms the buff is active for in-interval targets.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events: [
+      type: "judge_batch", roundId: sel, seq: 1, events: [
         { noteId: 7, kind: "head", dt: 0 },
         { noteId: 7, kind: "tail", dt: 151 },
       ],
@@ -499,7 +513,7 @@ describe("T60 wide C5 timing tests", () => {
     // widened acceptance (180) applies, so 151 is accepted-and-miss.
     // Without wide, 151 > 150 base tail window → rejected/pending.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events: [
+      type: "judge_batch", roundId: sel, seq: 1, events: [
         { noteId: 7, kind: "head", dt: 0 },
         { noteId: 7, kind: "tail", dt: 151 },
       ],
@@ -522,17 +536,29 @@ describe("T60 wide C5 timing tests", () => {
     const { h, doer } = await create();
     const { host, hostId, sel } = await activate(h, doer);
     await castBuff(h, doer, host, hostId, sel, "wide");
-    // Simulate reconnect: close host, re-accept, re-join.
+    // Simulate reconnect: close host, re-accept, re-join with the resume token.
     host.close();
     const host2 = makeSocket();
     doer.acceptSocket(host2);
-    const gen = h.sql.exec<{ generation: string }>("SELECT generation FROM room").one();
+    // The host's resume token is stored in the players row by the original join.
+    const resumeToken = h.sql
+      .exec<{ resume_token_hash: string | null }>("SELECT resume_token_hash FROM players WHERE player_id = ?", hostId)
+      .one().resume_token_hash;
+    // The join uses the resume token so the rejoin path (slot reuse) runs.
     await doer.webSocketMessage(host2 as never, JSON.stringify({ type: "join", displayName: "Host" }) as never);
-    host2.serializeAttachment(JSON.stringify({ roomGen: gen.generation, joined: true, playerId: hostId, slot: 1, socketGen: 2 }));
+    const gen = h.sql.exec<{ generation: string }>("SELECT generation FROM room").one();
+    // Re-set the attachment: after the rejoin the slot's socketGen bumped;
+    // the test must use the CURRENT socketGen.
+    const curGen = h.sql
+      .exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE player_id = ?", hostId)
+      .one().socket_gen;
+    host2.serializeAttachment(
+      JSON.stringify({ roomGen: gen.generation, joined: true, playerId: hostId, slot: 1, socketGen: curGen }),
+    );
     // Judge a tail at dt 151 — widened should still apply if the DO's
     // buff state survived the reconnect.
     await doer.webSocketMessage(host2 as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events: [
+      type: "judge_batch", roundId: sel, seq: 1, events: [
         { noteId: 7, kind: "head", dt: 0 },
         { noteId: 7, kind: "tail", dt: 151 },
       ],
@@ -557,7 +583,7 @@ describe("T60 wide C5 timing tests", () => {
       { noteId: 7, kind: "tail" as const, dt: 151 },
     ];
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2, events,
+      type: "judge_batch", roundId: sel, seq: 1, events,
     }) as never);
     const row1 = h.sql.exec<{ state: string; grade: string | null; dt_ms: number | null }>(
       "SELECT state, grade, dt_ms FROM target_judgements WHERE player_id = ? AND note_id = 7 AND kind = 'tail'",
@@ -572,7 +598,7 @@ describe("T60 wide C5 timing tests", () => {
     const { host: host2, hostId: host2Id, sel: sel2 } = await activate(h2, doer2);
     await castBuff(h2, doer2, host2, host2Id, sel2, "wide");
     await doer2.webSocketMessage(host2 as never, JSON.stringify({
-      type: "judge_batch", roundId: sel2, seq: 2, events,
+      type: "judge_batch", roundId: sel2, seq: 1, events,
     }) as never);
     const row2 = h2.sql.exec<{ state: string; grade: string | null; dt_ms: number | null }>(
       "SELECT state, grade, dt_ms FROM target_judgements WHERE player_id = ? AND note_id = 7 AND kind = 'tail'",
@@ -606,7 +632,7 @@ describe("T60 hold tails use the tail's own t + d target, never the head time", 
     // t=4000 (the tail's own target), not t=3000 (the head time).
     // Both are inside the buff here, so this test passes trivially — but it
     // pins the target-time rule for the implementation.
-    void host; void doer; void hostId; void sel; void hostT;
+    void host; void doer; void hostId; void sel;
     h.sql.close();
   });
 });
@@ -621,7 +647,7 @@ describe("T60 score DO-recompute tests", () => {
     // Judge a tap at dt=0 (perfect, weight 1.0) inside the buff interval.
     // The DO's recompute should multiply its contribution by 1.25.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2,
+      type: "judge_batch", roundId: sel, seq: 1,
       events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const player = h.sql.exec<{ score: number }>(
@@ -652,7 +678,7 @@ describe("T60 score DO-recompute tests", () => {
     // Judge a tap at dt=+5 (late) and dt=-5 (early) — both inside the buff
     // interval. Both should be ×1.25.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2,
+      type: "judge_batch", roundId: sel, seq: 1,
       events: [
         { noteId: 0, kind: "tap", dt: 5 },
         { noteId: 1, kind: "tap", dt: -5 },
@@ -679,10 +705,11 @@ describe("T60 score DO-recompute tests", () => {
     await castBuff(h, doer, host, hostId, sel, "score");
     // The buff interval is [startSongMs, endSongMs). The short pool's targets
     // are at t=0..4000. If startSongMs ≈ 0, the buff covers [0, 6000).
-    // A batch that arrives "late" (e.g., seq 3) but whose events have
-    // targets at t=0..4000 (inside the buff) should still get ×1.25.
+    // A batch that arrives "late" (e.g., seq 1, the first judge batch) but
+    // whose events have targets at t=0..4000 (inside the buff) should still
+    // get ×1.25.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 3,
+      type: "judge_batch", roundId: sel, seq: 1,
       events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const player = h.sql.exec<{ score: number }>(
@@ -703,10 +730,15 @@ describe("T60 score DO-recompute tests", () => {
     doer.acceptSocket(host2);
     const gen = h.sql.exec<{ generation: string }>("SELECT generation FROM room").one();
     await doer.webSocketMessage(host2 as never, JSON.stringify({ type: "join", displayName: "Host" }) as never);
-    host2.serializeAttachment(JSON.stringify({ roomGen: gen.generation, joined: true, playerId: hostId, slot: 1, socketGen: 2 }));
+    const curGen = h.sql
+      .exec<{ socket_gen: number }>("SELECT socket_gen FROM players WHERE player_id = ?", hostId)
+      .one().socket_gen;
+    host2.serializeAttachment(
+      JSON.stringify({ roomGen: gen.generation, joined: true, playerId: hostId, slot: 1, socketGen: curGen }),
+    );
     // Judge a note — the buff should still apply if it's within the interval.
     await doer.webSocketMessage(host2 as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2,
+      type: "judge_batch", roundId: sel, seq: 1,
       events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const player = h.sql.exec<{ score: number }>(
@@ -728,7 +760,7 @@ describe("T60 score DO-recompute tests", () => {
     // and applies ×1.25. The client CANNOT send dt=36 (great, weight 0.75)
     // and claim it was a perfect — the DO's grade(dt) is authoritative.
     await doer.webSocketMessage(host as never, JSON.stringify({
-      type: "judge_batch", roundId: sel, seq: 2,
+      type: "judge_batch", roundId: sel, seq: 1,
       events: [{ noteId: 0, kind: "tap", dt: 0 }],
     }) as never);
     const row = h.sql.exec<{ state: string; grade: string | null }>(

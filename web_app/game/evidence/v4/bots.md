@@ -1,4 +1,4 @@
-# T27 — Bot Simulation (1000 seeded matches) — 2026-12-19
+# T27 — Bot Simulation (1000 seeded matches) — 2026-12-20
 
 Fresh implementation under the operator freeze — work uncommitted, this file is the local evidence record (evidence/v4 is gitignored).
 
@@ -15,19 +15,19 @@ Fresh implementation under the operator freeze — work uncommitted, this file i
 
 | archetype | matches | wins | draws | win rate | casts/min avg | avg score | avg energy end | max time at 100% (ms) | % time at 100% |
 |---|---|---|---|---|---|---|---|---|---|
-| human-like | 667 | 526 | 0 | 78.9% | 2.67 | 904000.18 | 14.41 | 0 | 0.0% |
-| miss-farm | 667 | 0 | 0 | 0.0% | 0.61 | 20978.88 | 18.80 | 0 | 0.0% |
-| skill | 666 | 474 | 0 | 71.2% | 1.89 | 886303.27 | 24.77 | 0 | 0.0% |
+| human-like | 667 | 524 | 0 | 78.6% | 2.66 | 903304.31 | 14.45 | 0 | 0.0% |
+| miss-farm | 667 | 0 | 0 | 0.0% | 0.61 | 21090.25 | 18.68 | 0 | 0.0% |
+| skill | 666 | 476 | 0 | 71.5% | 2.12 | 886838.15 | 20.16 | 0 | 0.0% |
 
 ## Cast share per §S `id` (every release=v1 attack row gets a share column — N=9 ruling, T59: fade + speed)
 
 Counts are total casts across all matches for that archetype; share % is per-archetype.
 
-| archetype | flip | blur | shield | cleanse | shake | fog | invert | fade | speed |
-|---|---|---|---|---|---|---|---|---|---|
-| human-like | 2 (0.0%) | 65 (1.1%) | 0 (0.0%) | 5164 (89.2%) | 419 (7.2%) | 0 (0.0%) | 139 (2.4%) | 0 (0.0%) | 0 (0.0%) |
-| miss-farm | 0 (0.0%) | 569 (42.7%) | 0 (0.0%) | 0 (0.0%) | 514 (38.5%) | 11 (0.8%) | 216 (16.2%) | 19 (1.4%) | 5 (0.4%) |
-| skill | 0 (0.0%) | 667 (16.3%) | 31 (0.8%) | 964 (23.5%) | 777 (18.9%) | 555 (13.5%) | 0 (0.0%) | 555 (13.5%) | 555 (13.5%) |
+| archetype | flip | blur | shield | cleanse | shake | fog | invert | fade | speed | score | wide |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| human-like | 0 (0.0%) | 63 (1.1%) | 0 (0.0%) | 5117 (88.5%) | 444 (7.7%) | 1 (0.0%) | 154 (2.7%) | 0 (0.0%) | 0 (0.0%) | 0 (0.0%) | 0 (0.0%) |
+| miss-farm | 0 (0.0%) | 567 (42.5%) | 0 (0.0%) | 0 (0.0%) | 492 (36.9%) | 21 (1.6%) | 230 (17.2%) | 19 (1.4%) | 5 (0.4%) | 0 (0.0%) | 0 (0.0%) |
+| skill | 301 (6.6%) | 368 (8.0%) | 24 (0.5%) | 2073 (45.2%) | 476 (10.4%) | 305 (6.7%) | 428 (9.3%) | 304 (6.6%) | 305 (6.7%) | 0 (0.0%) | 0 (0.0%) |
 
 ## Sample energy trajectory (first match per archetype, 1 s samples)
 
@@ -47,6 +47,6 @@ human-like wins 334 · miss-farm wins 0 · draws 0 (of the pairing matches)
 |---|---|
 | missFarmWinRateAtMostHumanLike | PASS |
 | headToHeadMissFarmNotAhead | PASS |
-| castCadenceAtLeast1Per30s | FAIL |
+| castCadenceAtLeast1Per30s | PASS |
 | energyNotAt100For10s | PASS |
-| castShareCompleteAllNineV1 | PASS |
+| castShareCompleteAllElevenV1 | PASS |

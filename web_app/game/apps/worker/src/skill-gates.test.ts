@@ -26,14 +26,14 @@ import {
 } from "./skill-handlers.js";
 
 describe("T57 worker release gate (T56 Case B)", () => {
-  it("exactly 9 rows are release='v1'; the other 3 are release='v1.1'", () => {
-    expect(V1_SKILL_IDS).toHaveLength(9);
+  it("exactly 11 rows are release='v1'; the other 1 is release='v1.1' (T60: 9→11)", () => {
+    expect(V1_SKILL_IDS).toHaveLength(11);
     expect(ALL_SKILL_IDS).toHaveLength(12);
     const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(3);
+    expect(v11).toHaveLength(1);
   });
 
-  it("all 7 v1 rows have a real entry in IMPLEMENTED_GAMEPLAY_HANDLERS", () => {
+  it("all 11 v1 rows have a real entry in IMPLEMENTED_GAMEPLAY_HANDLERS", () => {
     for (const id of V1_SKILL_IDS) {
       expect(IMPLEMENTED_GAMEPLAY_HANDLERS[id], `v1 row '${id}' missing implemented handler`).toBeDefined();
     }
@@ -45,7 +45,7 @@ describe("T57 worker release gate (T56 Case B)", () => {
     }
   });
 
-  it("all 3 v1.1 rows appear in RESERVED_GAMEPLAY_HANDLERS", () => {
+  it("all 1 v1.1 rows appear in RESERVED_GAMEPLAY_HANDLERS", () => {
     for (const id of ALL_SKILL_IDS) {
       if (SKILLS[id].release === "v1.1") {
         expect(RESERVED_GAMEPLAY_HANDLERS[id], `v1.1 row '${id}' missing reserved stub`).toBeDefined();

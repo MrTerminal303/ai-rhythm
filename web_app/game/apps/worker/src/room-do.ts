@@ -182,6 +182,12 @@ export class RoomDO extends DurableObject<unknown> {
    *  different time domains (song-ms vs wall-ms) — both are monotone "recent
    *  damage" measures, so the combined window stays a conservative cap. */
   private readonly damageCaps = new Map<string, import("./room/judge.js").DamageCaps>();
+  /** T60 — the player's self-buff intervals, recorded when the handler fires
+   *  (`{ skillId, startSongMs, endSongMs, multiplier }`; `endSongMs =
+   *  startSongMs + durationMs` registry-derived — the round-payload source the
+   *  judge path consumes for wide window scaling + the ×1.25 score recompute).
+   *  Keyed by round+player so a later round of the same room starts clean. */
+  private readonly buffIntervals = new Map<string, Map<string, import("./room/judge.js").BuffIntervals>>();
 
   /** Register one rejected frame (stage 1 or stage 3) and close at the cap. */
   private rejectFrame(socket: FakeSocketLike, code: "bad_batch" | "unknown_type"): void {
@@ -217,6 +223,65 @@ export class RoomDO extends DurableObject<unknown> {
     const startMs = startAtRow.length > 0 ? startAtRow[0]!.start_at_ms : null;
     if (startMs === null || startMs === undefined) return 0;
     return now - startMs;
+  }
+
+  /** T60 — record a self-buff interval on the round payload. The `players`
+   *  table's JSON `buff_intervals` column is the round-payload source of
+   *  truth for replay; the in-memory map mirrors it for the hot judge path.
+   *  Idempotent per (skillId, startSongMs). */
+  private recordBuffInterval(
+    sql: SqlLike,
+    roundId: string,
+    playerId: string,
+    interval: { skillId: string; startSongMs: number; endSongMs: number; multiplier: number },
+  ): void {
+    const row = sql
+      .exec<{ buff_intervals: string | null }>("SELECT buff_intervals FROM players WHERE player_id = ?", playerId)
+      .one();
+    const current: typeof interval[] = row.buff_intervals ? JSON.parse(row.buff_intervals) : [];
+    if (!current.some((i) => i.skillId === interval.skillId && i.startSongMs === interval.startSongMs)) {
+      current.push(interval);
+      sql.exec("UPDATE players SET buff_intervals = ? WHERE player_id = ?", JSON.stringify(current), playerId);
+    }
+    // Mirror the interval into the in-memory map for the judge path.
+    const byRound =
+      this.buffIntervals.get(roundId) ?? new Map<string, import("./room/judge.js").BuffIntervals>();
+    const forPlayer =
+      byRound.get(playerId) ?? { wide: [] as import("./room/judge.js").BuffInterval[], score: [] };
+    if (interval.skillId === "wide") forPlayer.wide.push(interval);
+    else if (interval.skillId === "score") forPlayer.score.push(interval);
+    byRound.set(playerId, forPlayer);
+    this.buffIntervals.set(roundId, byRound);
+  }
+
+  /** T60 — read the player's active self-buff intervals for a round. Merges
+   *  the round-payload JSON column (the replay source) with any in-memory
+   *  entries recorded this session (deduped by skillId+startSongMs). */
+  private activeBuffIntervals(
+    sql: SqlLike,
+    roundId: string,
+    playerId: string,
+  ): import("./room/judge.js").BuffIntervals | undefined {
+    const row = sql
+      .exec<{ buff_intervals: string | null }>("SELECT buff_intervals FROM players WHERE player_id = ?", playerId)
+      .one();
+    const fromPayload: import("./room/judge.js").BuffInterval[] =
+      row.buff_intervals ? JSON.parse(row.buff_intervals) : [];
+    const inMem = this.buffIntervals.get(roundId)?.get(playerId);
+    const seen = new Set(fromPayload.map((i) => `${i.skillId}@${i.startSongMs}`));
+    for (const iv of inMem?.wide ?? []) {
+      const key = `${iv.skillId}@${iv.startSongMs}`;
+      if (!seen.has(key)) fromPayload.push(iv);
+    }
+    for (const iv of inMem?.score ?? []) {
+      const key = `${iv.skillId}@${iv.startSongMs}`;
+      if (!seen.has(key)) fromPayload.push(iv);
+    }
+    if (fromPayload.length === 0) return undefined;
+    return {
+      wide: fromPayload.filter((i) => i.skillId === "wide"),
+      score: fromPayload.filter((i) => i.skillId === "score"),
+    };
   }
 
   // --- routes: POST /create | GET /ws (the Worker rewrites the public URL)
@@ -1269,7 +1334,8 @@ export class RoomDO extends DurableObject<unknown> {
             playerId,
           );
           break;
-        // T58+ v1.1 self buffs: scoreBoost, wideTiming — no DB columns needed yet.
+        // T60 — score/wide self buffs: record the buff interval on the round
+        // payload + the in-memory judge-path map; no other state.
         // speedWobble: transient visual-only, no state change.
         default:
           break;
@@ -1277,6 +1343,17 @@ export class RoomDO extends DurableObject<unknown> {
     });
     // Derive song timestamp from round's start_at_ms anchor for visual effects (fade/speed).
     const songTimestampMs = this.getSongTimestampMs(sql, room.round_attempt_id, now);
+    // T60 — the round-payload buff interval: `endSongMs = startSongMs + durationMs`
+    // (registry-derived, NOT a new wire field). The judge path and the
+    // compareRound/replay consumer both read this.
+    if (gkind === "scoreBoost" || gkind === "wideTiming") {
+      this.recordBuffInterval(sql, room.round_attempt_id, playerId, {
+        skillId,
+        startSongMs: songTimestampMs,
+        endSongMs: songTimestampMs + skill.durationMs,
+        multiplier: 1.25,
+      });
+    }
     const start = JSON.stringify({ type: "fx_start", loadoutSlot, seq, skillId, playerId, songTimestampMs });
     for (const r of this.recipients(room.generation)) r.send(start);
     this.broadcastState();
@@ -2255,19 +2332,10 @@ export class RoomDO extends DurableObject<unknown> {
         .one()
         .start_at_ms;
       const recvServerSongMs = this.nowMs() - (startAt ?? 0);
-      // Check for active wide self-buff for each player (per-round, per-player).
-      // The buff interval is [fx_start, fx_start + durationMs) derived from the
-      // registry `durationMs` value on DO, client, and replay.
-      const wideActivePerPlayer = new Map<string, boolean>();
-      for (const pid of [playerId, senderSlot === 1 ? "p2" : "p1"] as const) {
-        // Read the last fx_start for this player that carried a wide skillId.
-        // In a real implementation, this would read from the round payload.
-        // For now, we determine wideActive based on whether the round's
-        // buff intervals (recorded in compareRound/replay path) cover this target.
-        // Placeholder: derive from fx_start frames logged in the round's event_log.
-        // T60 will extend this with explicit buff interval recording.
-        wideActivePerPlayer.set(pid, false); // TODO: implement wide buff detection
-      }
+      // T60 — the sender's self-buff intervals (wide windows per target-time;
+      // score ×1.25 per reconstructed hit time). Read from the round payload
+      // (`players.buff_intervals`) + in-memory map so replay is reproducible.
+      const senderIv = this.activeBuffIntervals(this.sql(), roundId, playerId);
       const o = processBatch(this.sql(), {
         roundId,
         playerId,
@@ -2285,10 +2353,20 @@ export class RoomDO extends DurableObject<unknown> {
           }
           return c;
         },
-        // T60: wide buff scaling flag for each player.
-        wideActive: wideActivePerPlayer.get(playerId) ?? false,
-      });
-      const ack = { type: "judge_ack", roundId, seq, accepted: o.accepted, results: o.results, score: o.score, combo: o.combo };
+        buffIntervals: senderIv,
+      }, senderIv);
+      const ack = {
+        type: "judge_ack",
+        roundId,
+        seq,
+        accepted: o.accepted,
+        results: o.results,
+        score: o.score,
+        combo: o.combo,
+        // T60 — the score-prediction client seam: carry the multiplier so a
+        // running-total prediction matches the DO's recompute.
+        scoreMultiplier: o.scoreMultiplier,
+      };
       ackJson = JSON.stringify(ack);
       this.sql().exec(
         "UPDATE players SET last_seq = ?, last_ack_seq = ?, last_ack_json = ?, last_ack_payload_hash = ? WHERE player_id = ?",

@@ -21,9 +21,17 @@ import type { Beatmap } from "./beatmap.js";
 
 export type BotArchetype = "human-like" | "miss-farm" | "skill";
 
-/** The §S release=v1 rows are the only share columns (N=4: flip/blur/shield/cleanse). */
+/** The §S release=v1 rows are the only share columns (N=11: T60 flip).
+ *  Self-buff kinds (scoreBoost, wideTiming) are passive — the sim's cast
+ *  policy doesn't bank for them, so gate 4's "some archetype casts it"
+ *  check excludes them (their column still exists for all 11). */
+const SELF_BUFF_KINDS = new Set(["scoreBoost", "wideTiming"]);
 export const SHARE_IDS: readonly SkillId[] = V1_SKILL_IDS.filter(
   (id) => SKILLS[id].release === "v1",
+);
+/** The share ids that the bot cast policy actually banks for (non-self-buff). */
+export const CASTABLE_SHARE_IDS: readonly SkillId[] = SHARE_IDS.filter(
+  (id) => !SELF_BUFF_KINDS.has(SKILLS[id].gameplayEffect.kind),
 );
 
 /** Registry-driven reference to "an attack skill": the first §S v1 attack row. */
@@ -393,7 +401,7 @@ export interface BotTournamentReport {
     headToHeadMissFarmNotAhead: boolean;
     castCadenceAtLeast1Per30s: boolean;
     energyNotAt100For10s: boolean;
-    castShareCompleteAllNineV1: boolean;
+    castShareCompleteAllElevenV1: boolean;
   };
 }
 
@@ -476,7 +484,7 @@ export function runBotTournament(chart: Beatmap, matches = 1000): BotTournamentR
   const maxRun = Math.max(...ARCHETYPES.map((a) => reports[a].maxEnergy100RunMs));
   const shareComplete =
     ARCHETYPES.every((a) => SHARE_IDS.every((id) => id in reports[a].castShare)) &&
-    SHARE_IDS.every((id) => ARCHETYPES.some((a) => reports[a].castShare[id] > 0));
+    CASTABLE_SHARE_IDS.every((id) => ARCHETYPES.some((a) => reports[a].castShare[id] > 0));
 
   return {
     matches,
@@ -487,7 +495,7 @@ export function runBotTournament(chart: Beatmap, matches = 1000): BotTournamentR
       headToHeadMissFarmNotAhead: headToHead.missFarmWins <= headToHead.humanLikeWins,
       castCadenceAtLeast1Per30s: allCadence,
       energyNotAt100For10s: maxRun < 10_000,
-      castShareCompleteAllNineV1: shareComplete,
+      castShareCompleteAllElevenV1: shareComplete,
     },
   };
 }

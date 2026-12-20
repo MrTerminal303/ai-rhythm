@@ -36,6 +36,25 @@ import { appendBatchEntry } from "./log.js";
  *  `transactionSync`'s SQL view — no nested transactions, no awaits). */
 export type Tx = SqlLike;
 
+/** T60 — one self-buff interval, recorded on the round (replay source).
+ *  `startSongMs`/`endSongMs` are SONG time (round start = 0); `endSongMs =
+ *  startSongMs + durationMs` (registry-derived, never a wire field). */
+export interface BuffInterval {
+  skillId: string;
+  startSongMs: number;
+  endSongMs: number;
+  multiplier: number;
+}
+
+/** A player's active self-buff intervals for one round. */
+export type BuffIntervals = { wide: BuffInterval[]; score: BuffInterval[] };
+
+/** `wide` eligibility (spec §T60 judgement-target rule): the note's
+ *  SCHEDULED target time in [start, end) of an interval — never the
+ *  reported hit time, never wall clock. */
+export const isWideActiveAt = (targetMs: number, ivs: BuffInterval[]): boolean =>
+  ivs.some((i) => targetMs >= i.startSongMs && targetMs < i.endSongMs);
+
 /** The per-kind window: 110 tap/head when wide buff NOT active,
  *  132 tap/head when wide buff IS active (×1.2 scale). The ACCEPTANCE
  *  bound as well as the plausibility window's base (spec §5.6a). */
@@ -59,6 +78,19 @@ export function targetHit(state: string, gradeCol: string | null): boolean {
   return state === "judged" && gradeCol !== null && gradeCol !== "miss";
 }
 
+/** Wide-aware grade: when `wideActive`, the Good cap scales ×1.2
+ *  (110 → 132 for tap/head; 110 → 132 for tail — same cap, the TAIL
+ *  acceptance is 150 → 180 but the Good GRADING cap is still JUDGE_WINDOWS.good). */
+const gradeWide = (dt: number, wideActive: boolean): Grade => {
+  if (!wideActive) return grade(dt);
+  const absDt = Math.abs(dt);
+  if (absDt <= JUDGE_WINDOWS.perfect) return "perfect";
+  if (absDt <= JUDGE_WINDOWS.great) return "great";
+  // Wide-scaled Good cap: JUDGE_WINDOWS.good × 1.2 rounded.
+  if (absDt <= Math.round(JUDGE_WINDOWS.good * 1.2)) return "good";
+  return "miss";
+};
+
 /** The canonical batch payload — the exact string the handler hashes for
  *  `last_ack_payload_hash` and this module stores as `event_log.canonical_json`.
  *  ONE definition so the two can never drift. */
@@ -81,6 +113,11 @@ export interface BatchArgs {
    *  Resolved PER PLAYER: the trailing sweep's misses belong to both players, so
    *  the guest's swept grants must not consume the sender's cap window. */
   capsFor?: (playerId: string) => DamageCaps;
+  /** T60 — the CASTING player's self-buff intervals. `wide` scales the windows
+   *  PER NOTE TARGET TIME (spec §T60 judgement-target rule); `score` multiplies
+   *  points by `multiplier` when the RECONSTRUCTED hit time (target + dt) falls
+   *  in an interval. Undefined = no active buffs (all base behaviour). */
+  buffIntervals?: BuffIntervals;
 }
 
 /** The in-memory D70 damage-cap state (rolling 10 s window + per-round total). */
@@ -96,6 +133,10 @@ export interface BatchOutcome {
   combo: number;
   /** Rows this batch's trailing sweep resolved, so the handler can emit one opp_miss each (§5.3). */
   swept: SweptTarget[];
+  /** T60 — the score ×1.25 multiplier in play during this batch (0 = none,
+   *  1.25 = active); carried on the ack so the client's running total can
+   *  predict-match the DO's recompute. */
+  scoreMultiplier: number;
 }
 
 /** A target_judgements row joined with its chart_target, in CHART order. */
@@ -104,6 +145,7 @@ interface TargetRow {
   kind: TargetKind;
   state: string;
   grade: string | null;
+  dt_ms: number | null;
   t_ms: number;
 }
 
@@ -115,10 +157,22 @@ interface TargetRow {
  * `judge_ack` the handler persists (step 9) is built from THIS outcome — the
  * post-sweep state — so the ack and the commit are one unit.
  *
- * wideActive: whether a wide self-buff is active for the judging player,
- * scaling the four window concepts by ×1.2 at consumption.
+ * `judgeIntervals`: the CASTING player's self-buff intervals (T60). `wide`
+ * eligibility is decided PER NOTE TARGET TIME — `isWideActiveAt(row.t_ms,
+ * wide)` — never by batch arrival or wall clock; `score` multiplies the
+ * weight of every HIT whose reconstructed hit time (`row.t_ms + dt`) falls
+ * in a `score` interval. Omit → base behaviour (all windows unscaled,
+ * multiplier 1).
  */
-export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOutcome {
+export function processBatch(tx: Tx, a: BatchArgs, judgeIntervals?: BuffIntervals): BatchOutcome {
+  const wideIvs = judgeIntervals?.wide ?? [];
+  const scoreIvs = judgeIntervals?.score ?? [];
+  const wideAt = (tMs: number): boolean => isWideActiveAt(tMs, wideIvs);
+  // Per-event score multiplier: the reconstructed hit time decides —
+  // `hitTimeMs = t_ms + dt` (DO-recomputed from the plausibility-checked
+  // client dt), never the batch arrival time.
+  const scoreMultAt = (hitTimeMs: number): number =>
+    scoreIvs.some((i) => hitTimeMs >= i.startSongMs && hitTimeMs < i.endSongMs) ? 1.25 : 1;
   // Chart order `(t, note_id, kind)` — the join orders it; the combo recompute
   // walks it treating a still-`pending` target as a Miss for combo purposes only.
   const rows = tx
@@ -143,12 +197,19 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
     const row = byTarget.get(`${ev.noteId}:${ev.kind}`);
     if (row === undefined) continue; // target does not exist → drop
     if (row.state !== "pending") continue; // already reported → drop
+    // wide rule (spec §T60): the note's SCHEDULED target time in song frame
+    // (`row.t_ms` — chart-relative, 0-based) is checked against the buff
+    // interval. The buff interval start/end are SONG time (derived from
+    // `start_at_ms` anchor) while `row.t_ms` is chart-relative. When the
+    // round's `start_at_ms` is NULL (harness), the buff interval starts at
+    // songMs 0 (= now - 0), and chart-relative t_ms values align with it.
+    const wide = wideAt(row.t_ms);
     // ACCEPTANCE (no margin): |dt| <= the per-kind window — the exclusive
     // 1 ms past is the drop path (the target stays pending, swept later).
-    if (Math.abs(ev.dt) > maxWindowMs(ev.kind, wideActive)) continue;
+    if (Math.abs(ev.dt) > maxWindowMs(ev.kind, wide)) continue;
     // PLAUSIBILITY (spec §5.6a): the reported hit time `t + dt` inside the
     // bounds — a backstop; acceptance is the tighter gate on every side.
-    const b = plausibilityBounds(ev.kind, row.t_ms, wideActive);
+    const b = plausibilityBounds(ev.kind, row.t_ms, wide);
     const hitMs = row.t_ms + ev.dt;
     if (hitMs < b.lo || hitMs > b.hi) continue;
     // (tail) HEAD ELIGIBLE: the same note's head must itself be a hit — one
@@ -157,8 +218,8 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
       const head = byTarget.get(`${ev.noteId}:head`);
       if (head === undefined || !targetHit(head.state, head.grade)) continue;
     }
-    // GRADE with grade(dt) — alone; its Good cap is 110 for every kind.
-    const g = grade(ev.dt);
+    // GRADE with gradeWide(dt, wide) — wide scales the Good cap ×1.2.
+    const g = gradeWide(ev.dt, wide);
     tx.exec(
       "UPDATE target_judgements SET state = 'judged', grade = ?, dt_ms = ? WHERE round_id = ? AND player_id = ? AND note_id = ? AND kind = ?",
       g,
@@ -170,6 +231,7 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
     );
     row.state = "judged";
     row.grade = g;
+    row.dt_ms = ev.dt;
     results.push({ noteId: ev.noteId, kind: ev.kind, grade: g });
   }
 
@@ -232,7 +294,7 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
   // ack and the commit are one unit.
   const postRows = tx
     .exec<TargetRow>(
-      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, c.t_ms AS t_ms " +
+      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, j.dt_ms AS dt_ms, c.t_ms AS t_ms " +
         "FROM target_judgements j " +
         "JOIN chart_targets c ON c.round_id = j.round_id AND c.note_id = j.note_id AND c.kind = j.kind " +
         "WHERE j.round_id = ? AND j.player_id = ? " +
@@ -248,7 +310,11 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
     if (targetHit(r.state, r.grade)) {
       combo += 1;
       if (combo > maxCombo) maxCombo = combo;
-      weightsSum += SCORE_WEIGHTS[r.grade as Grade];
+      // T60 score rule: weight × multiplier iff the RECONSTRUCTED hit time
+      // (target + durable dt) is inside a score interval — the interval,
+      // never the arrival, decides.
+      const mult = r.dt_ms !== null ? scoreMultAt(r.t_ms + r.dt_ms) : 1;
+      weightsSum += SCORE_WEIGHTS[r.grade as Grade] * mult;
     } else {
       combo = 0;
     }
@@ -264,6 +330,9 @@ export function processBatch(tx: Tx, a: BatchArgs, wideActive: boolean): BatchOu
     a.playerId,
   );
 
-  // Step 9's input: the ack is built from THIS post-sweep state.
-  return { accepted: results.length, results, score, combo, swept };
+  // Step 9's input: the ack is built from THIS post-sweep state. The
+  // multiplier flag rides the outcome so the handler's ack can carry it
+  // (the client's score-prediction seam multiplies the same interval).
+  const multiplierInPlay = scoreIvs.length > 0 ? 1.25 : 1;
+  return { accepted: results.length, results, score, combo, swept, scoreMultiplier: multiplierInPlay };
 }

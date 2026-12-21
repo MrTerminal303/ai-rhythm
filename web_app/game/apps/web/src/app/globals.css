@@ -359,18 +359,10 @@ body {
    spacing classes to eliminate uneven/tight/loose spacing.
    ============================================================ */
 :root {
-  /* Base unit: 4px — all tokens are multiples of this */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-7: 28px;
-  --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
-
+  /* Base unit: 4px — all spacing/layout tokens are multiples of this.
+     T36 fix r1 (action 9): tokens.css is the single source for these values —
+     it is @imported above and applies at document (root) level; the duplicate
+     :root block that lived here was removed. */
   /* Semantic layout tokens — use these instead of raw tailwind classes */
   --layout-page-padding: var(--space-10) var(--space-6);    /* 40px 24px — page main padding */
   --layout-page-gap: var(--space-5);                         /* 20px — page main gap */
@@ -381,7 +373,7 @@ body {
   --layout-card-padding: var(--space-6);                     /* 24px — card internal padding */
   --layout-card-gap: var(--space-3);                         /* 12px — card internal gap */
   --layout-inner-grid-gap: var(--space-4);                   /* 16px — nested grids inside cards */
-  --layout-section-gap: var(--space-4);                      /* 16px — section gap (replaces mt-5/gap-6 mix) */
+  --layout-section-gap: var(--space-4);                       /* 16px — section gap (replaces mt-5/gap-6 mix) */
   --layout-control-gap: var(--space-3);                      /* 12px — form control gap */
   --layout-input-padding: var(--space-3) var(--space-4);     /* 12px 16px — input/button padding */
   --layout-button-padding: var(--space-3) var(--space-6);    /* 12px 24px — button padding */

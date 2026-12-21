@@ -10,8 +10,8 @@ vi.mock("../../settings/settings.js", () => ({
   DEFAULT_SETTINGS: {
     masterVolume: 80, musicVolume: 80, sfxVolume: 80,
     deviceCalibrationOffsetMs: 0, scrollSpeed: 30, downscroll: false,
-    visualOffsetMs: 0, keybinds: { lanes: ["d", "f", "j", "k"], modifiers: [] },
-    dividers: false, keyIndicators: false,
+    visualOffsetMs: 0, keybinds: { lanes: ["d", "f", "j", "k"] },
+    dividers: false, keyIndicators: false, approachTime: "normal", reduceMotion: false,
   },
   DEVICE_OFFSET_RANGE_MS: 300,
   getSetting: (k: string) => mockStore[k],
@@ -43,8 +43,8 @@ describe("Task 12: settings page", () => {
     Object.assign(mockStore, {
       masterVolume: 80, musicVolume: 80, sfxVolume: 80,
       deviceCalibrationOffsetMs: 0, scrollSpeed: 30, downscroll: false,
-      visualOffsetMs: 0, keybinds: { lanes: ["d", "f", "j", " "], modifiers: [] },
-      dividers: false, keyIndicators: false,
+      visualOffsetMs: 0, keybinds: { lanes: ["d", "f", "j", " "] },
+      dividers: false, keyIndicators: false, approachTime: "normal", reduceMotion: false,
       backgroundRule: { style: "grid", cloud: false },
     });
     setSetting.mockClear();

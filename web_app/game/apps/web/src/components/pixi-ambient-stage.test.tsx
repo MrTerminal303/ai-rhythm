@@ -20,6 +20,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { getSharedPixi, setSharedPixi as setSpy, whenSharedPixiReady } from "../engine/shared-pixi.js";
+import { effectiveReduceMotion } from "../../../../packages/shared/src/skills.js";
 
 vi.mock("pixi.js", () => ({
   ...(() => {
@@ -149,6 +150,60 @@ describe("PixiAmbientStage — the global one-canvas WebGL field", () => {
     // loop is NOT running.
     expect(__ambientTestHooks.driftActive(), "the reduced-motion field must not drift").toBe(false);
     unmount();
+  });
+
+  // T36 fix r1 (action 3): the drift/disabled flag must turn ON when EITHER
+  // input is true — the stage's reduce verdict is the T57 resolver
+  // effectiveReduceMotion(prefersReducedMotion, inGameReduceMotion), not a
+  // raw matchMedia read. The stage's settings module already flows through
+  // the (non-mocked) settings/settings.js — `getSetting("reduceMotion")` — so
+  // each case stubs the system preference via matchMedia and the in-game
+  // toggle via localStorage.
+  describe("T57 effectiveReduceMotion truth table (ambient stage inputs)", () => {
+    const CASES: Array<[boolean, boolean, boolean]> = [
+      // [systemPrefersReduced, inGameReduceMotion, expected driftActive-off]
+      [false, false, true], // neither → drift runs (motion rule on)
+      [false, true, false], // in-game toggle only → drift off
+      [true, false, false], // system preference only → drift off
+      [true, true, false], // both → drift off
+    ];
+    it.each(CASES)(
+      "system=%s inGame=%s → driftActive=%s",
+      (system, inGame, expectDrift) => {
+        vi.stubGlobal(
+          "matchMedia",
+          (query: string) =>
+            ({
+              matches: system && query === "(prefers-reduced-motion: reduce)",
+              media: query,
+              addEventListener: () => {},
+              removeEventListener: () => {},
+              dispatchEvent: () => false,
+            }) as unknown as MediaQueryList,
+        );
+        localStorage.setItem(
+          "duelbeat.settings",
+          JSON.stringify({
+            backgroundRule: { value: { style: "grid", dim: 0, motion: true }, rev: 1, deviceId: "t", writeId: "t" },
+            reduceMotion: { value: inGame, rev: 1, deviceId: "t", writeId: "t" },
+          }),
+        );
+        // The resolver contract (T57's F9 ruling): OR of the two raw inputs.
+        expect(effectiveReduceMotion(system, inGame)).toBe(!expectDrift);
+        const { unmount } = render(<PixiAmbientStage />);
+        expect(__ambientTestHooks.driftActive()).toBe(expectDrift);
+        unmount();
+      },
+    );
+    it("cleans up stubs between cases", () => {
+      vi.unstubAllGlobals();
+      localStorage.removeItem("duelbeat.settings");
+      // No stubs + no settings document: the default living field — motion on,
+      // nothing reduced.
+      const { unmount } = render(<PixiAmbientStage />);
+      expect(__ambientTestHooks.driftActive()).toBe(true);
+      unmount();
+    });
   });
 
   it("whenSharedPixiReady() resolves to the live stage, and rejects after unmount", async () => {

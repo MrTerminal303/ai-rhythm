@@ -42,6 +42,7 @@ import { COLORS } from "../engine/widgets.js";
 import { setSharedPixi, type SceneOnUpdate, type SharedPixi } from "../engine/shared-pixi.js";
 import { getSetting } from "../settings/settings.js";
 import { normalizeBackgroundRule } from "../settings/background-rule.js";
+import { effectiveReduceMotion } from "../../../../packages/shared/src/skills.js";
 
 // Fixed design stage — matches today's S0/Landing mount: the backing buffer
 // is pinned to 1920×1080 BEFORE app.init; CSS letterboxes it (aspect 16/9).
@@ -73,12 +74,18 @@ export function PixiAmbientStage(): React.JSX.Element {
     const canvas = canvasRef.current;
     if (canvas === null) return;
 
-    // jsdom guard: matchMedia is absent (tests stub it via vi.stubGlobal); a
-    // missing one means "not reduced" (the default living field).
-    const reduceMotion =
+    // T36/UI1 — the reduce verdict is the T57 resolver over the two raw
+    // inputs: the OS media query (jsdom lacks matchMedia — a missing one
+    // means "not reduced", the default living field) + the in-game
+    // reduceMotion setting.
+    const prefersReducedMotion =
       typeof window !== "undefined" && window.matchMedia !== undefined
         ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
         : false;
+    const reduceMotion = effectiveReduceMotion(
+      prefersReducedMotion,
+      getSetting("reduceMotion"),
+    );
     const rule = normalizeBackgroundRule(getSetting("backgroundRule"));
     const driftActive = rule.motion && !reduceMotion;
 
@@ -414,12 +421,15 @@ export function PixiAmbientStage(): React.JSX.Element {
  *  browser's reduce-motion preference is not set. */
 export const __ambientTestHooks = {
   /** `false` under a reduced-motion (or `motion: false`) rule — the orbit
-   *  never started (the t=0 static equivalent). */
+   *  never started (the t=0 static equivalent). The reduce verdict is the
+   *  T57 resolver `effectiveReduceMotion(systemPref, inGameSetting)` —
+   *  EITHER input turns the drift/disabled flag on. */
   driftActive: (): boolean => {
-    const reduce =
+    const prefersReducedMotion =
       typeof window !== "undefined" && window.matchMedia !== undefined
         ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
         : false;
+    const reduce = effectiveReduceMotion(prefersReducedMotion, getSetting("reduceMotion"));
     return normalizeBackgroundRule(getSetting("backgroundRule")).motion && !reduce;
   },
 };

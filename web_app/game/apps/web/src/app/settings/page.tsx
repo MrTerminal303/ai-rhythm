@@ -8,6 +8,7 @@ import {
   setSetting,
   validateKeybinds,
   type DefaultSettings,
+  type Keybinds,
 } from "../../settings/settings.js";
 import { normalizeBackgroundRule, type BackgroundRule } from "../../settings/background-rule.js";
 import { RouteShell } from "../../components/route-shell.js";
@@ -36,6 +37,11 @@ export default function SettingsPage() {
   // W5 T17 / T36/UI1 — wire OS prefers-reduced-motion + in-game toggle
   // to the reduceMotion setting. The system preference is read once on mount
   // and whenever the media query changes; the in-game toggle overrides it.
+  const [settings, setSettings] = useState(readAll);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [syncDeferredReason, setSyncDeferredReason] = useState<null | "retry" | "invalid-remote">(null);
+  const [syncing, setSyncing] = useState(false);
+
   useEffect(() => {
     if (typeof window === "undefined" || window.matchMedia === undefined) return;
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -49,10 +55,6 @@ export default function SettingsPage() {
     mq.addEventListener("change", setFromSystem);
     return () => mq.removeEventListener("change", setFromSystem);
   }, []);
-  const [settings, setSettings] = useState(readAll);
-  const [conflict, setConflict] = useState<string | null>(null);
-  const [syncDeferredReason, setSyncDeferredReason] = useState<null | "retry" | "invalid-remote">(null);
-  const [syncing, setSyncing] = useState(false);
 
   const write = <K extends keyof DefaultSettings>(key: K, value: DefaultSettings[K]): void => {
     setSetting(key, value);
@@ -61,8 +63,7 @@ export default function SettingsPage() {
     window.dispatchEvent(new CustomEvent("duelbeat:settings"));
   };
 
-  const rebind = (kind: keyof Keybinds, index: number, key: string): void => {
-    const next: Keybinds = { ...settings.keybinds, [kind]: [...settings.keybinds[kind]] };
+  const rebind = (kind: keyof Keybinds, index: number, key: string): void => {    const next: Keybinds = { ...settings.keybinds, [kind]: [...settings.keybinds[kind]] };
     next[kind][index] = key.toLowerCase();
     const verdict = validateKeybinds(next);
     if (!verdict.ok) {
@@ -121,6 +122,64 @@ export default function SettingsPage() {
           {volumeRow("masterVolume", "Master volume")}
           {volumeRow("musicVolume", "Music volume")}
           {volumeRow("sfxVolume", "SFX volume")}
+        </section>
+
+<section className={card} style={cardStyle} aria-label="Keybinds">
+          {cardTitle("03", "4K KEYBINDS")}
+          <div className="flex" style={{ gap: "var(--layout-control-gap)" }}>
+            {LANE_LABELS.map((label, i) => (
+              <label key={label} className="flex flex-col items-center gap-2">
+                <input
+                  readOnly
+                  data-testid={`keybind-lane-${i}`}
+                  value={settings.keybinds.lanes[i] === " " ? "SPC" : settings.keybinds.lanes[i]}
+                  onKeyDown={(e) => {
+                    e.preventDefault();
+                    rebind("lanes", i, e.key);
+                  }}
+                  className="db-keycap db-chamfer-sm w-14 border px-2 py-3 text-center text-xl"
+                  style={{
+                    borderColor: "var(--line-bright)",
+                    background: "var(--surface)",
+                    color: "var(--text)",
+                    fontFamily: "var(--font-mono)",
+                    textTransform: "uppercase",
+                  }}
+                />
+                <span className="text-[10px] tracking-[0.14em]" style={{ color: "var(--text-dim)" }}>
+                  {label}
+                </span>
+              </label>
+            ))}
+          </div>
+          {conflict && (
+            <p role="alert" data-testid="keybind-conflict" style={{ color: "var(--warn)", fontFamily: "var(--font-mono)" }}>
+              "{conflict}" is already bound — pick a different key.
+            </p>
+          )}
+          <button
+            type="button"
+            data-testid="keybind-reset"
+            onClick={() => {
+              setConflict(null);
+              write("keybinds", DEFAULT_SETTINGS.keybinds);
+            }}
+            className="db-chamfer-sm cursor-pointer border px-4 py-2 text-sm"
+            style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)" }}
+          >
+            Reset to defaults
+          </button>
+                  <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
+            <button
+              type="button"
+              data-testid="test-hit-sound"
+              className="db-chamfer-sm cursor-pointer border"
+              style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", padding: "var(--layout-button-padding)" }}
+            >
+              Test Hit Sound
+            </button>
+          </div>
+
         </section>
 
 <section className={card + " md:col-span-2"} style={cardStyle} aria-label="Playfield & Visuals">

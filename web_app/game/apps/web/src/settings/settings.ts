@@ -48,6 +48,9 @@ export interface DefaultSettings {
   // the renderer's scroll/approach-distance wiring is deferred (see T24 fix
   // report) — setPresentation does not read it.
   approachTime: "fast" | "normal" | "slow";
+  // T36/UI1 — global reduce-motion preference. Honours OS `prefers-reduced-motion`
+  // and the in-game toggle. Passed to Background and other presentation layers.
+  reduceMotion: boolean;
 }
 
 export interface SettingEnvelope<T> {
@@ -77,6 +80,9 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   keyIndicators: true,
   // T24 (R6): approach-time preset — presentation only, default "normal".
   approachTime: "normal",
+  // T36/UI1 — global reduce-motion preference. Honours OS prefers-reduced-motion
+  // and the in-game toggle. Passed to Background and other presentation layers.
+  reduceMotion: false,
 };
 
 function storage(): Storage | null {

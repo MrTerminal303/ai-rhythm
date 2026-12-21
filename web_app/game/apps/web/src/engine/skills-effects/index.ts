@@ -20,6 +20,8 @@ import { applyBlurToHighway, removeBlurFromHighway, BLUR_STRENGTH_PX } from "./b
 import {
   applyShakeToHighway,
   removeShakeFromHighway,
+  getShakeState,
+  getCollideOffsetForLane,
 } from "./shake.js";
 import { applyFogToHighway, removeFogFromHighway } from "./fog.js";
 import { applyInvertToHighway, removeInvertFromHighway } from "./invert.js";
@@ -71,6 +73,8 @@ export {
   BLUR_STRENGTH_PX,
   applyShakeToHighway,
   removeShakeFromHighway,
+  getShakeState,
+  getCollideOffsetForLane,
   applyFogToHighway,
   removeFogFromHighway,
   applyInvertToHighway,

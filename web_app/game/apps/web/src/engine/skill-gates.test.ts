@@ -10,9 +10,7 @@
 // They assert the gate FAILS — if they ever pass, the gate is broken.
 import { describe, expect, it } from "vitest";
 import {
-  SKILLS,
   V1_SKILL_IDS,
-  ALL_SKILL_IDS,
   validateReleaseGates,
   type SkillId,
   type ImplementedRenderers,
@@ -39,11 +37,8 @@ describe("T57 web release gate (T56 Case B, renderer side)", () => {
   });
 
   it("0 v1.1 rows appear in RESERVED_RENDERERS (T61: none remain)", () => {
-    for (const id of ALL_SKILL_IDS) {
-      if (SKILLS[id].release === "v1.1") {
-        expect(RESERVED_RENDERERS[id], `v1.1 row '${id}' missing reserved renderer stub`).toBeDefined();
-      }
-    }
+    // T61 promoted every v1.1 row to v1; no v1.1 rows remain in the registry,
+    // so the reserved map is empty by construction.
     expect(RESERVED_RENDERERS).toEqual({});
   });
 

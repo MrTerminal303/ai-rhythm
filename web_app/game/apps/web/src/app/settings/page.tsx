@@ -45,15 +45,16 @@ export default function SettingsPage() {
   useEffect(() => {
     if (typeof window === "undefined" || window.matchMedia === undefined) return;
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const setFromSystem = (e: MediaQueryListEvent): void => setSettings((cur) => ({
+    const setFromSystem = (matches: boolean): void => setSettings((cur) => ({
       ...cur,
-      reduceMotion: e.matches ? true : cur.reduceMotion, // system wins unless toggle is explicitly off
+      reduceMotion: matches ? true : cur.reduceMotion, // system wins unless toggle is explicitly off
     }));
     // Initial read
-    setFromSystem(mq);
+    setFromSystem(mq.matches);
     // Listen for changes
-    mq.addEventListener("change", setFromSystem);
-    return () => mq.removeEventListener("change", setFromSystem);
+    const onChange = (e: MediaQueryListEvent): void => setFromSystem(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
 
   const write = <K extends keyof DefaultSettings>(key: K, value: DefaultSettings[K]): void => {

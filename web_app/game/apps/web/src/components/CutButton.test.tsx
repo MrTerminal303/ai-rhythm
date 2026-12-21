@@ -28,7 +28,7 @@ describe("CutButton — T36 UI1 DOM design system", () => {
 
   it("shows disabled state via attribute when disabled", () => {
     render(<CutButton disabled>Click me</CutButton>);
-    const button = screen.getByRole("button", { name: /Click me/ });
+    const button = screen.getByRole("button", { name: /Click me/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
 

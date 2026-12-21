@@ -43,7 +43,7 @@ class FakeAudioContext {
       numberOfChannels: 1,
       length: 1000,
       copyFromChannel: () => {},
-      getChannelData: (ch: number) => {
+      getChannelData: (_ch: number) => {
         // channel data with a spike at sample 500
         const data = new Float32Array(1000);
         data[500] = 0.75;
@@ -62,11 +62,13 @@ Object.defineProperty(globalThis, "AudioContext", {
 });
 
 // ---- Worker fake ----
-let peakWorkerPost: ((msg: MessageEvent) => void) | null = null;
+// Captures the last message the page posted TO the fake Worker (main→worker direction).
+// The Worker's onmessage is wired up by page.tsx; the fake just records the input.
+let lastWorkerPost: { type: string; channels?: ArrayBuffer[] } | null = null;
 class FakeWorker {
   onmessage: ((e: MessageEvent) => void) | null = null;
-  postMessage = (msg: unknown): void => {
-    peakWorkerPost?.(msg as MessageEvent);
+  postMessage = (msg: { type: string; channels?: ArrayBuffer[] }): void => {
+    lastWorkerPost = msg;
   };
   terminate = (): void => {};
   addEventListener = (): void => {};
@@ -101,7 +103,7 @@ beforeEach(() => {
     ok: true,
     bytes: new ArrayBuffer(0),
   });
-  peakWorkerPost = null;
+  lastWorkerPost = null;
 });
 
 afterEach(() => {
@@ -117,14 +119,17 @@ describe("/editor — waveform + timeline", () => {
 
   it("spawns the peak Worker with an owned copy of the decoded channel data", async () => {
     render(<EditorPage />);
-    await waitFor(() => expect(peakWorkerPost).not.toBeNull());
-    const posted = peakWorkerPost!;
+    await waitFor(() => expect(lastWorkerPost).not.toBeNull());
+    const posted = lastWorkerPost!;
     expect(posted.type).toBe("peaks");
     // The spike at sample 500 (t=500ms) should land in peak index 5 of 10 pixels
     // (samples-per-pixel = 100). Peak at index 5 covers samples 500-599.
-    expect(posted.peaks![5]).toBeCloseTo(0.75, 5);
-    expect(posted.peaks![4]).toBe(0);
-    expect(posted.peaks![6]).toBe(0);
+    // posted.channels[0] is an owned ArrayBuffer copy (transferable; detached
+    // inside the Worker, so rewrap the same memory before asserting).
+    const ch0 = new Float32Array(posted.channels![0]);
+    expect(ch0[500]).toBeCloseTo(0.75, 5);
+    expect(ch0[499]).toBe(0);
+    expect(ch0[501]).toBe(0);
   });
 
   it("renders the waveform panel with a canvas", async () => {

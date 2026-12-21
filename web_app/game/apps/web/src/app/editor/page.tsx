@@ -36,6 +36,7 @@ function EditorPageInner() {
   const startedAtRef = useRef<number>(0);
   const pausedAtRef = useRef<number>(0);
   const workerRef = useRef<Worker | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
 
   // Load chart + audio from the persisted record on mount (refresh-resilient).
   useEffect(() => {
@@ -76,8 +77,8 @@ function EditorPageInner() {
         // Compute peaks via Worker with owned copies (never detach the
         // AudioBuffer's channel data — the original stays attached).
         const pixels = WAVEFORM_PIXELS;
-        const ownedCopies = Array.from({ length: buffer.numberOfChannels }, () => {
-          const data = buffer.getChannelData(0);
+        const ownedCopies = Array.from({ length: buffer.numberOfChannels }, (_, i) => {
+          const data = buffer.getChannelData(i);
           const copy = new Float32Array(data.length);
           copy.set(data);
           return copy;
@@ -87,9 +88,9 @@ function EditorPageInner() {
           type: "module",
         });
         workerRef.current = worker;
-        worker.onmessage = (e: MessageEvent<{ type: string; peaks?: Float32Array }>) => {
+        worker.onmessage = (e: MessageEvent<{ type: string; peaks?: ArrayBuffer }>) => {
           if (e.data.type === "peaks" && e.data.peaks && !disposed) {
-            setPeaks(e.data.peaks);
+            setPeaks(new Float32Array(e.data.peaks as ArrayBuffer));
             worker.terminate();
           }
         };
@@ -118,7 +119,15 @@ function EditorPageInner() {
     void ctx.resume();
     const src = ctx.createBufferSource();
     src.buffer = bufferRef.current;
-    src.connect(ctx.destination);
+    if (!gainNodeRef.current) {
+      const gainNode = ctx.createGain();
+      gainNodeRef.current = gainNode;
+      gainNode.gain.value = volume;
+      src.connect(gainNode).connect(ctx.destination);
+    } else {
+      gainNodeRef.current.gain.value = volume;
+      src.connect(gainNodeRef.current);
+    }
     src.start(0, pausedAtRef.current / 1000);
     sourceRef.current = src;
     startedAtRef.current = ctx.currentTime;
@@ -140,6 +149,13 @@ function EditorPageInner() {
     pausedAtRef.current = 0;
   };
 
+  // Update gain when volume changes while playing
+  useEffect(() => {
+    if (gainNodeRef.current && playing) {
+      gainNodeRef.current.gain.value = volume;
+    }
+  }, [volume, playing]);
+
   const currentMs = (): number => {
     if (!audioCtxRef.current) return 0;
     const elapsed = (audioCtxRef.current.currentTime - startedAtRef.current) * 1000;
@@ -154,7 +170,9 @@ function EditorPageInner() {
       sourceRef.current.stop();
       const src = audioCtxRef.current.createBufferSource();
       if (bufferRef.current) src.buffer = bufferRef.current;
-      src.connect(audioCtxRef.current.destination);
+      // ponytail: routes through the gain node so volume stays applied post-seek
+      if (gainNodeRef.current) src.connect(gainNodeRef.current);
+      else src.connect(audioCtxRef.current.destination);
       src.start(0, ms / 1000);
       sourceRef.current = src;
       startedAtRef.current = audioCtxRef.current.currentTime;

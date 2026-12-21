@@ -59,7 +59,7 @@ export default {
         SUPABASE_STORAGE_BASE:
           (env as { SUPABASE_STORAGE_BASE?: string }).SUPABASE_STORAGE_BASE ??
           "https://airhythm.supabase.co/storage/v1",
-        SUPABASE_BUCKET: (env as { SUPABASE_BUCKET?: string }).SUPABASE_BUCKET ?? "temp-audio",
+        SUPABASE_BUCKET: "temp-audio",
       };
       const res = await handleAudioRoutes(request, audioEnv, {
         nowMs: () => Date.now(),

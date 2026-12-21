@@ -1345,8 +1345,10 @@ export class RoomDO extends DurableObject<unknown> {
     const songTimestampMs = this.getSongTimestampMs(sql, room.round_attempt_id, now);
     // T60 — the round-payload buff interval: `endSongMs = startSongMs + durationMs`
     // (registry-derived, NOT a new wire field). The judge path and the
-    // compareRound/replay consumer both read this.
-    if (gkind === "scoreBoost" || gkind === "wideTiming") {
+    // compareRound/replay consumer both read this. `recordBuffInterval`
+    // requires a non-null round id; the anchor query above already treats a
+    // null round as a no-op round, so guard the T60 writer the same way.
+    if ((gkind === "scoreBoost" || gkind === "wideTiming") && room.round_attempt_id !== null) {
       this.recordBuffInterval(sql, room.round_attempt_id, playerId, {
         skillId,
         startSongMs: songTimestampMs,
@@ -2599,6 +2601,7 @@ export class RoomDO extends DurableObject<unknown> {
 
   // --- W5 T10: the audio-transfer handlers (the DO is the ONLY /audio/* caller)
 
+
   /** `pick` (W5 T20b): resolve the untrusted `PickSelectionInput` into the
    *  canonical `Selection`, PERSIST it (`persistSelection`) in ONE
    *  `transactionSync` with the phase move (PICKING/PICKING_FINAL → PREPARING),
@@ -2911,6 +2914,7 @@ export class RoomDO extends DurableObject<unknown> {
     if (signed === null) return refuse("server_error", "audio transport failed");
     const res = signed;
     if (res.status !== 200) return refuse("server_error", `upload-url HTTP ${res.status}`);
+
     let reply: { signedUrl?: unknown; expiresAtMs?: unknown };
     try {
       reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
@@ -2971,6 +2975,7 @@ export class RoomDO extends DurableObject<unknown> {
     if (signed === null) return refuse("server_error", "audio transport failed");
     const res = signed;
     if (res.status !== 200) return refuse("server_error", `download-url HTTP ${res.status}`);
+
     let reply: { signedUrl?: unknown; expiresAtMs?: unknown };
     try {
       reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
@@ -2993,6 +2998,7 @@ export class RoomDO extends DurableObject<unknown> {
    *  intent fields, calls the Worker's `/audio/verify`, and ONLY on a 200
    *  re-reads its OWN intent row + `markVerified` (P1-2 R22/R23 stale-intent
    *  guard: the route never writes RoomDO state). */
+
   // W5 T13 — `visibility` route. The sender-slot ownership check runs FIRST:
   // `att.slot` (the slot the DO attached this socket to) must equal the
   // frame's `slot` — the frame's `slot` is derived from the attachment, not
@@ -3061,6 +3067,7 @@ export class RoomDO extends DurableObject<unknown> {
     if (intent === null || intent.roomId !== this.code() || intent.playerId !== att.playerId) {
       return verifyError("unknown upload");
     }
+
     // Already resolved: a duplicate ack with the SAME claim is a no-op (no
     // second verify call). A LATE ack carrying a DIFFERENT claim (a forged
     // mismatched claimedSha256 against the verified intent) still must not be a
@@ -3097,6 +3104,7 @@ export class RoomDO extends DurableObject<unknown> {
       nowMs,
       nonce: crypto.randomUUID(),
     });
+
     // W5 T20b hotfix (#11): bound the verify fetch — a hung Worker call must not
     // freeze the room queue for both players.
     let res: Response;
@@ -3172,6 +3180,7 @@ export class RoomDO extends DurableObject<unknown> {
         path,
         body: bodyStr,
       });
+
       // W5 T20b hotfix (#11): bound the external fetch so a hung Worker/Supabase
       // call can't freeze the room queue for both players. `AbortSignal.timeout`
       // is Workers-native.
@@ -3185,6 +3194,7 @@ export class RoomDO extends DurableObject<unknown> {
             "Content-Type": "application/json",
           },
           body: bodyStr,
+
           signal: AbortSignal.timeout(5000),
         }),
       );

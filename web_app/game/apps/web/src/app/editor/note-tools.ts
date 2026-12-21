@@ -47,6 +47,14 @@ export function checkLaneCollision(
     const newEnd = startMs + noteDurationMs;
     const existingEnd = existing.startMs + (existing.endMs ?? 0);
 
+    // A zero-duration tap at the exact same time as another zero-duration tap in
+    // the same lane must collide (the old range-intersection test degenerated to
+    // T < T && T > T = false for two taps; same for a hold head landing on a tap).
+    const exactStart = startMs === existing.startMs;
+    if (exactStart && (existing.endMs === undefined || noteDurationMs > 0)) {
+      return { collides: true, overlappingNote: existing };
+    }
+
     // Overlap if ranges intersect (inclusive start, exclusive end semantics for holds)
     const overlap = startMs < existingEnd && newEnd > existing.startMs;
 
@@ -177,7 +185,7 @@ export function validateErase(
     };
   }
 
-  const removed = { ...existingNotes[idx] };
+  const removed = { ...existingNotes[idx]! };
   return {
     success: true,
     rejected: false,
@@ -192,9 +200,9 @@ export function validateBoxSelectMove(
   existingNotes: Note[],
   selectedIds: string[],
   deltaMs: number, // time delta to shift all selected notes
-  newLane?: number, // optional lane change for all selected
   timing: readonly TimingPoint[],
   division: GridDivision,
+  newLane?: number, // optional lane change for all selected
 ): NoteEditResult {
   // Collect selected notes
   const selected = existingNotes.filter((n) => selectedIds.includes(n.id));
@@ -210,10 +218,11 @@ export function validateBoxSelectMove(
   // Compute target positions for all selected notes
   const targetNotes: Note[] = selected.map((n) => {
     const newStart = n.startMs + deltaMs;
-    const newLane = newLane ?? n.lane;
+    const targetLane = newLane ?? n.lane;
     return {
       ...n,
-      startMs: newLane !== n.lane ? newLane : n.startMs, // lane will be validated separately
+      lane: targetLane,
+      startMs: newStart,
     };
   });
 
@@ -225,7 +234,7 @@ export function validateBoxSelectMove(
     for (let i = 0; i < notesInLane.length; i++) {
       for (let j = i + 1; j < notesInLane.length; j++) {
         // Same lane, same start time = collision
-        if (targetNotes[i].startMs === targetNotes[j].startMs) {
+        if (notesInLane[i]!.startMs === notesInLane[j]!.startMs) {
           return {
             success: false,
             rejected: true,
@@ -236,10 +245,13 @@ export function validateBoxSelectMove(
     }
   }
 
-  // Also check against existing notes in target lanes
+  // Also check against existing notes in target lanes (excluding the notes
+  // being moved, so a note does not collide with its own original position)
+  const movingIds = new Set(selectedIds);
+  const staticNotes = existingNotes.filter((n) => !movingIds.has(n.id));
   for (const target of targetNotes) {
     const { collides } = checkLaneCollision(
-      existingNotes, target.lane, target.startMs,
+      staticNotes, target.lane, target.startMs,
       target.endMs ?? 0, timing, division,
     );
     if (collides) {
@@ -254,7 +266,7 @@ export function validateBoxSelectMove(
   return {
     success: true,
     rejected: false,
-    note: selected[0],
+    note: { ...selected[0]!, lane: targetNotes[0]!.lane, startMs: targetNotes[0]!.startMs },
   };
 }
 
@@ -298,11 +310,11 @@ export function applyBoxSelectMove(
   existingNotes: Note[],
   selectedIds: string[],
   deltaMs: number,
+  timing: readonly TimingPoint[],
+  division: GridDivision,
   newLane?: number,
-  timing?: readonly TimingPoint[],
-  division?: GridDivision,
 ): NoteEditResult {
   return validateBoxSelectMove(
-    existingNotes, selectedIds, deltaMs, newLane, timing, division,
+    existingNotes, selectedIds, deltaMs, timing, division, newLane,
   );
 }

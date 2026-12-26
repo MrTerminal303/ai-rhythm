@@ -15,5 +15,6 @@ export default defineConfig({
   test: {
     environment: "node", // .test.tsx files opt into jsdom via `// @vitest-environment jsdom` docblock
     include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["./src/test-setup.ts"],
   },
 });

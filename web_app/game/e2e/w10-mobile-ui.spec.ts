@@ -36,6 +36,28 @@ test.describe("mobile playable interface", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 
+  test("mobile library phone layout: row rendering, scroll within viewport, and primary action reachable", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("mobile-home")).toBeVisible();
+    await page.getByTestId("mobile-library").click();
+    await expect(page).toHaveURL(/\/library$/);
+    await expect(page.getByTestId("mobile-library")).toBeVisible();
+    await expect(page.locator(".mobile-track-card").first()).toBeVisible();
+    // Row rendering: at least one card visible
+    // Scroll: no horizontal overflow on 390px viewport
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    // Primary action reachable: first track card's play button is visible
+    await expect(page.getByRole("button", { name: /Play/ })).toBeVisible();
+    // Scroll down and verify cards still render
+    await page.evaluate(() => {
+      const container = document.querySelector(".mobile-library__list");
+      if (container) container.scrollBy(0, 200);
+    });
+    await expect(page.locator(".mobile-track-card").first()).toBeVisible();
+    // Return to home
+    await page.goto("/");
+  });
+
   test("room create/join controls have phone-sized targets and fit the viewport", async ({ page }) => {
     await page.goto("/room");
     const create = page.getByTestId("room-create");

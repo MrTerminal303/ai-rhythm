@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { usesMobilePlayLayout } from "../apps/web/src/engine/play-layout.js";
 
 // W2 design-review fix wave 4: F-08 (HUD collision <848px), F-04 (Esc + pause control), M-01 (favicon).
+// Mobile UI update (docs/MOBILE_PLAYABLE_UI.md): at widths ≤760 the key strip is hidden and the
+// four touch pads replace it — so F-08's no-intersection check runs against the VISIBLE lane
+// controls per breakpoint (strip on desktop widths, dock on mobile), never both.
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -35,14 +39,18 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await startPlaying(page);
     const readouts = ["score", "accuracy", "combo"].map((id) => page.getByTestId(id));
-    const keys = ["D", "F", "J", "K"].map((label) => page.locator(`[data-key="${label}"]`));
-    for (const key of keys) {
+    // ≤760px hides the key strip (mobile dock replaces it — MOBILE_PLAYABLE_UI.md:40), so the
+    // no-intersection set is the dock's four pads there; desktop widths keep the D/F/J/K strip.
+    const laneControls = usesMobilePlayLayout(viewport.width, false)
+      ? [0, 1, 2, 3].map((lane) => page.getByTestId(`mobile-lane-${lane}`))
+      : ["D", "F", "J", "K"].map((label) => page.locator(`[data-key="${label}"]`));
+    for (const key of laneControls) {
       const kb = await boxOf(key);
       for (const readout of readouts) {
         const rb = await boxOf(readout);
         expect(
           intersects(rb, kb),
-          `${viewport.width}x${viewport.height}: ${String(readout)} ${JSON.stringify(rb)} intersects key ${JSON.stringify(kb)}`,
+          `${viewport.width}x${viewport.height}: ${String(readout)} ${JSON.stringify(rb)} intersects lane control ${JSON.stringify(kb)}`,
         ).toBe(false);
       }
     }

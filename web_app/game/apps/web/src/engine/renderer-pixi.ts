@@ -25,23 +25,16 @@
 export const NOTE_H = 28;
 export const SCROLL_PX_PER_MS = 0.5;
 
-// W5 T19 (Step 8b) — the two-highway pane layout, moved from renderer-webgl.ts
-// (deleted this task). §6.2: each highway is ~30% of the viewport width, the
-// pair is centred as a whole with an 8% gap, opponent on the LEFT / own on
-// the RIGHT (the FNF contract). The play page's `paneLayouts()` callback reads
-// this for the dual-pane HUD alignment.
+// Shared duel-pane geometry. Desktop defaults remain 30% panes + 8% gap;
+// mobile passes `mobile=true` to match the renderer and HUD diagnostics at
+// 42% panes + 6% gap.
 export type Pane = "own" | "opp";
 export interface PaneLayout { x: number; width: number }
-export function paneLayout(viewportWidth: number, pane: Pane): PaneLayout {
-  const PANE_FRAC = 0.3; // §6.2 — each highway is ~30% of the viewport width
-  const GAP_FRAC = 0.08; // the center column between the two highways (score bar, combo, accuracy)
-  const paneW = viewportWidth * PANE_FRAC;
-  const gap = viewportWidth * GAP_FRAC;
-  const pairX0 = (viewportWidth - (2 * paneW + gap)) / 2;
-  // FNF layout (§6.2): opponent highway on the left, the player's on the right.
-  return pane === "own"
-    ? { x: pairX0 + paneW + gap, width: paneW }
-    : { x: pairX0, width: paneW };
+export function paneLayout(viewportWidth: number, pane: Pane, mobile = false): PaneLayout {
+  const layout = dualLaneLayout(viewportWidth, mobile);
+  // FNF layout: opponent highway on the left, the player's on the right.
+  const selected = pane === "own" ? layout.own : layout.opponent;
+  return { x: selected.x, width: selected.width };
 }
 
 import {
@@ -63,6 +56,7 @@ import {
   type Renderer as PixiRendererType,
 } from "pixi.js";
 import type { GameSnapshot } from "./types.js";
+import { dualLaneLayout, soloLaneLayout, usesMobilePlayLayout } from "./play-layout.js";
 // The `pixi.js/unsafe-eval` polyfill (imported in graphics-tier.ts) patches
 // AbstractRenderer._unsafeEvalCheck to a no-op so the no-unsafe-eval CSP build
 // works. This module imports pixi.js directly and constructs GlProgram/Filter
@@ -872,14 +866,20 @@ export class PixiRenderer implements Renderer {
     if (grayscale) this._applyGrayscale();
   }
 
+  private usesMobileGeometry(width: number): boolean {
+    const coarsePointer = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(pointer: coarse)").matches
+      : false;
+    return usesMobilePlayLayout(width, coarsePointer);
+  }
+
   private _drawGazeRings(): void {
     // D55 fixture: 150 px + 300 px rings centred on EACH hit-line gaze origin
     // (the 4 receptor centres of the solo highway). Drawn once into sceneRoot —
     // a second call would stack duplicates, so clear the previous rings first.
     const width = this.canvas.clientWidth || 800;
-    const highwayW = Math.min(480, width * 0.4);
-    const x0 = (width - highwayW) / 2;
-    const laneW = highwayW / 4;
+    // Use the exact same geometry as the note stream and receptor hit line.
+    const { x: x0, width: highwayW, laneWidth: laneW } = soloLaneLayout(width, this.usesMobileGeometry(width));
     const cy = this.hitLineY;
     if (this._gazeRings !== null) {
       this._gazeRings.destroy();
@@ -1016,10 +1016,8 @@ export class PixiRenderer implements Renderer {
   }
 
   private syncLayout(width: number, height: number): void {
-    // One centred highway (the room two-pane split is T8's measurement concern).
-    const highwayW = Math.min(480, width * 0.4);
-    const x0 = (width - highwayW) / 2;
-    const laneW = highwayW / 4;
+    // Receptors, hit line and note stream share one responsive lane geometry.
+    const { x: x0, width: highwayW, laneWidth: laneW } = soloLaneLayout(width, this.usesMobileGeometry(width));
 
     // Lanes: four code-drawn panels in Graphics (the §6.5.1 rule — the lane
     // bodies stay code-drawn; the atlas textures are the note/receptor sprites).
@@ -1078,10 +1076,9 @@ export class PixiRenderer implements Renderer {
 
   private layoutNotes(chartTimeMs: number, noteStates: readonly NoteState[]): void {
     const width = this.canvas.clientWidth || 800;
-    const highwayW = Math.min(480, width * 0.4);
-    const x0 = (width - highwayW) / 2;
+    const { x, width: highwayW } = soloLaneLayout(width, this.usesMobileGeometry(width));
     this._clearNotesContainer();
-    this.layoutNotesInPane(x0, highwayW, chartTimeMs, noteStates, null, false);
+    this.layoutNotesInPane(x, highwayW, chartTimeMs, noteStates, null, false);
   }
 
   private layoutNotesDual(
@@ -1091,19 +1088,12 @@ export class PixiRenderer implements Renderer {
     oppFlash: readonly OppFlashEntry[],
   ): void {
     const width = this.canvas.clientWidth || 800;
-    // Item 7 — the two-pane dual layout goes through `paneLayout()` (the same
-    // 8% center-gap + 30% pane-width geometry the play page's `paneLayouts()`
-    // e2e seam asserts). The mobile clamp (<640px: 42% panes, 6% gap) is the
-    // spec's <640px override.
-    const mobile = width < 640;
-    const PANE_FRAC = mobile ? 0.42 : 0.3;
-    const GAP_FRAC = mobile ? 0.06 : 0.08;
-    const paneW = width * PANE_FRAC;
-    const gap = width * GAP_FRAC;
-    const pairX0 = (width - (2 * paneW + gap)) / 2;
+    // Shared geometry keeps the rendered panes aligned with their HUD diagnostics
+    // and adapts to both narrow phones and coarse-pointer tablets.
+    const panes = dualLaneLayout(width, this.usesMobileGeometry(width));
     this._clearNotesContainer();
-    this.layoutNotesInPane(pairX0 + paneW + gap, paneW, chartTimeMs, own, null, false); // own right
-    this.layoutNotesInPane(pairX0, paneW, chartTimeMs, opp, oppFlash, true); // opp left
+    this.layoutNotesInPane(panes.own.x, panes.own.width, chartTimeMs, own, null, false); // own right
+    this.layoutNotesInPane(panes.opponent.x, panes.opponent.width, chartTimeMs, opp, oppFlash, true); // opp left
   }
 
   private layoutNotesInPane(

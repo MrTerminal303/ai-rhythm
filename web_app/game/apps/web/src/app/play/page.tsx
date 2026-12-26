@@ -21,6 +21,7 @@ import { getSetting } from "../../settings/settings.js";
 import { whenSharedPixiReady, type SharedPixi } from "../../engine/shared-pixi.js";
 import { initPixiRenderer, UnsupportedGraphicsError } from "../../engine/pixi-init.js";
 import { PixiRenderer, SCROLL_PX_PER_MS as SCROLL_PX_PER_MS_DEFAULT, paneLayout } from "../../engine/renderer-pixi.js";
+import { usesMobilePlayLayout } from "../../engine/play-layout.js";
 import { UnsupportedDevice } from "../../components/unsupported-device.js";
 import { OppFlash } from "../../engine/opp-flash.js";
 import { createFxFrameHandler } from "../../engine/skills-effects/frame-handler.js";
@@ -40,11 +41,13 @@ import { RoundResult, type RoundResultFrame } from "../../components/round-resul
 import { MatchResult, type MatchResultFrame } from "../../components/match-result.js";
 import { Background } from "../../components/background.js";
 import { Dialog } from "../../components/dialog.js";
+import { MobileLaneControls } from "../../components/mobile-lane-controls.js";
 import { normalizeBackgroundRule } from "../../settings/background-rule.js";
 import { computeProbeEntry, type InputProbeEntry } from "./input-probe.js";
 import { makeE2ERoomStore, E2E_START_DELAY_MS } from "./e2e-room-fixture.js";
 
 const FLASH_MS = 120; // key-label highlight duration; per-lane so chords light independently
+type MobileLaneInput = { down: (lane: number, timeStampMs: number) => void; up: (lane: number, timeStampMs: number) => void };
 
 // W3 T16 (A6) protocol window: the first 5 s of the frame loop are discarded before ANY interval
 // statistic is recorded, so the gate and the tail cover the post-warm-up window only. The window
@@ -101,7 +104,8 @@ declare global {
       pairSampledAt(): number;
       inputErrorLog(): InputProbeEntry[];
       // W3 T15 (A5) claim-2 evidence hooks
-      notes(): { t: number; lane: number }[];
+      notes(): { t: number; lane: number; d?: number }[];
+      score(): number;
       dts(): number[];
       suspend(): Promise<void>;
       resume(): Promise<void>;
@@ -229,6 +233,8 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
   const onKeyUpRef = useRef<((e: KeyboardEvent) => void) | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const heldLanesRef = useRef<Set<number>>(new Set()); // W2 T17: lanes with key down; blur flushes releases
+  const mobileLaneInputRef = useRef<MobileLaneInput | null>(null);
+  const mobileHeldLanesRef = useRef<Set<number>>(new Set());
   const activeTimers = useRef(new Set<number>()); // key-flash timeout ids
   const mountedRef = useRef(true); // false after unmount — aborts startGame's await chain
   const pauseCtlRef = useRef<SoloPauseController | null>(null);
@@ -338,6 +344,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
         // DUELBEAT: clear all key-beam illumination on pause
         const r = rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null;
         r?.setActiveLanes([]);
+        setActiveLanes([]);
         if (!isContextLost) {
           clock.pause(); // T7: freezes chartTime/playbackPosition — never throws
           const pausedAt = clock.chartTimeMs(); // frozen value, not a live reading
@@ -625,7 +632,8 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
         // W3 T15 (A5) claim 2: the committed fixture map (long.osu, 562 notes) and the dt of every
         // hit this run produced (the judge wrapper below collects them), plus raw AudioContext
         // suspend/resume so the standing suite can freeze the real audio clock.
-        notes: () => chart.notes.map((n) => ({ t: n.t, lane: n.lane })),
+        notes: () => chart.notes.map((n) => ({ t: n.t, lane: n.lane, d: n.d })),
+        score: () => store.getSnapshot()?.score ?? 0,
         dts: () => dtsRef.current.slice(),
         suspend: async () => {
           const audioCtx = audioCtxRef.current;
@@ -767,6 +775,8 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
       perfReportRef.current = null; // the emitter closes over the run's PerfMonitor — do not outlive the effect
       engineRef.current = null;
       heldLanesRef.current = new Set();
+      mobileLaneInputRef.current = null;
+      mobileHeldLanesRef.current.clear();
       analyserRef.current = null;
       analyserBufRef.current = null;
       delete window.__w2;
@@ -1053,6 +1063,41 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
           }
           rawRelease(e);
         };
+        mobileLaneInputRef.current = {
+          down: (lane, timeStampMs) => {
+            if (phaseRef.current !== "playing" && phaseRef.current !== "context-lost") return;
+            if (engine.isFrozen() || heldLanesRef.current.has(lane) || mobileHeldLanesRef.current.has(lane)) return;
+            const pair = pairKeeperRef.current!.get(performance.now());
+            const inputAt = clock.chartTimeAt(asPerfMs(timeStampMs), pair);
+            engine.judge(lane, inputAt);
+            const snap = engine.snapshot();
+            store.set(snap);
+            for (const ev of snap.events) if (ev.type === "hit") dtsRef.current.push(ev.dt);
+            heldLanesRef.current.add(lane);
+            mobileHeldLanesRef.current.add(lane);
+            setActiveLanes((cur) => {
+              const next = cur.includes(lane) ? cur : [...cur, lane];
+              (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.setActiveLanes(next);
+              return next;
+            });
+          },
+          up: (lane, timeStampMs) => {
+            if (!mobileHeldLanesRef.current.has(lane)) return;
+            mobileHeldLanesRef.current.delete(lane);
+            heldLanesRef.current.delete(lane);
+            if ((phaseRef.current === "playing" || phaseRef.current === "context-lost") && !engine.isFrozen()) {
+              engine.release(lane, clock.chartTimeAt(asPerfMs(timeStampMs)));
+              const snap = engine.snapshot();
+              store.set(snap);
+              (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.updateHUD(snap);
+            }
+            setActiveLanes((cur) => {
+              const next = cur.filter((l) => l !== lane);
+              (rendererRef.current as import("../../engine/renderer-pixi.js").PixiRenderer | null)?.setActiveLanes(next);
+              return next;
+            });
+          },
+        };
         onKeyRef.current = onKey;
         onKeyUpRef.current = onKeyUp;
         window.addEventListener("keydown", onKey);
@@ -1150,8 +1195,8 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
       {/* M-03: the interactive surface. The overlays below (results /
           context-lost / pause-start-recovering) are SIBLINGS of this wrapper,
           so their Dialog inerts this node and the panel stays focusable. */}
-      <div ref={playSurfaceRef} className="absolute inset-0">
-      <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
+      <div ref={playSurfaceRef} className="absolute inset-0 mobile-play-surface">
+      <canvas ref={canvasRef} className="h-full w-full mobile-play-canvas" data-testid="highway" />
       {/* T24 (R6): solo gets the hit-error bar (±110 ms, redrawn on hit only);
           the approach-time preset is read ONCE at mount (settings are edited on a
           separate route, not mid-run — a per-render localStorage read would run
@@ -1171,7 +1216,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
           data-testid="pause-button"
           aria-label="Pause"
           onClick={pauseGame}
-          className="absolute left-4 top-4 flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border transition-colors hover:border-[var(--you)]"
+          className="absolute left-4 top-4 flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border transition-colors hover:border-[var(--you)] mobile-pause-button"
           style={{ borderColor: "var(--line)", background: "var(--surface)" }}
         >
           <span aria-hidden className="flex gap-[3px]">
@@ -1215,6 +1260,13 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
             Back to library
           </Link>
         </div>
+      )}
+      {phase === "playing" && (
+        <MobileLaneControls
+          activeLanes={activeLanes}
+          onLaneDown={(lane, timeStampMs) => mobileLaneInputRef.current?.down(lane, timeStampMs)}
+          onLaneUp={(lane, timeStampMs) => mobileLaneInputRef.current?.up(lane, timeStampMs)}
+        />
       )}
       </div>
       {/* M-03: interactive surface closed — every overlay Dialog below mounts as a
@@ -1519,6 +1571,9 @@ function RoomPlayPage({ code }: { code: string }) {
   // renderer's `setActiveLanes` lights the lane in the "own" pane; the
   // "opp" pane is driven by the server's `opp_judge`/`opp_miss` flashes.
   const [activeLanes, setActiveLanes] = useState<number[]>([]);
+  const mobileLaneInputRef = useRef<MobileLaneInput | null>(null);
+  const mobileHeldLanesRef = useRef<Set<number>>(new Set());
+  const [roomInputReady, setRoomInputReady] = useState(false);
 
   // W5 T15 — the results overlays. The `round_result` frame opens the round
   // overlay; the `match_result` frame replaces it on the terminal phase. A
@@ -1826,7 +1881,12 @@ function RoomPlayPage({ code }: { code: string }) {
         // pane count, so the gate asserts the renderDual path actually ran rather than trusting
         // this page to say so. W5 T7: the Pixi renderer's seam is on the PixiRenderer class.
         renderDualActive: () => (renderer as PixiRenderer | null)?.panesDrawnLastFrame === 2,
-        paneLayouts: () => [paneLayout(canvas.clientWidth, "opp"), paneLayout(canvas.clientWidth, "own")],
+        paneLayouts: () => {
+          const width = canvas.clientWidth;
+          const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+          const mobile = usesMobilePlayLayout(width, coarse);
+          return [paneLayout(width, "opp", mobile), paneLayout(width, "own", mobile)];
+        },
         forcePerfReport: () => emitPerfReport("forced"),
         // W4 T16 flake-fix r5 diag seam: the /play connection's own sync state, so a
         // stuck `anchor` is attributable (syncing flag, collected pongs, open sockets).
@@ -2096,6 +2156,30 @@ function RoomPlayPage({ code }: { code: string }) {
           });
         }
       };
+      mobileLaneInputRef.current = {
+        down: (lane, timeStampMs) => {
+          if (cancelled || resync.current !== "aligned" || engine.isFrozen() || mobileHeldLanesRef.current.has(lane)) return;
+          const pair = pairKeeper.get(performance.now());
+          engine.judge(lane, clock.chartTimeAt(asPerfMs(timeStampMs), pair));
+          mobileHeldLanesRef.current.add(lane);
+          setActiveLanes((cur) => {
+            const next = cur.includes(lane) ? cur : [...cur, lane];
+            (renderer as PixiRenderer | null)?.setActiveLanes(next);
+            return next;
+          });
+        },
+        up: (lane, timeStampMs) => {
+          if (!mobileHeldLanesRef.current.has(lane)) return;
+          mobileHeldLanesRef.current.delete(lane);
+          if (!cancelled && !engine.isFrozen()) engine.release(lane, clock.chartTimeAt(asPerfMs(timeStampMs)));
+          setActiveLanes((cur) => {
+            const next = cur.filter((l) => l !== lane);
+            (renderer as PixiRenderer | null)?.setActiveLanes(next);
+            return next;
+          });
+        },
+      };
+      setRoomInputReady(true);
       window.addEventListener("keydown", onKey);
       window.addEventListener("keyup", onKeyUpDuel);
       removeKey = () => {
@@ -2126,6 +2210,10 @@ function RoomPlayPage({ code }: { code: string }) {
 
     return () => {
       cancelled = true;
+      mobileLaneInputRef.current = null;
+      mobileHeldLanesRef.current.clear();
+      setRoomInputReady(false);
+      setActiveLanes([]);
       cancelAnimationFrame(raf);
       if (batchTimer !== undefined) window.clearInterval(batchTimer);
       if (waitTimer !== undefined) window.clearTimeout(waitTimer);
@@ -2247,13 +2335,13 @@ function RoomPlayPage({ code }: { code: string }) {
           {/* M-03: the interactive surface. The room overlays below (RoundResult /
               MatchResult) are SIBLINGS of this wrapper, so their Dialog inerts this
               node and the panel stays focusable. */}
-          <div ref={playSurfaceRef} className="absolute inset-0">
-      <canvas ref={canvasRef} className="h-full w-full" data-testid="highway" />
+          <div ref={playSurfaceRef} className="absolute inset-0 mobile-play-surface">
+      <canvas ref={canvasRef} className="h-full w-full mobile-play-canvas" data-testid="highway" />
       {/* (canvas + HUD live in the wrapper; the overlays render after it) */}
 
       {/* §6.2 two-pane HUD: opponent left (magenta `--opp`), you right (`--you`). Every number
           is the DO's ACKED value from `state` — never the local engine's. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-4">
+      <div className="mobile-duel-hud pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-4">
         <div data-testid="opp-hud" className="flex min-w-0 max-w-[45%] flex-col" style={{ color: "var(--opp)", fontFamily: "var(--font-mono)" }}>
           <span className="truncate text-xs" style={{ color: "var(--text-dim)" }}>
             {opp?.displayName ?? "opponent"}
@@ -2277,6 +2365,14 @@ function RoomPlayPage({ code }: { code: string }) {
           </span>
         </div>
       </div>
+
+      {roomInputReady && room.round !== null && roundResult === null && matchResultFrame === null && (
+        <MobileLaneControls
+          activeLanes={activeLanes}
+          onLaneDown={(lane, timeStampMs) => mobileLaneInputRef.current?.down(lane, timeStampMs)}
+          onLaneUp={(lane, timeStampMs) => mobileLaneInputRef.current?.up(lane, timeStampMs)}
+        />
+      )}
 
       {/* W5 T15 — the results overlays. The round overlay is the `round_result`
           frame (score + accuracy + winner + the PRESENTATION-only 4 s

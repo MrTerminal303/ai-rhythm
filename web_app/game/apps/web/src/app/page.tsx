@@ -16,6 +16,7 @@ import { Container } from "pixi.js";
 import { bakeSpriteAtlas } from "../engine/atlas.js";
 import { buildMainMenuScreen, type Screen0Dependencies } from "../engine/screens.js";
 import { getSharedPixi, whenSharedPixiReady, type SharedPixi } from "../engine/shared-pixi.js";
+import { MobileHomeMenu } from "../components/mobile-home-menu.js";
 
 export default function LandingPage() {
   const router = useRouter();
@@ -84,9 +85,12 @@ export default function LandingPage() {
   // route shell) is the shared WebGL surface. The page body is an empty
   // transparent letterbox box so the route shell's layout is unchanged.
   return (
-    <main
-      className="fixed inset-0 flex items-center justify-center"
-      style={{ background: "transparent", pointerEvents: "none" }}
-    />
+    <>
+      <MobileHomeMenu />
+      <main
+        className="fixed inset-0 flex items-center justify-center desktop-pixi-menu"
+        style={{ background: "transparent", pointerEvents: "none" }}
+      />
+    </>
   );
 }

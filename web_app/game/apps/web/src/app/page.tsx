@@ -6,7 +6,7 @@
 // into the shared `sceneRoot` via `attach(scene, onUpdate)`, and the
 // stage's shared rAF loop drives S0's `update(dt)` + `renderer.render`.
 // The 1920×1080 letterbox is owned by the stage. All navigation (PLAY SOLO
-// / DUEL / BEATMAP EDITOR / MUSIC LIBRARY) still happens through the Pixi
+// / DUEL / BEATMAP IMPORT / MUSIC LIBRARY) still happens through the Pixi
 // buttons → router.push.
 "use client";
 
@@ -48,8 +48,9 @@ export default function LandingPage() {
       const deps: Screen0Dependencies = {
         onPlaySolo: (poolId) => router.push(`/play?song=${poolId}`),
         onDuel: () => router.push("/room"),
-        // Task 5 (Important): the parked no-ops now point at the real routes.
-        onEditor: () => router.push("/editor"),
+        // The menu item is an import entry point. /editor is a preview route
+        // that requires ?chart=<id>, supplied only after a successful import.
+        onImport: () => router.push("/import"),
         onLibrary: () => router.push("/library"),
         onSelect: () => router.push("/library"),
         openRecords: () => router.push("/library"),

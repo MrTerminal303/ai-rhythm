@@ -1,6 +1,7 @@
-// W4 T5 (replaces sameHostOrigin, DECISIONS.md): cross-origin allowlist.
-// The Origin header cannot be forged by a browser, and a missing Origin is the
-// non-browser smoke-script contract (curl/undici) — allowed.
+// W4 T5: exact browser-origin allowlist. This is a cross-origin/browser policy,
+// not authentication: non-browser clients can omit or construct Origin headers.
+// Missing Origin remains allowed for local CLI/undici smoke and integration calls;
+// protected room actions still require a joined socket attachment/capability.
 
 /**
  * True when the request's Origin is the request's own origin (same-origin

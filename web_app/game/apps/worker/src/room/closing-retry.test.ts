@@ -71,6 +71,8 @@ async function committedBatch(h: Harness, doer: RoomDO, seq: number, noteId: num
   await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
+  const target = h.sql.exec<{ t_ms: number }>("SELECT t_ms FROM chart_targets WHERE round_id = ? AND note_id = ? AND kind = 'tap'", sel, noteId).one();
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - target.t_ms).toArray();
   const evs = [{ noteId, kind: "tap", dt: 0 }];
   await send(doer, host, { type: "judge_batch", roundId: sel, seq, events: evs });
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;

@@ -4,7 +4,7 @@
 // pre-sweep ones. `last_ack_json` holds those same values, and a retry of the
 // seq replays them identically.
 //
-// Setup: the host reports a LATER target (note 1, at t=500) while the EARLIER
+// Setup: the host reports a LATER target (note 2, at t=1000) while the EARLIER
 // target (note 0, at t=0) was never reported and is now past its deadline.
 // The batch's recv time (and its trailing sweep's `now`) is anchored by
 // `start_at_ms`, so the sweep fires exactly at the chosen song time.
@@ -80,17 +80,18 @@ describe("ack-after-sweep — the post-sweep values reach the wire", () => {
     h.sql.exec("UPDATE rounds SET start_at_ms = 0").toArray();
     const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
 
-    // The host reports note 1 (t=500) — note 0 (t=0) was never reported and
+    // The host reports note 2 (t=1000) — note 0 (t=0) was never reported and
     // is past its deadline when the batch lands. Anchor the batch's recv time
     // to song time 1200: note 0's deadline (0 + 110 + 10 + 1000 = 1120) has
-    // passed, so the trailing sweep Misses note 0 — and the ack is built from
-    // the POST-sweep state.
+    // passed, while note 2's claimed hit is only 195 ms old and remains inside
+    // the bounded delivery-lag budget. The trailing sweep Misses note 0 and
+    // the ack is built from the POST-sweep state.
     h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - 1200).toArray();
     await send(doer, host, {
       type: "judge_batch",
       roundId: sel,
       seq: 1,
-      events: [{ noteId: 1, kind: "tap", dt: 5 }],
+      events: [{ noteId: 2, kind: "tap", dt: 5 }],
     });
     // The committed state.players[] row for the host (POST-sweep).
     const hostPlayer = h.sql
@@ -124,7 +125,7 @@ describe("ack-after-sweep — the post-sweep values reach the wire", () => {
       type: "judge_batch",
       roundId: sel,
       seq: 1,
-      events: [{ noteId: 1, kind: "tap", dt: 5 }],
+      events: [{ noteId: 2, kind: "tap", dt: 5 }],
     });
     const acks = frames(host).filter((m) => m.type === "judge_ack" && m.seq === 1);
     expect(acks).toHaveLength(2);

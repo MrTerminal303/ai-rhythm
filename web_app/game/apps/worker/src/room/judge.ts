@@ -20,6 +20,8 @@ import {
   TAIL_WINDOW_MS,
   PLAUSIBILITY_MARGIN_MS,
   GRACE_MS,
+  MAX_FUTURE_HIT_LEAD_MS,
+  MAX_HIT_DELIVERY_LAG_MS,
   SCORE_WEIGHTS,
   ENERGY,
   grade,
@@ -76,6 +78,32 @@ export function plausibilityBounds(kind: TargetKind, tMs: number, wideActive: bo
  *  Miss targets are ALL ineligible. */
 export function targetHit(state: string, gradeCol: string | null): boolean {
   return state === "judged" && gradeCol !== null && gradeCol !== "miss";
+}
+
+/** Server-clock gate for a client-reported judgement.
+ *
+ * The client reports a chart-relative `dt`, not a trusted timestamp. The
+ * reconstructed hit time may be at most MAX_FUTURE_HIT_LEAD_MS ahead of the
+ * RoomDO's song clock (small allowance for ping/pong clock-estimation error),
+ * and no more than MAX_HIT_DELIVERY_LAG_MS behind it (bounded client batching
+ * plus network/jitter budget). Separately, the batch must arrive before the
+ * same late deadline used by the pending-target sweep. The age cap prevents a
+ * client from withholding a perfect claim until just before the 1 s miss sweep;
+ * the deadline check prevents a delayed alarm from extending scoring.
+ */
+export function isServerTimeEligible(
+  targetMs: number,
+  claimedHitMs: number,
+  recvServerSongMs: number,
+  targetMaxWindowMs: number,
+): boolean {
+  if (![targetMs, claimedHitMs, recvServerSongMs, targetMaxWindowMs].every(Number.isFinite)) return false;
+  const latestReceiveMs = targetMs + targetMaxWindowMs + PLAUSIBILITY_MARGIN_MS + GRACE_MS;
+  return (
+    claimedHitMs <= recvServerSongMs + MAX_FUTURE_HIT_LEAD_MS &&
+    claimedHitMs >= recvServerSongMs - MAX_HIT_DELIVERY_LAG_MS &&
+    recvServerSongMs <= latestReceiveMs
+  );
 }
 
 /** Wide-aware grade: when `wideActive`, the Good cap scales ×1.2
@@ -147,6 +175,7 @@ interface TargetRow {
   grade: string | null;
   dt_ms: number | null;
   t_ms: number;
+  max_window_ms: number;
 }
 
 /**
@@ -177,7 +206,7 @@ export function processBatch(tx: Tx, a: BatchArgs, judgeIntervals?: BuffInterval
   // walks it treating a still-`pending` target as a Miss for combo purposes only.
   const rows = tx
     .exec<TargetRow>(
-      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, c.t_ms AS t_ms " +
+      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, c.t_ms AS t_ms, c.max_window_ms AS max_window_ms " +
         "FROM target_judgements j " +
         "JOIN chart_targets c ON c.round_id = j.round_id AND c.note_id = j.note_id AND c.kind = j.kind " +
         "WHERE j.round_id = ? AND j.player_id = ? " +
@@ -212,6 +241,12 @@ export function processBatch(tx: Tx, a: BatchArgs, judgeIntervals?: BuffInterval
     const b = plausibilityBounds(ev.kind, row.t_ms, wide);
     const hitMs = row.t_ms + ev.dt;
     if (hitMs < b.lo || hitMs > b.hi) continue;
+    // A syntactically valid `dt` is not proof that the hit has happened.
+    // Reject claims materially ahead of the server clock, and reject packets
+    // received after this target's persisted sweep deadline even if an alarm
+    // has not run yet. `max_window_ms` is read from the same chart_targets row
+    // used by sweepDueTargets, so the two paths share one late boundary.
+    if (!isServerTimeEligible(row.t_ms, hitMs, a.recvServerSongMs, row.max_window_ms)) continue;
     // (tail) HEAD ELIGIBLE: the same note's head must itself be a hit — one
     // named predicate over the grade, not the state.
     if (ev.kind === "tail") {
@@ -294,7 +329,7 @@ export function processBatch(tx: Tx, a: BatchArgs, judgeIntervals?: BuffInterval
   // ack and the commit are one unit.
   const postRows = tx
     .exec<TargetRow>(
-      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, j.dt_ms AS dt_ms, c.t_ms AS t_ms " +
+      "SELECT j.note_id AS note_id, j.kind AS kind, j.state AS state, j.grade AS grade, j.dt_ms AS dt_ms, c.t_ms AS t_ms, c.max_window_ms AS max_window_ms " +
         "FROM target_judgements j " +
         "JOIN chart_targets c ON c.round_id = j.round_id AND c.note_id = j.note_id AND c.kind = j.kind " +
         "WHERE j.round_id = ? AND j.player_id = ? " +

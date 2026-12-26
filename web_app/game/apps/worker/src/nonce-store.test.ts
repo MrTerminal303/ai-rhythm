@@ -58,10 +58,10 @@ class HarnessNonceStore implements NonceStore {
     this.sql.exec("INSERT OR REPLACE INTO nonces (nonce, expires_ms) VALUES (?, ?)", nonce, expiresAtMs);
   }
 
-  async consume(nonce: string, expiresAtMs: number): Promise<boolean> {
+  async consume(nonce: string, nowMs: number, expiresAtMs: number): Promise<boolean> {
     let claimed = false;
     this.sql.transactionSync(() => {
-      this.sql.exec("DELETE FROM nonces WHERE expires_ms < ?", expiresAtMs);
+      this.sql.exec("DELETE FROM nonces WHERE expires_ms < ?", nowMs);
       const existing = this.sql.exec<{ nonce: string }>("SELECT nonce FROM nonces WHERE nonce = ?", nonce).toArray();
       if (existing.length > 0) {
         claimed = false;
@@ -99,17 +99,26 @@ describe("NonceStore contract (node:sqlite harness)", () => {
   it("consume is ATOMIC: two concurrent claims — one wins, the other 401s", async () => {
     const store = new HarnessNonceStore(harnessSql());
     const [a, b] = await Promise.all([
-      store.consume("nonce-1", 9_999_999_999),
-      store.consume("nonce-1", 9_999_999_999),
+      store.consume("nonce-1", 1_000, 9_999_999_999),
+      store.consume("nonce-1", 1_000, 9_999_999_999),
     ]);
     expect([a, b].sort()).toEqual([false, true]);
   });
 
   it("an expired nonce can be re-consumed (the prune runs in the same tx)", async () => {
     const store = new HarnessNonceStore(harnessSql());
-    expect(await store.consume("n", 1000)).toBe(true);
-    expect(await store.consume("n", 1000)).toBe(false);
-    expect(await store.consume("n", 2000)).toBe(true); // the 1000-row is pruned
+    expect(await store.consume("n", 100, 1000)).toBe(true);
+    expect(await store.consume("n", 999, 2000)).toBe(false);
+    expect(await store.consume("n", 1001, 2000)).toBe(true); // expired rows are pruned by current time
+  });
+
+  it("a later nonce does not prune an earlier nonce that is still within its validity window", async () => {
+    const store = new HarnessNonceStore(harnessSql());
+    // The first signed request has a timestamp at the +30 s edge, so its
+    // replay record must remain until timestamp + 30 s (another 30 s ahead).
+    expect(await store.consume("nonce-a", 1_030_000, 1_060_000)).toBe(true);
+    expect(await store.consume("nonce-b", 1_030_001, 1_060_001)).toBe(true);
+    expect(await store.consume("nonce-a", 1_030_001, 1_060_001)).toBe(false);
   });
 
   it("the 10th call in 60 s is allowed, the 11th is 429-shaped", async () => {
@@ -158,8 +167,8 @@ describe("NonceStore contract (node:sqlite harness)", () => {
 describe("InMemoryNonceStore", () => {
   it("consume is one-shot", async () => {
     const s = new InMemoryNonceStore();
-    expect(await s.consume("n", 1)).toBe(true);
-    expect(await s.consume("n", 1)).toBe(false);
+    expect(await s.consume("n", 0, 1)).toBe(true);
+    expect(await s.consume("n", 0, 1)).toBe(false);
   });
 
   it("the rate limit isolates rooms", async () => {

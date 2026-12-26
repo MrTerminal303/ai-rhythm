@@ -29,8 +29,8 @@ describe("T57 worker release gate (T56 Case B)", () => {
   it("exactly 12 rows are release='v1'; the other 0 are release='v1.1' (T61: 11→12)", () => {
     expect(V1_SKILL_IDS).toHaveLength(12);
     expect(ALL_SKILL_IDS).toHaveLength(12);
-    const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(0);
+    const noV11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1");
+    expect(noV11).toHaveLength(12);
   });
 
   it("all 12 v1 rows have a real entry in IMPLEMENTED_GAMEPLAY_HANDLERS", () => {
@@ -46,11 +46,6 @@ describe("T57 worker release gate (T56 Case B)", () => {
   });
 
   it("all 0 v1.1 rows appear in RESERVED_GAMEPLAY_HANDLERS (T61: none remain)", () => {
-    for (const id of ALL_SKILL_IDS) {
-      if (SKILLS[id].release === "v1.1") {
-        expect(RESERVED_GAMEPLAY_HANDLERS[id], `v1.1 row '${id}' missing reserved stub`).toBeDefined();
-      }
-    }
     expect(RESERVED_GAMEPLAY_HANDLERS).toEqual({});
   });
 

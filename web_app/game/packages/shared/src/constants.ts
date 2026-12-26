@@ -46,6 +46,17 @@ export const KEY_COUNT = 4; // lane count — single source for zod literal + re
 // server batching. One source for DO + clients (W4 T2).
 export const GRACE_MS = 1000;
 export const PLAUSIBILITY_MARGIN_MS = 10;
+// A client-reported hit time may be slightly ahead of the Durable Object clock
+// because the browser clock anchor is estimated from ping/pong samples. Keep
+// that allowance small: it is a clock-estimation tolerance, not a gameplay
+// grace period. The server still rejects hits farther in the future.
+export const MAX_FUTURE_HIT_LEAD_MS = 50;
+
+// The browser queues judgement batches on a 200 ms cadence. Bound how long a
+// claimed hit may be held before reaching the RoomDO (200 ms batching plus a
+// 300 ms network/jitter budget). This is a policy ceiling, not a measured p99;
+// validate it against real multiplayer telemetry before a competitive release.
+export const MAX_HIT_DELIVERY_LAG_MS = 500;
 export const TAIL_WINDOW_MS = 150;
 export const SYNC_START_MS = 3500;
 export const PLAYING_TAIL_MS = 5000;
@@ -79,7 +90,7 @@ export const MAX_BEATMAP_INLINE_BYTES = 2_000_000; // P2-1 R25: DO-side pre-pars
 // source for the Worker's /audio/* routes + the RoomDO's HMAC signing).
 export const AUDIO_MAX_BYTES = 10 * 1024 * 1024; // 10 MB bucket-level cap
 export const AUDIO_MAX_DURATION_MS = 360_000; // P1-4 R25 (matches the audio_intents DDL CHECK)
-export const UPLOAD_URL_TTL_S = 30 * 60; // 30 min signed-URL TTL
+export const UPLOAD_URL_TTL_S = 2 * 60 * 60; // Supabase signed upload URL: 2 h (provider-defined)
 export const DOWNLOAD_URL_TTL_S = 30 * 60; // 30 min signed-URL TTL
 export const HMAC_WINDOW_MS = 30_000; // |now - ts| bound for the /audio/* HMAC envelope
 export const HMAC_KEY_VERSION = 1; // P1-4 R21: rotation = a coordinated bump on both sides (DECISIONS-logged)

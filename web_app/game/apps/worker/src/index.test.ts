@@ -11,11 +11,46 @@ type Handler = {
 };
 const handler = defaultExport as unknown as Handler;
 
-const fetchJson = async (path: string, init?: RequestInit, env: Record<string, unknown> = { COUNTER: null, ROOM: null, ALLOWED_ORIGINS: "" }) => {
+const fetchJson = async (path: string, init?: RequestInit, env: Record<string, unknown> = {
+  COUNTER: null,
+  ROOM: null,
+  ALLOWED_ORIGINS: "",
+  ENABLE_SMOKE_ROUTES: "true", // tests opt in; production defaults off
+}) => {
   const res = await handler.fetch(new Request(`https://worker.test${path}`, init), env);
   const body = await res.json();
-  return { status: res.status, body, contentType: res.headers.get("Content-Type") };
+  return { status: res.status, body, contentType: res.headers.get("Content-Type"), allow: res.headers.get("Allow") };
 };
+
+describe("legacy smoke routes are disabled unless explicitly enabled", () => {
+  it("hides /echo when the flag is absent", async () => {
+    const { status, body } = await fetchJson("/echo?msg=ping", undefined, {
+      COUNTER: null, ROOM: null, ALLOWED_ORIGINS: "",
+    });
+    expect(status).toBe(404);
+    expect(body).toEqual({ error: "not found" });
+  });
+
+  it("hides /ws when the flag is false and never resolves the counter DO", async () => {
+    let resolved = false;
+    const env = {
+      ENABLE_SMOKE_ROUTES: "false",
+      ALLOWED_ORIGINS: "",
+      COUNTER: {
+        idFromName: () => "smoke",
+        get: () => {
+          resolved = true;
+          return { fetch: async () => new Response(null, { status: 101 }) };
+        },
+      },
+      ROOM: null,
+    };
+    const { status, body } = await fetchJson("/ws", undefined, env);
+    expect(status).toBe(404);
+    expect(body).toEqual({ error: "not found" });
+    expect(resolved).toBe(false);
+  });
+});
 
 describe("worker /echo handler", () => {
   it("returns the msg with application/json content type", async () => {
@@ -29,6 +64,13 @@ describe("worker /echo handler", () => {
     const { status, body } = await fetchJson("/echo");
     expect(status).toBe(400);
     expect(body).toEqual({ error: "msg required" });
+  });
+
+  it("405 for methods other than GET", async () => {
+    const { status, body, allow } = await fetchJson("/echo?msg=ping", { method: "POST" });
+    expect(status).toBe(405);
+    expect(body).toEqual({ error: "method not allowed" });
+    expect(allow).toBe("GET");
   });
 
   it("403 for a cross-host Origin", async () => {
@@ -47,6 +89,28 @@ describe("worker /health handler", () => {
     expect(first.body).toEqual({ ok: true, cached: false }); // first hit populates the cache
     const second = await fetchJson("/health");
     expect(second.body).toEqual({ ok: true, cached: true }); // within TTL → cached
+  });
+
+  it("405 for methods other than GET", async () => {
+    const { status, body, allow } = await fetchJson("/health", { method: "POST" });
+    expect(status).toBe(405);
+    expect(body).toEqual({ error: "method not allowed" });
+    expect(allow).toBe("GET");
+  });
+});
+
+describe("worker /ws smoke WebSocket route", () => {
+  it("405 for methods other than GET", async () => {
+    const { status, body, allow } = await fetchJson("/ws", { method: "POST" });
+    expect(status).toBe(405);
+    expect(body).toEqual({ error: "method not allowed" });
+    expect(allow).toBe("GET");
+  });
+
+  it("426 when the GET request does not ask for a WebSocket upgrade", async () => {
+    const { status, body } = await fetchJson("/ws");
+    expect(status).toBe(426);
+    expect(body).toEqual({ error: "websocket upgrade required" });
   });
 });
 
@@ -79,9 +143,9 @@ interface StubNamespace {
 
 function makeStubNamespace(fetchImpl: (r: Request) => Response): {
   ns: StubNamespace;
-  calls: { url: string; method: string; headers: Headers }[];
+  calls: { url: string; method: string; headers: Headers; hasBody: boolean }[];
 } {
-  const calls: { url: string; method: string; headers: Headers }[] = [];
+  const calls: { url: string; method: string; headers: Headers; hasBody: boolean }[] = [];
   // T15: capture every code the Worker minted — the 201 body assertion needs
   // the WRAPPER's code without re-deriving it (the DO never knows it; it is
   // the DO's NAME).
@@ -96,7 +160,7 @@ function makeStubNamespace(fetchImpl: (r: Request) => Response): {
     get: (_name: string): StubDO => ({
       fetch: (r: Request): Promise<Response> => {
         ns.getCalled = true;
-        calls.push({ url: r.url, method: r.method, headers: r.headers });
+        calls.push({ url: r.url, method: r.method, headers: r.headers, hasBody: r.body !== null });
         return Promise.resolve(fetchImpl(r));
       },
     }),
@@ -116,7 +180,7 @@ describe("worker POST /room", () => {
     );
     const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
     const res = await handler.fetch(
-      new Request("https://worker.test/room", { method: "POST", body: "{}" }),
+      new Request("https://worker.test/room", { method: "POST" }),
       env,
     );
     expect(res.status).toBe(201);
@@ -129,6 +193,7 @@ describe("worker POST /room", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://do/create");
     expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.hasBody).toBe(false); // unused legacy client payload is not copied into the DO request
   });
 
   it("retries on 409 collision — ≤5 attempts, then 503", async () => {
@@ -137,13 +202,23 @@ describe("worker POST /room", () => {
     );
     const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
     const res = await handler.fetch(
-      new Request("https://worker.test/room", { method: "POST", body: "{}" }),
+      new Request("https://worker.test/room", { method: "POST" }),
       env,
     );
     expect(res.status).toBe(503);
     expect(calls).toHaveLength(5);
     // every attempt rewrites to /create
     for (const c of calls) expect(c.url).toBe("https://do/create");
+  });
+
+  it("405 for methods other than POST or OPTIONS and advertises allowed methods", async () => {
+    const { ns } = makeStubNamespace(() => Response.json({ code: "234567" }, { status: 201 }));
+    const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
+    const res = await handler.fetch(new Request("https://worker.test/room", { method: "GET" }), env);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe("POST, OPTIONS");
+    expect(await res.json()).toEqual({ error: "method not allowed" });
+    expect(ns.getCalled).toBe(false);
   });
 
   it("returns 403 for a foreign origin", async () => {
@@ -181,7 +256,51 @@ describe("worker POST /room", () => {
   });
 });
 
+describe("worker GET /ws smoke route", () => {
+  it("returns 426 with Upgrade: websocket when the request is not an upgrade", async () => {
+    const { ns } = makeStubNamespace(() => new Response(null, { status: 101 }));
+    const env = { COUNTER: ns, ROOM: null, ALLOWED_ORIGINS: "", ENABLE_SMOKE_ROUTES: "true" };
+    const res = await handler.fetch(new Request("https://worker.test/ws"), env);
+    expect(res.status).toBe(426);
+    expect(res.headers.get("Upgrade")).toBe("websocket");
+    expect(ns.getCalled).toBe(false);
+  });
+});
+
 describe("worker GET /room/:code/ws — rewrite-proof stub assertions", () => {
+  it("405 for methods other than GET before resolving the room", async () => {
+    const { ns } = makeStubNamespace(() => new Response(null, { status: 101 }));
+    const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
+    const res = await handler.fetch(new Request("https://worker.test/room/234567/ws", { method: "POST" }), env);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe("GET");
+    expect(await res.json()).toEqual({ error: "method not allowed" });
+    expect(ns.getCalled).toBe(false);
+  });
+  it("426 when the GET request does not ask for a WebSocket upgrade before resolving the room", async () => {
+    const { ns, calls } = makeStubNamespace(() => new Response(null, { status: 101 }));
+    const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
+    const res = await handler.fetch(new Request("https://worker.test/room/234567/ws"), env);
+    expect(res.status).toBe(426);
+    expect(res.headers.get("Upgrade")).toBe("websocket");
+    expect(await res.json()).toEqual({ error: "websocket upgrade required" });
+    expect(ns.getCalled).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("426 for a non-websocket Upgrade value before resolving the room", async () => {
+    const { ns, calls } = makeStubNamespace(() => new Response(null, { status: 101 }));
+    const env = { COUNTER: null, ROOM: ns, ALLOWED_ORIGINS: "" };
+    const res = await handler.fetch(new Request("https://worker.test/room/234567/ws", {
+      headers: { Upgrade: "h2c" },
+    }), env);
+    expect(res.status).toBe(426);
+    expect(res.headers.get("Upgrade")).toBe("websocket");
+    expect(await res.json()).toEqual({ error: "websocket upgrade required" });
+    expect(ns.getCalled).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
   it("a valid code reaches the DO at /ws with Upgrade headers intact, and the DO's status is returned", async () => {
     // In workerd the DO returns 101 + `webSocket` (Response.webSocket is a
     // Worker-only field, not constructable in undici). The test asserts the

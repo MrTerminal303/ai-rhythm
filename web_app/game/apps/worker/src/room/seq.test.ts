@@ -72,10 +72,15 @@ async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; gu
   await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   const guestId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
   return { host, guest, sel, hostId, guestId };
 }
+
+const setServerSongTime = (h: Harness, songMs: number): void => {
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - songMs).toArray();
+};
 
 const lastSeq = (h: Harness, playerId: string) =>
   h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", playerId).one().last_seq;
@@ -118,7 +123,9 @@ describe("seq — replay, conflict, stale, gap, all-invalid", () => {
   it("seq < last_seq → stale_seq", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId } = await playing(h, doer);
+    setServerSongTime(h, 0);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+    setServerSongTime(h, 500);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 1, kind: "tap", dt: 0 }] });
     // Now last_seq = 2; a seq 1 that is NOT the stored payload is stale.
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 9, kind: "tap", dt: 0 }] });
@@ -186,6 +193,7 @@ describe("seq — replay, conflict, stale, gap, all-invalid", () => {
     const { h, doer } = await create();
     const { host, sel, hostId } = await playing(h, doer);
     // Report target 0 with a clean hit at seq 1.
+    setServerSongTime(h, 5);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 5 }] });
     const judgedRow = h.sql
       .exec<{ state: string; grade: string }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 0", hostId)
@@ -214,7 +222,8 @@ describe("seq — replay, conflict, stale, gap, all-invalid", () => {
   it("per-player ISOLATION: A grading note 42 leaves B's row for that target pending; B's own tap on 42 grades independently", async () => {
     const { h, doer } = await create();
     const { host, guest, sel, hostId, guestId } = await playing(h, doer);
-    // The short chart's note 42 (a tap at t=17000).
+    // The short chart's note 42 (a tap at t=17500).
+    setServerSongTime(h, 17510);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 42, kind: "tap", dt: 10 }] });
     const hostRow = h.sql
       .exec<{ state: string; grade: string }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 42", hostId)
@@ -226,6 +235,7 @@ describe("seq — replay, conflict, stale, gap, all-invalid", () => {
       "pending",
     );
     // B's own tap on 42 grades on B's own sequence, independently.
+    setServerSongTime(h, 17550);
     await send(doer, guest, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 42, kind: "tap", dt: 50 }] });
     const guestRow = h.sql
       .exec<{ state: string; grade: string; dt_ms: number }>("SELECT state, grade, dt_ms FROM target_judgements WHERE player_id = ? AND note_id = 42", guestId)

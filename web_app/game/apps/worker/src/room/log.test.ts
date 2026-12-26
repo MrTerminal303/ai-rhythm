@@ -88,8 +88,8 @@ function frames(ws: TestSocket): Record<string, unknown>[] {
   return ws.sent.map((f) => JSON.parse(f) as Record<string, unknown>);
 }
 
-/** Bring the room to PLAYING with the short pool; anchor `start_at_ms = 0`
- *  so `recvServerSongMs = nowMs` (deterministic log timestamps). */
+/** Bring the room to PLAYING with the short pool; anchor `start_at_ms` to the
+ *  current wall clock so the initial receive time is near song-time zero. */
 async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; guest: TestSocket; sel: string; hostId: string; guestId: string }> {
   const host = makeSocket();
   const guest = makeSocket();
@@ -103,7 +103,7 @@ async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; gu
   await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
-  h.sql.exec("UPDATE rounds SET start_at_ms = 0").toArray();
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   const guestId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
   return { host, guest, sel, hostId, guestId };
@@ -357,6 +357,9 @@ describe("replayDecisions — the §5.6d cross-check from the log alone", () => 
       .toArray();
     for (let i = 0; i < targetList.length; i += 1) {
       const t = targetList[i]!;
+      // Each target is a distinct input time; don't bundle future notes into
+      // an artificially early packet in the server-clock validation test.
+      h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - t.t_ms).toArray();
       await send(doer, host, {
         type: "judge_batch",
         roundId: sel,
@@ -415,6 +418,7 @@ describe("replayDecisions — the §5.6d cross-check from the log alone", () => 
       .toArray();
     for (let i = 0; i < targetList.length; i += 1) {
       const t = targetList[i]!;
+      h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - t.t_ms).toArray();
       await send(doer, host, {
         type: "judge_batch",
         roundId: sel,

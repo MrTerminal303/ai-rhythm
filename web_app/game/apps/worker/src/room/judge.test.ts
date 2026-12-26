@@ -63,6 +63,10 @@ function frames(ws: TestSocket): Record<string, unknown>[] {
   return ws.sent.map((f) => JSON.parse(f) as Record<string, unknown>);
 }
 
+function setServerSongTime(h: Harness, songMs: number): void {
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - songMs).toArray();
+}
+
 async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; guest: TestSocket; sel: string; hostId: string; guestId: string }> {
   const host = openSocket(h, doer);
   const guest = openSocket(h, doer);
@@ -74,6 +78,7 @@ async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; gu
   await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   const guestId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
   return { host, guest, sel, hostId, guestId };
@@ -84,9 +89,9 @@ async function playing(h: Harness, doer: RoomDO): Promise<{ host: TestSocket; gu
  *  quantities. */
 describe("shared-constant agreement", () => {
   it("plausibilityBounds(lo/hi) uses the per-kind window + margin + grace the shared constants define", () => {
-    expect(plausibilityBounds("tap", 1000)).toEqual({ lo: 1000 - 110 - 10, hi: 1000 + 110 + 10 + 1000 });
-    expect(plausibilityBounds("head", 1000)).toEqual({ lo: 1000 - 110 - 10, hi: 1000 + 110 + 10 + 1000 });
-    expect(plausibilityBounds("tail", 1000)).toEqual({ lo: 1000 - 150 - 10, hi: 1000 + 150 + 10 + 1000 });
+    expect(plausibilityBounds("tap", 1000, false)).toEqual({ lo: 1000 - 110 - 10, hi: 1000 + 110 + 10 + 1000 });
+    expect(plausibilityBounds("head", 1000, false)).toEqual({ lo: 1000 - 110 - 10, hi: 1000 + 110 + 10 + 1000 });
+    expect(plausibilityBounds("tail", 1000, false)).toEqual({ lo: 1000 - 150 - 10, hi: 1000 + 150 + 10 + 1000 });
     // The grade table the scoring uses — spot-check the shared constants.
     expect(grade(0)).toBe("perfect");
     expect(grade(35)).toBe("perfect");
@@ -108,6 +113,7 @@ describe("acceptance/grade split — durable effects", () => {
   it("tap at |dt| 110 (the inclusive edge) is accepted and graded good; 111 is dropped (target stays pending, no event_log row)", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId } = await playing(h, doer);
+    setServerSongTime(h, 110);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 110 }] });
     const row110 = h.sql
       .exec<{ state: string; grade: string | null }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 0", hostId)
@@ -116,12 +122,12 @@ describe("acceptance/grade split — durable effects", () => {
     expect(row110.grade).toBe("good");
     h.sql.close();
 
-    const h2 = { ...(await create()) } as never;
   });
 
   it("a dropped event (111) leaves the target pending and writes NO event_log row for it", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId } = await playing(h, doer);
+    setServerSongTime(h, 611);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 1, kind: "tap", dt: 111 }] });
     const row = h.sql
       .exec<{ state: string; grade: string | null }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 1", hostId)
@@ -142,14 +148,13 @@ describe("acceptance/grade split — durable effects", () => {
   it("a tail at |dt| 150 (the inclusive edge) is accepted and graded miss; the event_log records it", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId } = await playing(h, doer);
+    setServerSongTime(h, 3000);
     await send(doer, host, {
-      type: "judge_batch",
-      roundId: sel,
-      seq: 1,
-      events: [
-        { noteId: 7, kind: "head", dt: 0 },
-        { noteId: 7, kind: "tail", dt: 150 },
-      ],
+      type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 0 }],
+    });
+    setServerSongTime(h, 4150);
+    await send(doer, host, {
+      type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 150 }],
     });
     const row = h.sql
       .exec<{ state: string; grade: string | null }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 7 AND kind = 'tail'", hostId)
@@ -159,8 +164,8 @@ describe("acceptance/grade split — durable effects", () => {
     const batchRows = h.sql
       .exec<{ outcomes_json: string }>("SELECT outcomes_json FROM event_log WHERE player_id = ? AND entry_kind = 'batch'", hostId)
       .toArray();
-    expect(batchRows.length).toBeGreaterThanOrEqual(1);
-    const outcomes = JSON.parse(batchRows[0]!.outcomes_json) as { noteId: number; kind: string; grade: string }[];
+    expect(batchRows.length).toBe(2);
+    const outcomes = JSON.parse(batchRows[1]!.outcomes_json) as { noteId: number; kind: string; grade: string }[];
     expect(outcomes).toContainEqual({ noteId: 7, kind: "tail", grade: "miss" });
     h.sql.close();
   });
@@ -197,6 +202,7 @@ describe("per-player isolation", () => {
   it("A grading note 42 leaves B's row for that target pending; B's own tap on 42 grades independently", async () => {
     const { h, doer } = await create();
     const { host, guest, sel, hostId, guestId } = await playing(h, doer);
+    setServerSongTime(h, 17500);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 42, kind: "tap", dt: 0 }] });
     // A's row is judged; B's row for the SAME target is untouched (per-player).
     expect(h.sql.exec<{ state: string; grade: string }>("SELECT state, grade FROM target_judgements WHERE player_id = ? AND note_id = 42", hostId).one()).toEqual({
@@ -205,6 +211,7 @@ describe("per-player isolation", () => {
     });
     expect(h.sql.exec<{ state: string }>("SELECT state FROM target_judgements WHERE player_id = ? AND note_id = 42", guestId).one().state).toBe("pending");
     // B's own tap on 42 grades on B's own sequence, independently.
+    setServerSongTime(h, 17575);
     await send(doer, guest, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 42, kind: "tap", dt: 75 }] });
     const guestRow = h.sql.exec<{ state: string; grade: string; dt_ms: number }>(
       "SELECT state, grade, dt_ms FROM target_judgements WHERE player_id = ? AND note_id = 42",

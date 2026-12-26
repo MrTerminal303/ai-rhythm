@@ -7,8 +7,8 @@
 // `/audio/*` handler obtains the singleton via
 // `env.NONCE_DO.getByName("nonce")`.
 //
-// The `consume` UPSERT is the ATOMIC check-and-set (the production replay
-// gate); `seen`/`remember` are test helpers ONLY. The rate limit lives in
+// `consume` runs an atomic prune/check/insert inside transactionSync (the
+// production replay gate); `seen`/`remember` are test helpers ONLY. The rate limit lives in
 // `rate_limit_hits` (hit_id AUTOINCREMENT PK — same-millisecond calls do
 // not collide; a (roomId, hit_ts_ms) INDEX, NOT a composite PK) and is
 // pruned to the last 60 s inside the same transactionSync.
@@ -28,9 +28,9 @@ type DurableObjectState = ConstructorParameters<typeof DurableObject>[0];
 export interface NonceStore {
   seen(nonce: string, expiresAtMs: number): boolean;
   remember(nonce: string, expiresAtMs: number): void;
-  /** ATOMIC check-and-set: INSERT-or-detect-existing in ONE statement;
-   *  returns false iff the nonce was already consumed. */
-  consume(nonce: string, expiresAtMs: number): Promise<boolean>;
+  /** ATOMIC check-and-set: prune rows expired at nowMs, then claim the nonce
+   *  until expiresAtMs. Returns false iff it was already consumed. */
+  consume(nonce: string, nowMs: number, expiresAtMs: number): Promise<boolean>;
   /** P1-3 R18 + P1-2 R19 — the durable per-room sliding-window rate
    *  limit (10 calls / 60 s / room). The `roomId` is HMAC-authenticated
    *  by the caller before this is consulted (P2-1 R24). */
@@ -90,13 +90,14 @@ export class NonceDO extends DurableObject<unknown> implements NonceStore {
     );
   }
 
-  /** ATOMIC check-and-set: one INSERT with a NOT-EXISTS guard +
-   *  expiry-prune in the SAME transactionSync. Returns true iff this call
-   *  claimed the nonce (the first consumer); false = replay. */
-  async consume(nonce: string, expiresAtMs: number): Promise<boolean> {
+  /** ATOMIC check-and-set: prune rows whose expiry is earlier than the
+   *  CURRENT time, then insert the new nonce in the same transactionSync.
+   *  Never prune against this request's future expiry: doing so lets later
+   *  requests remove still-valid nonce claims and re-open a replay window. */
+  async consume(nonce: string, nowMs: number, expiresAtMs: number): Promise<boolean> {
     let claimed = false;
     this.tx(() => {
-      this.sql.exec("DELETE FROM nonces WHERE expires_ms < ?", expiresAtMs);
+      this.sql.exec("DELETE FROM nonces WHERE expires_ms < ?", nowMs);
       const existing = this.sql
         .exec<{ nonce: string }>("SELECT nonce FROM nonces WHERE nonce = ?", nonce)
         .toArray();
@@ -188,7 +189,10 @@ export class InMemoryNonceStore implements NonceStore {
     this.nonces.set(nonce, expiresAtMs);
   }
 
-  async consume(nonce: string, expiresAtMs: number): Promise<boolean> {
+  async consume(nonce: string, nowMs: number, expiresAtMs: number): Promise<boolean> {
+    for (const [storedNonce, expiry] of this.nonces) {
+      if (expiry < nowMs) this.nonces.delete(storedNonce);
+    }
     if (this.nonces.has(nonce)) return false;
     this.nonces.set(nonce, expiresAtMs);
     return true;

@@ -1,17 +1,14 @@
 // W5 T10 — Supabase Storage REST transport for the temp-audio bucket.
 // The secret API key (`sb_secret_…`, env `SUPABASE_STORAGE_SECRET`) is the
 // `apikey` header — NEVER the legacy service-role JWT, NEVER bundled to
-// the browser. The bucket enforces audio/* MIME + 10 MB at the platform
-// level; the Worker's structural check is the content-level gate.
+// the browser. The bucket-level 10 MiB cap is managed by the Supabase
+// migration; audio format/structure validation is performed by the Worker.
 
-import {
-  DOWNLOAD_URL_TTL_S,
-  UPLOAD_URL_TTL_S,
-} from "@airhythm/shared";
+import { DOWNLOAD_URL_TTL_S } from "@airhythm/shared";
 
-// P1-5 R25 — bounded reads: `getObjectBytes` aborts past the cap + 1 byte
-// (the structural check never sees a >10 MB buffer).
-const BOUNDED_READ_LIMIT_BYTES = 10 * 1024 * 1024 + 1;
+// Chapter 4 review: enforce the 10 MiB limit while streaming from Storage;
+// never aggregate an unbounded body merely because Content-Length is absent.
+const MAX_OBJECT_BYTES = 10 * 1024 * 1024;
 
 /** W5 T20b F1 — the production default. `storageBase` (env-driven since
  * b9a12e0) overrides it; a local e2e points it at the Supabase Storage
@@ -38,12 +35,13 @@ async function mintSignedUrl(
   sbSecret: string,
   bucket: string,
   path: string,
-  ttlS: number,
   kind: "upload" | "download",
   storageBase: string,
+  expiresInS?: number,
 ): Promise<{ signedUrl: string }> {
   const endpoint =
     kind === "upload" ? "object/upload/sign" : "object/sign";
+  const isUpload = kind === "upload";
   const res = await fetch(
     `${storageBase}/${endpoint}/${bucket}/${encodeURIComponent(path)}`,
     {
@@ -51,14 +49,19 @@ async function mintSignedUrl(
       headers: headers(
         sbSecret,
         {
-          "Content-Type": "application/json",
-          // `x-upsert: false` — the upload-sign endpoint reads it from the
-          // header (supabase-js sends it as a header, not in the body), so a
-          // fresh path can't silently overwrite an existing object (P1-1 R37).
-          ...(kind === "upload" ? { "x-upsert": "false" } : {}),
+          ...(isUpload
+            ? {
+                // The upload-sign API uses x-upsert; Supabase documents its
+                // signed upload URL lifetime as provider-defined (2 hours),
+                // not a caller-supplied expiresIn value.
+                "x-upsert": "false",
+              }
+            : { "Content-Type": "application/json" }),
         },
       ),
-      body: JSON.stringify({ expiresIn: ttlS }),
+      // The download-sign endpoint accepts expiresIn. The upload-sign
+      // endpoint does not document that option and defaults to 2 hours.
+      ...(isUpload ? {} : { body: JSON.stringify({ expiresIn: expiresInS }) }),
     },
   );
   if (!res.ok) {
@@ -93,10 +96,9 @@ export function createSignedUploadUrl(a: {
   sbSecret: string;
   bucket: string;
   path: string;
-  ttlS?: number;
   storageBase?: string;
 }): Promise<{ signedUrl: string }> {
-  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? UPLOAD_URL_TTL_S, "upload", storageBaseOf(a));
+  return mintSignedUrl(a.sbSecret, a.bucket, a.path, "upload", storageBaseOf(a));
 }
 
 /** GET target (completed upload, P1-2 R38's `uploadUrlKind: "download"`). */
@@ -107,11 +109,12 @@ export function createSignedDownloadUrl(a: {
   ttlS?: number;
   storageBase?: string;
 }): Promise<{ signedUrl: string }> {
-  return mintSignedUrl(a.sbSecret, a.bucket, a.path, a.ttlS ?? DOWNLOAD_URL_TTL_S, "download", storageBaseOf(a));
+  return mintSignedUrl(a.sbSecret, a.bucket, a.path, "download", storageBaseOf(a), a.ttlS ?? DOWNLOAD_URL_TTL_S);
 }
 
-/** Bounded read (P1-05): abort past the cap; throw when the object is
- *  ABSENT or oversized so the route maps both to 409/404. */
+/** Bounded read: return at most 10 MiB. A definite 404 is tagged as absent;
+ *  an object exceeding the cap is tagged 413 so the route can distinguish it
+ *  from an incomplete upload (409) and from a Storage dependency failure (502). */
 export async function getObjectBytes(a: {
   sbSecret: string;
   bucket: string;
@@ -122,19 +125,51 @@ export async function getObjectBytes(a: {
   const res = await fetch(`${base}/object/${a.bucket}/${encodeURIComponent(a.path)}`, {
     headers: headers(a.sbSecret),
   });
-  if (res.status === 404 || res.status === 400) {
+  // Only a definite missing-key response is absence. A 400 can also mean a
+  // malformed request/path or another Storage error and must not be reported
+  // as a retryable missing object.
+  if (res.status === 404) {
     throw Object.assign(new Error("supabase-storage: object absent"), { status: 404 });
   }
   if (!res.ok) throw new Error(`supabase-storage: object read failed (HTTP ${res.status})`);
-  const cap = Number(res.headers.get("content-length")) || BOUNDED_READ_LIMIT_BYTES;
-  if (cap > BOUNDED_READ_LIMIT_BYTES - 1) {
-    throw Object.assign(new Error("supabase-storage: object oversized"), { status: 413 });
+
+  const declaredLength = res.headers.get("content-length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (Number.isFinite(parsedLength) && parsedLength > MAX_OBJECT_BYTES) {
+      await res.body?.cancel().catch(() => undefined);
+      throw Object.assign(new Error("supabase-storage: object oversized"), { status: 413 });
+    }
   }
-  const buf = await res.arrayBuffer();
-  if (buf.byteLength > 10 * 1024 * 1024) {
-    throw Object.assign(new Error("supabase-storage: object oversized"), { status: 413 });
+
+  // Enforce the byte cap while streaming. Checking arrayBuffer().byteLength
+  // after the read would still allocate the entire untrusted response when
+  // Content-Length is missing or incorrect.
+  if (res.body === null) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > MAX_OBJECT_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw Object.assign(new Error("supabase-storage: object oversized"), { status: 413 });
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
   }
-  return new Uint8Array(buf);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 /** P1-2 R38 — read-only existence probe (no mutation, no upsert). A
@@ -150,7 +185,12 @@ export async function objectExists(a: {
     `${storageBaseOf(a)}/object/info/${a.bucket}/${encodeURIComponent(a.path)}`,
     { headers: headers(a.sbSecret), method: "GET" },
   );
-  return res.status === 200;
+  if (res.status === 200) return true;
+  if (res.status === 404) return false;
+  // Only a definite 404 means "not uploaded yet". Treat auth, quota,
+  // throttling and Storage outages as indeterminate; callers must not
+  // mistake those failures for a missing object and mint a PUT URL.
+  throw new Error(`supabase-storage: object existence probe failed (HTTP ${res.status})`);
 }
 
 /** Idempotent delete with the G2/P1-6 R10 RESPONSE CLASSIFIER:

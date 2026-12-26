@@ -60,6 +60,8 @@ export interface FakeSocket {
 // resolves without reading the (rewritten) request URL.
 export interface DurableObjectStateLike {
   id: { name: string };
+  /** Optional deterministic clock seam used by timing-sensitive tests. */
+  nowMs?: () => number;
   storage: {
     sql: SqlLike;
     transactionSync<T>(fn: () => T): T;
@@ -90,7 +92,7 @@ export interface HarnessSql extends SqlLike {
  * The workerd runtime DOES enforce it; the schema test asserts the DDL
  * declares `STRICT` as the observable proof available under `node:sqlite`.
  */
-export function makeState(opts?: { code?: string }): {
+export function makeState(opts?: { code?: string; nowMs?: () => number }): {
   state: DurableObjectStateLike;
   sql: HarnessSql;
   sockets(): FakeSocket[];
@@ -185,6 +187,7 @@ export function makeState(opts?: { code?: string }): {
   return {
     state: {
       id: { name: code },
+      nowMs: opts?.nowMs,
       storage: {
         sql,
         transactionSync,
@@ -323,6 +326,7 @@ export function makeW4FixtureState(opts?: { code?: string }): {
   return {
     state: {
       id: { name: code },
+      nowMs: undefined,
       storage: {
         sql,
         transactionSync: makeTransactionSync(db),

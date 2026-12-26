@@ -4,7 +4,8 @@
 // paginated. The DO's own audio-cleanup events own the fast path; this
 // catches objects the DO never owned (crash before the cleanup event was
 // armed, an operator-rolled schema, a DO that never booted post-restart).
-// The self-report fails loudly when a run is > 24 h old (the cron missed).
+// The scheduled handler logs a best-effort run summary; external monitoring
+// must be configured separately if a missed-cron alert is required.
 
 import { AUDIO_RETENTION_ABANDONED_MS } from "@airhythm/shared";
 
@@ -41,11 +42,12 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
   const report: SweepReport = { scanned: 0, deleted: 0, errors: [], oldestObjectAgeMs: null };
   const f = a.fetchImpl ?? globalThis.fetch;
   const base = sweepStorageBase(a);
+  const candidates: string[] = [];
 
+  // Complete the read-only listing before deleting anything. Deleting from an
+  // earlier page while advancing an offset can shift later objects left and
+  // make the next offset skip objects in the same run.
   let offset = 0;
-  // Pagination: the Storage LIST API's `offset` cursor (idempotent — a
-  // re-run after a partial sweep re-lists from 0, and already-deleted
-  // keys simply don't appear).
   for (;;) {
     const listRes = await f(
       `${base}/object/list/${a.bucket}?limit=${PAGE_SIZE}&offset=${offset}`,
@@ -55,29 +57,46 @@ export async function runAudioSweep(a: SweepOptions): Promise<SweepReport> {
       report.errors.push(`list HTTP ${listRes.status}`);
       break;
     }
+
     const page = (await listRes.json()) as { name: string; lastModified?: string }[];
     if (page.length === 0) break;
+
     for (const obj of page) {
       report.scanned += 1;
-      const ageMs = obj.lastModified !== undefined ? nowMs - new Date(obj.lastModified).getTime() : null;
-      if (ageMs !== null && report.oldestObjectAgeMs === null) report.oldestObjectAgeMs = ageMs;
-      if (ageMs !== null && ageMs < AUDIO_RETENTION_ABANDONED_MS) continue; // still young
-      const delRes = await f(
-        `${base}/object/${a.bucket}/${obj.name}`,
-        { method: "DELETE", headers: { apikey: a.sbSecret } },
-      );
-      if (delRes.status === 404 || delRes.status === 200 || delRes.status === 202 || delRes.status === 204) {
-        report.deleted += 1;
-      } else {
-        // A 401/403/429/5xx is NOT a success (the G2/P1-6 R10 classifier):
-        // report + stop the page, let the next run retry.
-        report.errors.push(`delete ${obj.name}: HTTP ${delRes.status}`);
-        return report;
+      const modifiedAtMs = typeof obj.lastModified === "string" ? Date.parse(obj.lastModified) : Number.NaN;
+      if (!Number.isFinite(modifiedAtMs)) {
+        // Missing/invalid age is not proof that an object is abandoned.
+        // Keep it and surface the metadata problem for operator review.
+        report.errors.push(`list object ${obj.name}: missing or invalid lastModified`);
+        continue;
       }
+
+      const ageMs = Math.max(0, nowMs - modifiedAtMs);
+      report.oldestObjectAgeMs = report.oldestObjectAgeMs === null
+        ? ageMs
+        : Math.max(report.oldestObjectAgeMs, ageMs);
+      if (modifiedAtMs < cutoffMs) candidates.push(obj.name);
     }
-    offset += PAGE_SIZE;
+
+    offset += page.length;
     if (page.length < PAGE_SIZE) break;
   }
-  void cutoffMs;
+
+  // Only mutate the bucket after the offset-based listing is complete.
+  for (const name of candidates) {
+    const delRes = await f(
+      `${base}/object/${a.bucket}/${name}`,
+      { method: "DELETE", headers: { apikey: a.sbSecret } },
+    );
+    if (delRes.status === 404 || delRes.status === 200 || delRes.status === 202 || delRes.status === 204) {
+      report.deleted += 1;
+    } else {
+      // A 401/403/429/5xx is NOT a success. Stop so the next cron can retry
+      // the remaining candidates without turning an error into a deletion.
+      report.errors.push(`delete ${name}: HTTP ${delRes.status}`);
+      break;
+    }
+  }
+
   return report;
 }

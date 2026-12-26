@@ -21,6 +21,8 @@ export const ERROR_CODES = [
   "hash_mismatch",
   "room_full",
   "round_closed",
+  "not_owner",
+  "wrong_phase",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export const FATAL_ERROR_CODES = ["hash_mismatch", "room_full"] as const satisfies readonly ErrorCode[];
@@ -431,28 +433,39 @@ const oppMissSchema = z.strictObject({
   atMs: z.number(),
 });
 
-// W5 T5 — P1-5 R24 + P2-2 R25 + P2-5 R35: the DO→client reply frames for
-// the audio-transfer protocol. `upload_intent` + `download_url` correlate by
-// requestId; `audio_url_error` carries the 5-value code set (P2-5 R35
-// added `pool_audio_no_upload` — a separate typed reason from the four
-// generic URL errors; "timeout" is a CLIENT-LOCAL outcome, NOT a DO frame).
-// `audio_verify_error` (P1-1 R31) is the SEPARATE verify-step failure,
-// correlated by uploadId. P1-2 R38 — the `upload_intent` reply carries
-// `exists` + `uploadUrlKind` (the object-existence probe result; "download"
-// = skip the PUT and ack the existing object directly).
-const uploadIntentSchema = z.strictObject({
+// P2-5 R35: the DO→client reply frames for
+// the audio-transfer protocol. Older DO frames omit the existence fields and
+// still carry a signed PUT URL. Current frames are a strict two-branch
+// contract: fresh upload => upload URL; already-present object => reuse with
+// no URL capability at all (the browser re-hashes its local file and ACKs).
+const uploadIntentBase = {
   type: z.literal("upload_intent"),
   requestId: z.string(),
   uploadId: z.string(),
-  signedUrl: z.string(),
   objectKey: z.string(),
   expiresAtMs: z.number(),
-  // P1-2 R38 — optional on the WIRE: T9-era DOs reply without these (the
-  // client's `resolveAudioReply` defaults to a fresh upload); T10's DO
-  // replies with the Storage existence probe + URL kind.
+};
+// A single schema entry for the outer discriminated union — covers all three
+// wire shapes (legacy, fresh upload, reuse) with optional fields that are
+// only present in some branches. Runtime validation delegates to the
+// sub-schemas via `z.refine` to reject malformed combos.
+export const uploadIntentSchema = z.strictObject({
+  ...uploadIntentBase,
+  signedUrl: z.string().optional(),
   exists: z.boolean().optional(),
-  uploadUrlKind: z.enum(["upload", "download"]).optional(),
-});
+  uploadUrlKind: z.enum(["upload", "reuse"]).optional(),
+}).refine(
+  (v) => {
+    // legacy: no exists / uploadUrlKind fields at all
+    if (v.exists === undefined && v.uploadUrlKind === undefined) return v.signedUrl !== undefined;
+    // fresh upload: exists=false, kind=upload, must carry signedUrl
+    if (v.exists === false && v.uploadUrlKind === "upload") return v.signedUrl !== undefined;
+    // reuse: exists=true, kind=reuse, NO signedUrl allowed
+    if (v.exists === true && v.uploadUrlKind === "reuse") return v.signedUrl === undefined;
+    return false;
+  },
+  "upload_intent: invalid shape",
+);
 
 const downloadUrlSchema = z.strictObject({
   type: z.literal("download_url"),
@@ -465,7 +478,7 @@ const downloadUrlSchema = z.strictObject({
 const audioUrlErrorSchema = z.strictObject({
   type: z.literal("audio_url_error"),
   requestId: z.string(),
-  code: z.enum(["not_owner", "stale_selection", "expired", "server_error", "pool_audio_no_upload"]),
+  code: z.enum(["not_owner", "stale_selection", "expired", "server_error", "pool_audio_no_upload", "wrong_phase"]),
   message: z.string(),
 });
 
@@ -489,6 +502,16 @@ const errorSchema = z.strictObject({
   code: z.enum(ERROR_CODES),
   expectedSeq: z.number().optional(),
   roundId: z.string().optional(),
+  message: z.string().optional(),
+});
+
+// The picker’s transient progress is relayed only to the other joined player.
+// It is deliberately not persisted into the durable room snapshot.
+const opponentProgressSchema = z.strictObject({
+  type: z.literal("opponent_progress"),
+  slot: slotSchema,
+  stage: z.enum(["upload", "download", "decode"]),
+  pct: z.number().min(0).max(100),
 });
 
 // W5 T5 — P1-1 R31: `audio_verify_error` (a SEPARATE server→client frame,
@@ -581,6 +604,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   downloadUrlSchema,
   audioUrlErrorSchema,
   audioVerifyErrorSchema,
+  opponentProgressSchema,
   fxStartSchema,
   fxTelegraphSchema,
   fxBlockedSchema,

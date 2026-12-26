@@ -15,8 +15,8 @@ describe("§S ↔ SKILLS parity (T57 W6 contract)", () => {
   it("registry has 12 rows (12 v1 + 0 v1.1)", () => {
     expect(ALL_SKILL_IDS).toHaveLength(12);
     expect(V1_SKILL_IDS).toHaveLength(12);
-    const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    expect(v11).toHaveLength(0);
+    const noV11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1");
+    expect(noV11).toHaveLength(12);
   });
 
   // 2. V1 skill field values match §S table exactly

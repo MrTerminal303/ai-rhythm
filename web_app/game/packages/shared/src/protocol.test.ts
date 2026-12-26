@@ -77,6 +77,28 @@ describe("W5 phaseSchema", () => {
 // W5 — the new client->server messages
 // ---------------------------------------------------------------------------
 
+describe("server error and transient progress contracts", () => {
+  it("accepts the complete set of currently emitted RoomDO error frames", () => {
+    for (const code of ["not_owner", "wrong_phase"] as const) {
+      expect(serverMessageSchema.safeParse({ type: "error", code, message: "request refused" }).success).toBe(true);
+    }
+    expect(serverMessageSchema.safeParse({ type: "error", code: "bad_batch" }).success).toBe(true);
+    expect(serverMessageSchema.safeParse({ type: "error", code: "bad_batch", roundId: null }).success).toBe(false);
+  });
+
+  it("accepts bounded opponent progress with the sender slot", () => {
+    expect(serverMessageSchema.safeParse({
+      type: "opponent_progress", slot: "p1", stage: "upload", pct: 42,
+    }).success).toBe(true);
+    expect(serverMessageSchema.safeParse({
+      type: "opponent_progress", slot: "p3", stage: "upload", pct: 42,
+    }).success).toBe(false);
+    expect(serverMessageSchema.safeParse({
+      type: "opponent_progress", slot: "p1", stage: "upload", pct: 101,
+    }).success).toBe(false);
+  });
+});
+
 describe("W5 client->server additions", () => {
   it("KNOWN_TYPES derives the new client messages without a hand-listed set", () => {
     for (const t of [
@@ -273,7 +295,42 @@ describe("W5 server->client additions", () => {
         expiresAtMs: 1_800_000_000_000,
       }).success,
     ).toBe(true);
-    for (const code of ["not_owner", "stale_selection", "expired", "server_error", "pool_audio_no_upload"]) {
+    // Upload-intent is a strict discriminated two-branch contract, while the
+    // old pre-probe frame remains accepted for an in-flight compatibility window.
+    const commonIntent = {
+      type: "upload_intent",
+      requestId: "rq-upload",
+      uploadId: "u1",
+      objectKey: "temp-audio/ROOM/m/r/u1/audio.mp3",
+      expiresAtMs: 1_800_000_000_000,
+    };
+    expect(serverMessageSchema.safeParse({
+      ...commonIntent,
+      signedUrl: "https://example.com/upload?sig=abc",
+    }).success).toBe(true); // legacy fresh-upload frame
+    expect(serverMessageSchema.safeParse({
+      ...commonIntent,
+      signedUrl: "https://example.com/upload?sig=abc",
+      exists: false,
+      uploadUrlKind: "upload",
+    }).success).toBe(true); // current fresh-upload frame
+    expect(serverMessageSchema.safeParse({
+      ...commonIntent,
+      exists: true,
+      uploadUrlKind: "reuse",
+    }).success).toBe(true); // current reuse frame: no signed URL capability
+    expect(serverMessageSchema.safeParse({
+      ...commonIntent,
+      signedUrl: "https://example.com/download?sig=abc",
+      exists: true,
+      uploadUrlKind: "reuse",
+    }).success).toBe(false); // contradictory reuse frame must be rejected
+    expect(serverMessageSchema.safeParse({
+      ...commonIntent,
+      exists: true,
+      uploadUrlKind: "upload",
+    }).success).toBe(false); // flags must describe the same branch
+    for (const code of ["not_owner", "stale_selection", "expired", "server_error", "pool_audio_no_upload", "wrong_phase"]) {
       expect(
         serverMessageSchema.safeParse({ type: "audio_url_error", requestId: "rq-2", code, message: "m" }).success,
         `audio_url_error ${code}`,
@@ -404,8 +461,10 @@ describe("W5 server->client additions", () => {
     };
     const ok = serverMessageSchema.safeParse(doFxStart);
     expect(ok.success, "DO fx_start with songTimestampMs must validate").toBe(true);
-    if (ok.success && ok.data.type === "fx_start") {
-      expect(ok.data.songTimestampMs).toBe(12345);
+    if (ok.success) {
+      const d = ok.data as { type: string; songTimestampMs?: number };
+      expect(d.type).toBe("fx_start");
+      expect(d.songTimestampMs).toBe(12345);
     }
 
     // A frame without songTimestampMs MUST fail (strictObject):

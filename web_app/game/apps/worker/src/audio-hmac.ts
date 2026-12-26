@@ -68,8 +68,9 @@ export async function signRequest(a: {
 
 /** P0-3 — the verify side. timing-safe compare; |now - ts| <=
  *  HMAC_WINDOW_MS; the nonce is consumed ATOMICALLY via `consume` (one
- *  SQLite UPSERT — the seen()+remember() two-call TOCTOU is NOT the
- *  production path). The body is hashed as RECEIVED (never re-serialized). */
+ *  NonceDO transactionSync prune/check/insert sequence — the
+ *  seen()+remember() two-call TOCTOU is NOT the production path).
+ *  The body is hashed as RECEIVED (never re-serialized). */
 export async function verifyRequest(a: {
   key: string;
   headers: Headers;
@@ -83,11 +84,22 @@ export async function verifyRequest(a: {
   const tsHeader = a.headers.get("X-Request-Timestamp");
   const nonce = a.headers.get("X-Nonce");
   const auth = a.headers.get("Authorization");
-  if (tsHeader === null || nonce === null || auth === null || !auth.startsWith("Bearer ")) {
+  if (
+    tsHeader === null ||
+    nonce === null ||
+    nonce.length === 0 ||
+    nonce.length > 128 ||
+    auth === null ||
+    !auth.startsWith("Bearer ")
+  ) {
     return fail();
   }
+  // Match the published header contract exactly: decimal epoch milliseconds,
+  // not Number()-coercible whitespace/hex/fraction strings. Safe integers keep
+  // the freshness comparison exact in JavaScript.
+  if (!/^\d{1,16}$/.test(tsHeader)) return fail();
   const ts = Number(tsHeader);
-  if (!Number.isFinite(ts) || Math.abs(a.nowMs - ts) > HMAC_WINDOW_MS) return fail();
+  if (!Number.isSafeInteger(ts) || Math.abs(a.nowMs - ts) > HMAC_WINDOW_MS) return fail();
   const expected = await signRequest({
     key: a.key,
     timestampMs: ts,
@@ -98,7 +110,10 @@ export async function verifyRequest(a: {
   });
   if (!timingSafeEqualHex(auth.slice("Bearer ".length), expected)) return fail();
   // Atomic consume: false iff the nonce was already consumed (replay).
-  const fresh = await a.nonceStore.consume(nonce, a.nowMs + HMAC_WINDOW_MS);
+  // A request timestamp may be up to one HMAC window in the FUTURE. Retain
+  // its nonce until the final instant at which that signed timestamp could
+  // still pass the freshness check, not merely `now + window`.
+  const fresh = await a.nonceStore.consume(nonce, a.nowMs, ts + HMAC_WINDOW_MS);
   if (!fresh) return fail();
   return { ok: true };
 }

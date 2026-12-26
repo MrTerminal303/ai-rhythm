@@ -81,6 +81,7 @@ describe("createSignedUploadUrl / createSignedDownloadUrl", () => {
     // Supabase's upload-sign endpoint reads it from the `x-upsert` HEADER
     // (supabase-js sends it as a header), not the body.
     expect(call!.headers!["x-upsert"]).toBe("false");
+    expect(call!.body).toBeUndefined(); // Upload-sign lifetime is provider-defined (2 h); no unsupported expiresIn body.
   });
 
   it("download sign POSTs to /object/sign/ (requires the object to exist) without upsert", async () => {
@@ -94,6 +95,7 @@ describe("createSignedUploadUrl / createSignedDownloadUrl", () => {
     expect(call!.method).toBe("POST");
     expect(call!.headers!.apikey).toBe(SECRET);
     expect(call!.headers!["x-upsert"]).toBeUndefined();
+    expect(call!.body).toBe(JSON.stringify({ expiresIn: 30 * 60 })); // Download URL TTL remains app-configured at 30 min.
   });
 
   it("a non-2xx sign response throws (the DO reports audio_url_error server_error)", async () => {
@@ -105,13 +107,40 @@ describe("createSignedUploadUrl / createSignedDownloadUrl", () => {
 describe("getObjectBytes — the P1-05 bounded read", () => {
   it("throws status 404 when the object is absent", async () => {
     stubFetch(404, {}, "not found");
-    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toThrow();
+    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toMatchObject({ status: 404 });
   });
 
-  it("rejects a content-length past the cap + 1 byte (no 10 MB buffer reaches checkStructure)", async () => {
+  it("treats a 400 Storage response as a dependency/request failure, not object absence", async () => {
+    stubFetch(400, {}, "bad storage request");
+    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toThrow(/HTTP 400/);
+  });
+
+  it("rejects a declared content-length past 10 MiB before reading the body", async () => {
     const calls = stubFetch(200, { "Content-Length": String(10 * 1024 * 1024 + 1) });
-    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toThrow(/oversized/);
-    expect(calls).toHaveLength(1); // the read is aborted, not buffered
+    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toMatchObject({ status: 413 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("enforces the 10 MiB cap while streaming when Content-Length is absent", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const first = new Uint8Array(6 * 1024 * 1024);
+    const second = new Uint8Array(5 * 1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(first);
+        else if (pulls === 2) controller.enqueue(second);
+        else controller.enqueue(new Uint8Array(1));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 200 })));
+    await expect(getObjectBytes({ ...common, path: "k" })).rejects.toMatchObject({ status: 413 });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
   });
 
   it("reads a small object and returns its exact bytes", async () => {
@@ -132,6 +161,13 @@ describe("objectExists — the P1-2 R38 read-only probe", () => {
   it("is false on a 404 (absent object = upload not completed, P1-2 R38)", async () => {
     stubFetch(404, {}, "gone");
     await expect(objectExists({ ...common, path: "k" })).resolves.toBe(false);
+  });
+
+  it("throws on indeterminate Storage failures instead of treating them as absent", async () => {
+    for (const status of [400, 401, 403, 429, 500, 503]) {
+      stubFetch(status, {}, `storage error ${status}`);
+      await expect(objectExists({ ...common, path: "k" })).rejects.toThrow(/probe failed/);
+    }
   });
 });
 

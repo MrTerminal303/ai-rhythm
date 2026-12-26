@@ -1,7 +1,8 @@
 // W5 T10 — the /audio/* routes, wired before the DO forward.
-// P0-3: these paths are DO→Worker ONLY — the browser never reaches them
-// (no HMAC key; it receives signed URLs through DO-minted socket frames).
-// A browser request is 401'd at the HMAC gate before any logic runs.
+// P0-3: these paths are DO→Worker ONLY — browser clients receive scoped
+// Storage URLs through DO-minted socket frames. A browser POST without a
+// valid HMAC is rejected before business validation/rate limiting/Storage;
+// wrong methods are rejected first with 405.
 //
 // The NonceDO singleton is the durable replay + rate-limit state
 // (P0-6/G3): `env.NONCE_DO.getByName("nonce")`.
@@ -31,22 +32,23 @@ interface Env {
   ALLOWED_ORIGINS: string;
   HMAC_MASTER_SECRET: string;
   SUPABASE_STORAGE_SECRET: string;
+  /** Enable legacy /echo and counter /ws smoke routes only in local/test environments. */
+  ENABLE_SMOKE_ROUTES?: string;
 }
 
-// W4 T5: the POST /room forward now carries a BUFFERED body (T15) — the
-// 409-retry loop would otherwise re-forward the one-shot `request.body`
-// ReadableStream on every attempt (disturbed after the first DO forward).
+// POST /room intentionally has no request body. The display name is supplied
+// in the first WebSocket `join` frame after the room code is returned.
 
-// W2 smoke-test DO: no auth yet by design — auth is deferred to W4 (rooms get
-// real state and identity). Until then the only hardening is the Origin check
-// on /echo and /ws below (missing Origin = non-browser client, e.g. the smoke
-// script's fetch/undici WebSocket → allowed).
+// Legacy W2 smoke routes are intentionally opt-in. They are not part of the
+// public game API and must remain disabled in production. Origin checks below
+// are a browser cross-origin control, not an authentication mechanism.
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // W5 T10 — the /audio/* routes BEFORE the DO forward (P0-3 trust
-    // boundary: the HMAC gate runs before any other /audio/* logic).
+    // W5 T10 — route recognized /audio/* paths before any Durable Object
+    // forward. The audio handler enforces method → bounded body → HMAC →
+    // strict validation → rate/path guards → Storage.
     if (url.pathname.startsWith("/audio/")) {
       // The stub is typed fetcher-only; the NonceDO's RPC/`fetch` surface is
       // what the routes use, so downcast to the contract they consume.
@@ -69,6 +71,7 @@ export default {
     }
 
     if (url.pathname === "/health") {
+      if (request.method !== "GET") return methodNotAllowed("GET");
       const wantDb = url.searchParams.get("db") === "1";
       if (!wantDb) {
         const now = Date.now();
@@ -85,6 +88,8 @@ export default {
     }
 
     if (url.pathname === "/echo") {
+      if (env.ENABLE_SMOKE_ROUTES !== "true") return json({ error: "not found" }, 404);
+      if (request.method !== "GET") return methodNotAllowed("GET");
       if (!originAllowed(request, env.ALLOWED_ORIGINS)) return json({ error: "origin not allowed" }, 403);
       const msg = url.searchParams.get("msg");
       if (msg === null) return json({ error: "msg required" }, 400);
@@ -92,6 +97,11 @@ export default {
     }
 
     if (url.pathname === "/ws") {
+      if (env.ENABLE_SMOKE_ROUTES !== "true") return json({ error: "not found" }, 404);
+      if (request.method !== "GET") return methodNotAllowed("GET");
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return withHeader(json({ error: "websocket upgrade required" }, 426), "Upgrade", "websocket");
+      }
       if (!originAllowed(request, env.ALLOWED_ORIGINS)) return json({ error: "origin not allowed" }, 403);
       // ONE deterministic DO named "smoke": a unique name per run would leave a new
       // persistent named DO in production forever (stored DOs are never garbage-collected).
@@ -101,8 +111,8 @@ export default {
       return env.COUNTER.get(stub).fetch(request);
     }
 
-    // W4 T5: room transport. The DO is resolved via env.ROOM — namespace only,
-    // no class import (T7 adds `export { RoomDO }`).
+    // Room transport. The DO is resolved via env.ROOM; the Worker validates the
+    // public handshake and forwards only a normalized /ws request to the DO.
     if (url.pathname === "/room") {
       if (request.method === "OPTIONS") {
         return new Response(null, {
@@ -110,7 +120,7 @@ export default {
           headers: preflightHeaders(request.headers.get("Origin"), env.ALLOWED_ORIGINS),
         });
       }
-      if (request.method !== "POST") return roomJson(env, request, { error: "method not allowed" }, 405);
+      if (request.method !== "POST") return withAllow(roomJson(env, request, { error: "method not allowed" }, 405), "POST, OPTIONS");
       if (!originAllowed(request, env.ALLOWED_ORIGINS)) return roomJson(env, request, { error: "origin not allowed" }, 403);
       // T15: the actual POST answers ride the same ACAO + Vary pair as the
       // preflight — `corsHeaders` mirrors an allowlisted origin and omits
@@ -119,12 +129,10 @@ export default {
       // CORS-checked page can READ them (the spec's `ac`/`vary` asserts).
       const cors = corsHeaders(request.headers.get("Origin"), env.ALLOWED_ORIGINS);
       cors.set("Access-Control-Expose-Headers", "Access-Control-Allow-Origin, Vary");
-      // Buffer the body ONCE. The Room DO's `createRoom` does not read it, but
-      // the 409-retry loop would otherwise re-forward the SAME `request.body`
-      // ReadableStream on every attempt — a one-shot stream that is disturbed
-      // after the first DO forward. Forwarding a buffered body keeps the loop
-      // safe and the DO path unchanged (the DO still gets the reservation).
-      const bodyText = await request.text();
+      // Room creation has no request body: the display name is applied later
+      // by the WebSocket `join` frame. Do not buffer/forward an unused body;
+      // this keeps the public create endpoint from allocating arbitrary input
+      // while retrying room-code collisions.
       // Spec §5.4: the DO is the collision authority (single INSERT ON CONFLICT
       // DO NOTHING). The Worker mints a fresh code, forwards it to the DO, and
       // retries on a 409 — up to 5 attempts, then 503. Never check-then-create.
@@ -139,8 +147,6 @@ export default {
         const stub = env.ROOM.idFromName(code);
         const res = await env.ROOM.get(stub).fetch(new Request("https://do/create", {
           method: "POST",
-          headers: request.headers,
-          body: bodyText,
         }));
         if (res.status === 409) continue; // the DO's collision — mint another
         if (res.status !== 201) {
@@ -163,6 +169,10 @@ export default {
 
     const roomWsMatch = /^\/room\/([^/]+)\/ws$/.exec(url.pathname);
     if (roomWsMatch !== null) {
+      if (request.method !== "GET") return withAllow(roomJson(env, request, { error: "method not allowed" }, 405), "GET");
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return withHeader(roomJson(env, request, { error: "websocket upgrade required" }, 426), "Upgrade", "websocket");
+      }
       const code = roomWsMatch[1]!; // ^\/([^/]+)\/$ guarantees a non-empty capture
       // Shape guard FIRST, before `idFromName` — a malformed code must never
       // name an unrelated DO (a DO name can be any string).
@@ -192,10 +202,10 @@ export default {
     return json({ error: "not found" }, 404);
   },
 
-  /** W5 T10 — the nightly backstop sweep (Step 6b). Best-effort, NOT a
-   *  scheduler: the DO's own `audio_cleanup` events own the fast path; this
-   *  catches objects the DO never owned. The `.github/workflows/audio-sweep.yml`
-   *  cron triggers it and fails loudly when no run has succeeded in 24 h. */
+  /** W5 T10 — the nightly best-effort backstop sweep. The DO's own
+   *  `audio_cleanup` events own the fast path; this scheduled handler catches
+   *  abandoned objects the DO no longer owns. Operational monitoring is not
+   *  implemented by this repository-level handler. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       runAudioSweep({
@@ -231,4 +241,19 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json; charset=utf-8" },
   });
+}
+
+function methodNotAllowed(allow: string): Response {
+  const response = json({ error: "method not allowed" }, 405);
+  return withAllow(response, allow);
+}
+
+function withAllow(response: Response, allow: string): Response {
+  return withHeader(response, "Allow", allow);
+}
+
+function withHeader(response: Response, name: string, value: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set(name, value);
+  return new Response(response.body, { status: response.status, headers });
 }

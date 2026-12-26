@@ -6,7 +6,7 @@
 // `idFromName()`); the harness fills it via `makeState({ code })`. The DO's
 // routes are the REWRITTEN paths the Worker forwards: POST /create, GET /ws.
 import { describe, expect, it } from "vitest";
-import { poolSlot } from "@airhythm/shared";
+import { poolSlot, serverMessageSchema } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./room/attachment.js";
 import { RoomDO } from "./room-do.js";
 import { makeState } from "./test-harness.js";
@@ -669,7 +669,7 @@ function doer_drop(doer: RoomDO, ws: TestSocket): void {
 // replies `upload_intent` through the signed-URL route. This test exercises
 // the happy path with a mocked SELF binding so the route resolves without
 // a live Worker.
-describe("W5 T20b F1 — request_upload_intent reply carries uploadId", () => {
+describe("request_upload_intent — upload state and typed refusal contract", () => {
   // Create the room row with a custom env (mock SELF binding + HMAC secret),
   // mirroring `create()` but passing the env to the DO constructor.
   async function createWithAudioEnv(): Promise<{ h: Harness; doer: RoomDO }> {
@@ -678,7 +678,7 @@ describe("W5 T20b F1 — request_upload_intent reply carries uploadId", () => {
       SELF: {
         fetch: async (_req: Request) =>
           new Response(
-            JSON.stringify({ signedUrl: "https://upload.local/mock", expiresAtMs: 9_999_999_999 }),
+            JSON.stringify({ signedUrl: "https://upload.local/mock", expiresAtMs: Date.now() + 7_200_000, exists: false, uploadUrlKind: "upload" }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
       },
@@ -705,7 +705,116 @@ describe("W5 T20b F1 — request_upload_intent reply carries uploadId", () => {
     expect((uploadIntent!.uploadId as string).length).toBeGreaterThan(0);
     expect(uploadIntent!.objectKey, "objectKey must be present").toBeTruthy();
     expect(uploadIntent!.signedUrl, "signedUrl must be present").toBeTruthy();
+    expect(uploadIntent).toMatchObject({ exists: false, uploadUrlKind: "upload" });
     h.sql.close();
+  });
+
+  it("forwards the Storage existence decision so a completed upload can skip PUT after refresh", async () => {
+    const h = makeState();
+    const env = {
+      SELF: {
+        fetch: async (_req: Request) =>
+          new Response(
+            JSON.stringify({ expiresAtMs: Date.now() + 7_200_000, exists: true, uploadUrlKind: "reuse" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+      },
+      HMAC_MASTER_SECRET: "test-master-secret-32bytes!!",
+    };
+    const doer = new RoomDO(h.state as never, env);
+    await doer.fetch(new Request("https://do/create", { method: "POST" }));
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "Host" });
+    await send(doer, ws, { type: "set_match_settings", format: "BO3" });
+    await send(doer, ws, { type: "request_upload_intent", requestId: "req-existing", ext: "mp3" });
+
+    const reply = frames(ws).find((frame) => frame.type === "upload_intent");
+    expect(reply).toMatchObject({ exists: true, uploadUrlKind: "reuse" });
+    expect(reply).not.toHaveProperty("signedUrl");
+    expect(serverMessageSchema.safeParse(reply).success).toBe(true);
+    h.sql.close();
+  });
+
+  it("emits a schema-valid wrong_phase audio_url_error before a picking phase opens", async () => {
+    const { h, doer } = await createWithAudioEnv();
+    const ws = openSocket(h, doer);
+    await send(doer, ws, { type: "join", displayName: "Host" });
+    await send(doer, ws, { type: "request_upload_intent", requestId: "req-wrong-phase", ext: "mp3" });
+
+    const refusal = frames(ws).find((frame) => frame.type === "audio_url_error");
+    expect(refusal).toMatchObject({ type: "audio_url_error", requestId: "req-wrong-phase", code: "wrong_phase" });
+    expect(serverMessageSchema.safeParse(refusal).success).toBe(true);
+    h.sql.close();
+  });
+
+  // W9 P0-2 — 4 fail-closed room anchor cases for `rounds.start_at_ms`.
+  // Each case answers round_closed without writing event log/ACK cache/sequence state.
+  describe("fail-closed room anchors: start_at_ms edge cases", () => {
+    it("answers round_closed when the rounds row has no start_at_ms column (NULL)", async () => {
+      const { h, doer } = await createWithAudioEnv();
+      const ws = openSocket(h, doer);
+      await send(doer, ws, { type: "join", displayName: "Host" });
+      await send(doer, ws, { type: "set_match_settings", format: "BO3" });
+      // Delete the start_at_ms value; the round has no anchor.
+      const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+      h.sql.exec("UPDATE rounds SET start_at_ms = NULL WHERE round_id = ?", sel).toArray();
+      await send(doer, ws, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+      expect(frames(ws)).toContainEqual({ type: "error", code: "round_closed", roundId: sel });
+      // Verify no sequence was consumed (still null: no commitJudge ran).
+      const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
+      expect(h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", hostId).one().last_seq).toBeNull();
+      h.sql.close();
+    });
+
+    it("answers round_closed when the rounds row has no start_at_ms row at all (deleted)", async () => {
+      const { h, doer } = await createWithAudioEnv();
+      const ws = openSocket(h, doer);
+      await send(doer, ws, { type: "join", displayName: "Host" });
+      await send(doer, ws, { type: "set_match_settings", format: "BO3" });
+      // Delete the entire rounds row — no anchor available.
+      const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+      h.sql.exec("DELETE FROM rounds WHERE round_id = ?", sel).toArray();
+      await send(doer, ws, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+      expect(frames(ws)).toContainEqual({ type: "error", code: "round_closed", roundId: sel });
+      // Verify no sequence was consumed.
+      const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
+      expect(h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", hostId).one().last_seq).toBeNull();
+      h.sql.close();
+    });
+
+    it("answers round_closed when the phase is not PLAYING (stale round anchor)", async () => {
+      const { h, doer } = await createWithAudioEnv();
+      const ws = openSocket(h, doer);
+      await send(doer, ws, { type: "join", displayName: "Host" });
+      // Keep phase as LOBBY (no active round_attempt_id yet); do NOT advance.
+      // The judge_batch handler should fail closed on the wrong phase.
+      const sel = h.sql.exec<{ round_attempt_id: string | null }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+      // A joined socket with a valid roundId in LOBBY → round_closed (phase gate).
+      await send(doer, ws, { type: "judge_batch", roundId: sel ?? "r1", seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+      expect(frames(ws)).toContainEqual({ type: "error", code: "round_closed", roundId: sel ?? "r1" });
+      // Verify no ACK cache was written (last_seq untouched).
+      const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
+      expect(h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", hostId).one().last_seq).toBeNull();
+      h.sql.close();
+    });
+
+    it("answers round_closed when start_at_ms is stored as a non-numeric value (malformed)", async () => {
+      const { h, doer } = await createWithAudioEnv();
+      const ws = openSocket(h, doer);
+      await send(doer, ws, { type: "join", displayName: "Host" });
+      await send(doer, ws, { type: "set_match_settings", format: "BO3" });
+      const sel = h.sql.exec<{ round_attempt_id: string }>("SELECT round_attempt_id FROM room").one().round_attempt_id;
+      // Store a non-numeric value that will cause NaN arithmetic.
+      // With SQLite STRICT mode this may behave differently; we test the code path.
+      h.sql.exec("UPDATE rounds SET start_at_ms = 'malformed' WHERE round_id = ?", sel).toArray();
+      await send(doer, ws, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+      // The handler should answer round_closed before deriving NaN recvServerSongMs.
+      expect(frames(ws)).toContainEqual({ type: "error", code: "round_closed", roundId: sel });
+      // Verify no sequence was consumed.
+      const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
+      expect(h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", hostId).one().last_seq).toBeNull();
+      h.sql.close();
+    });
   });
 
   it("a non-picker socket is refused with audio_url_error", async () => {

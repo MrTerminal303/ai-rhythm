@@ -118,6 +118,7 @@ async function setupRound(
   // above already activated the round (LOBBY/PICKING need no force).
   if (phase !== "LOBBY" && phase !== "PICKING") {
     h.sql.exec("UPDATE room SET phase = ?", phase).toArray();
+    if (phase === "PLAYING") h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
   }
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   return { host, guest, sel, slot, hostId };

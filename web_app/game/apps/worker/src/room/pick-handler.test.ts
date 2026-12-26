@@ -315,3 +315,20 @@ describe("T20b — the missing DO `pick` handler (the 9 e2e @complete rows' shar
     h.sql.close();
   });
 });
+
+
+describe("picker progress relay", () => {
+  it("relays bounded progress only to the other joined player", async () => {
+    const { doer, host, guest } = await setup();
+    await doer.webSocketMessage(host as never, JSON.stringify({ type: "progress", stage: "upload", pct: 42 }) as never);
+    expect(frames(guest)).toContainEqual({ type: "opponent_progress", slot: "p1", stage: "upload", pct: 42 });
+    expect(frames(host)).not.toContainEqual(expect.objectContaining({ type: "opponent_progress" }));
+  });
+
+  it("returns a schema-valid not_owner error when the non-picker tries to publish progress", async () => {
+    const { doer, guest } = await setup();
+    await doer.webSocketMessage(guest as never, JSON.stringify({ type: "progress", stage: "decode", pct: 100 }) as never);
+    const error = frames(guest).find((frame) => frame.type === "error" && frame.code === "not_owner");
+    expect(error).toMatchObject({ type: "error", code: "not_owner", message: "only the picker may publish progress" });
+  });
+});

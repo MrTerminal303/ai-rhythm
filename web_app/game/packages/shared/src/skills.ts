@@ -259,7 +259,7 @@ export const SKILLS = {
     staticEquiv: "one-shot panel clear, no flash (C10 static equivalence)",
   },
 
-  // ── V1.1 rows 5–12 ────────────────────────────────────────────────────────
+  // ── V1 rows 5–12 (promoted by W8 T58–T61) ─────────────────────────────────
   /** V1 skill: Shake — highway displacement, 12 px max, 9 frozen offsets. */
   shake: {
     release: "v1" as const,

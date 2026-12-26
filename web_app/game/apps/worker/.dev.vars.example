@@ -1,0 +1,9 @@
+# Copy to .dev.vars for LOCAL Wrangler development only. Keep .dev.vars untracked.
+# ENABLE_SMOKE_ROUTES exposes legacy /echo and counter /ws diagnostics for local smoke tests.
+# Do not set this to true in a production Worker environment.
+ALLOWED_ORIGINS=http://localhost:3000
+ENABLE_SMOKE_ROUTES=true
+
+# Optional local integration secrets. Leave blank unless testing the audio-storage flow.
+HMAC_MASTER_SECRET=
+SUPABASE_STORAGE_SECRET=

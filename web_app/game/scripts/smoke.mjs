@@ -1,75 +1,81 @@
-// Node 22+: global WebSocket client (D5 — no ws dependency)
-// accepts either: node scripts/smoke.mjs <baseUrl>  OR  WORKER_URL=<url> node scripts/smoke.mjs
-//   (Git Bash env-prefix form; PowerShell: $env:WORKER_URL="<url>"; node scripts/smoke.mjs)
-const base = process.argv[2] ?? process.env.WORKER_URL;
-if (!base) {
-  console.error("usage: node scripts/smoke.mjs <baseUrl>   (or set WORKER_URL)");
+// Node 22+ production-safe Cloudflare Worker smoke check.
+// Usage: WORKER_URL=https://... node scripts/smoke.mjs
+// Optional: APP_ORIGIN=https://your-frontend.example WORKER_URL=... node scripts/smoke.mjs
+// Does not enable or depend on legacy /echo or counter /ws routes.
+
+const rawBase = process.argv[2] ?? process.env.WORKER_URL;
+if (!rawBase) {
+  console.error("usage: node scripts/smoke.mjs <worker-origin> (or set WORKER_URL)");
   process.exit(2);
 }
-// Single deterministic DO ("smoke") in the worker — counts accumulate across runs,
-// so assertions are relative (session2 = session1 + 1), never absolute 1 → 2.
-// NOT concurrency-safe: never run two smoke processes against the same Worker at once
-// (both increment this one DO; interleaved +1 assertions would fail).
-let failed = 0;
-const check = (name, cond, extra = "") => {
-  console.log(`${cond ? "PASS" : "FAIL"} ${name}${extra ? ` — ${extra}` : ""}`);
-  if (!cond) failed++;
-};
 
-// 1. health (twice — exercises the D6 cache when both requests land in the same isolate)
-const h1 = await (await fetch(`${base}/health`)).json();
-const h2 = await (await fetch(`${base}/health`)).json();
-check("health ok", h1.ok === true && h2.ok === true, JSON.stringify([h1, h2]));
-// The cache is isolate-local (in-module state): consecutive requests are NOT guaranteed
-// the same isolate, so `cached: true` cannot be required — assert the field's shape only.
-check("health cached field is boolean", typeof h2.cached === "boolean", JSON.stringify(h2));
+let base;
+try {
+  const parsed = new URL(rawBase);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("HTTP(S) required");
+  base = parsed.origin;
+} catch (error) {
+  console.error(`invalid Worker URL: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(2);
+}
 
-// 2. health?db=1 → SELECT 1 in DO
-const hd = await (await fetch(`${base}/health?db=1`)).json();
-check("health db", hd.ok === true && hd.db === "ok", JSON.stringify(hd));
-
-// 3. echo
-const e = await (await fetch(`${base}/echo?msg=hi`)).json();
-check("echo", e.msg === "hi", JSON.stringify(e));
-
-// 4. DO WS session 1 (deterministic "smoke" DO): welcome count + ping/pong, then close
-// Native WebSocket (browser-compatible API, global since Node 22): addEventListener, event.data
-const connect = () =>
-  new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws`);
-    const out = {};
-    let settled = false;
-    const timer = setTimeout(() => finish(new Error("ws timeout")), 5000);
-    function finish(err, value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try { ws.close(); } catch { /* already closed */ }
-      err ? reject(err) : resolve(value);
-    }
-    ws.addEventListener("message", (event) => {
-      const s = String(event.data);
-      if (s.startsWith("{")) Object.assign(out, JSON.parse(s));
-      else if (s === "pong") out.pong = true;
-      if (out.welcomed !== undefined && out.pong) finish(null, out);
-      if (out.count !== undefined && out.welcomed === undefined) {
-        out.welcomed = true;
-        ws.send("ping");
-      }
-    });
-    ws.addEventListener("error", () => finish(new Error("ws error")));
-    ws.addEventListener("close", () => finish(new Error("ws closed before handshake complete")));
+const timeoutMs = 8000;
+let failures = 0;
+function check(name, ok, details = "") {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${details ? ` — ${details}` : ""}`);
+  if (!ok) failures += 1;
+}
+async function request(path, init = {}) {
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
   });
+  const text = await response.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { /* retain non-JSON response as null */ }
+  return { response, body, text };
+}
 
-const s1 = await connect();
-check("session1 welcome count≥1", Number.isInteger(s1.count) && s1.count >= 1 && s1.pong === true, JSON.stringify(s1));
+for (const [path, name, validate] of [
+  ["/health", "Worker health", (body) => body?.ok === true && typeof body.cached === "boolean"],
+  ["/health?db=1", "Durable Object SQLite health", (body) => body?.ok === true && body?.db === "ok"],
+]) {
+  try {
+    const { response, body, text } = await request(path);
+    check(name, response.status === 200 && validate(body), `HTTP ${response.status}; ${text.slice(0, 240)}`);
+  } catch (error) {
+    check(name, false, error instanceof Error ? error.message : String(error));
+  }
+}
 
-// 5. DO WS session 2 (same deterministic DO): counter increments across sessions
-const s2 = await connect();
-check("session2 = session1 + 1 (persisted)", s2.count === s1.count + 1, JSON.stringify([s1, s2]));
+// When APP_ORIGIN is supplied, verify diagnostics remain disabled even for the
+// allowlisted production browser origin. This catches accidental production
+// activation of ENABLE_SMOKE_ROUTES without requiring those routes to be enabled.
+if (process.env.APP_ORIGIN) {
+  let appOrigin;
+  try {
+    appOrigin = new URL(process.env.APP_ORIGIN).origin;
+    if (!appOrigin.startsWith("https://") && !appOrigin.startsWith("http://")) throw new Error("HTTP(S) origin required");
+  } catch (error) {
+    check("APP_ORIGIN format", false, error instanceof Error ? error.message : String(error));
+    appOrigin = null;
+  }
+  if (appOrigin) {
+    for (const path of ["/echo?msg=production-smoke", "/ws"]) {
+      try {
+        const { response, text } = await request(path, { headers: { Origin: appOrigin } });
+        check(`${path} remains disabled`, response.status === 404, `HTTP ${response.status}; ${text.slice(0, 160)}`);
+      } catch (error) {
+        check(`${path} remains disabled`, false, error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+} else {
+  console.log("INFO legacy diagnostic-route checks skipped; set APP_ORIGIN to verify production routes return 404.");
+}
 
-if (failed > 0) {
-  console.error(`${failed} check(s) failed`);
+if (failures > 0) {
+  console.error(`${failures} smoke check(s) failed`);
   process.exit(1);
 }
-console.log("smoke OK");
+console.log("Worker smoke checks passed");

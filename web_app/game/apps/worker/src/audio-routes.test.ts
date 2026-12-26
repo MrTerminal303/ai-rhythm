@@ -78,7 +78,8 @@ function makeDeps() {
 
 vi.mock("./supabase-storage.js", () => {
   const state = {
-    objectExists: true,
+    objectExists: false,
+    probeFails: false,
     // The route's verify path recomputes SHA-256 over these bytes AND runs
     // the structural gate on them — use the committed valid.mp3 fixture so
     // the 200-expecting tests reach a clean structural verdict.
@@ -110,14 +111,28 @@ vi.mock("./supabase-storage.js", () => {
       if (state.oversized) throw Object.assign(new Error("oversized"), { status: 413 });
       return state.objectBytes;
     }),
-    objectExists: vi.fn(async () => state.objectExists),
+    objectExists: vi.fn(async () => {
+      state.calls.push("exists");
+      if (state.probeFails) throw new Error("Storage probe unavailable");
+      return state.objectExists;
+    }),
   };
 });
 
 import * as storage from "./supabase-storage.js";
 
 function storageState() {
-  return (storage as unknown as { __state: { calls: string[]; absent: boolean; oversized: boolean; objectHash: string; objectBytes: Uint8Array } }).__state;
+  return (storage as unknown as {
+    __state: {
+      calls: string[];
+      absent: boolean;
+      oversized: boolean;
+      objectHash: string;
+      objectBytes: Uint8Array;
+      objectExists: boolean;
+      probeFails: boolean;
+    };
+  }).__state;
 }
 
 // The module-mock's `state` is shared across the file — reset the per-test
@@ -128,6 +143,8 @@ beforeEach(() => {
   s.calls.length = 0;
   s.absent = false;
   s.oversized = false;
+  s.objectExists = false;
+  s.probeFails = false;
 });
 
 describe("handleAudioRoutes — the security boundary", () => {
@@ -140,6 +157,119 @@ describe("handleAudioRoutes — the security boundary", () => {
     });
     const res = await handleAudioRoutes(req, env(), deps);
     expect(res!.status).toBe(401);
+    expect(storageState().calls).toEqual([]);
+  });
+
+  it("internal audio paths reject non-POST methods with Allow: POST", async () => {
+    const { deps } = makeDeps();
+    const req = new Request("https://airhythm.test/audio/verify", { method: "GET" });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(405);
+    expect(res!.headers.get("Allow")).toBe("POST");
+    expect(await res!.json()).toEqual({ error: "method not allowed" });
+    expect(storageState().calls).toEqual([]);
+  });
+
+  it("rejects an oversized internal JSON body before HMAC or Storage work", async () => {
+    const { deps } = makeDeps();
+    const req = new Request("https://airhythm.test/audio/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "x".repeat(16 * 1024 + 1),
+    });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(413);
+    expect(await res!.json()).toEqual({ error: "body too large" });
+    expect(storageState().calls).toEqual([]);
+  });
+
+  it("rejects unknown top-level and nested fields in the signed body", async () => {
+    const { deps } = makeDeps();
+    const topLevel = await signedRequest({
+      path: "/audio/verify", roomId: "ROOM_A", body: { ...validVerifyBody("ROOM_A"), extra: true },
+    });
+    const topResponse = await handleAudioRoutes(topLevel, env(), deps);
+    expect(topResponse!.status).toBe(400);
+
+    const { deps: nestedDeps } = makeDeps();
+    const valid = validVerifyBody("ROOM_A");
+    const nested = { ...valid, declared: { ...(valid.declared as Record<string, unknown>), extra: true } };
+    const nestedRequest = await signedRequest({ path: "/audio/verify", roomId: "ROOM_A", body: nested });
+    const nestedResponse = await handleAudioRoutes(nestedRequest, env(), nestedDeps);
+    expect(nestedResponse!.status).toBe(400);
+    expect(storageState().calls).toEqual([]);
+  });
+
+  it("accepts the deliberate zero-metadata placeholder for upload-url only", async () => {
+    const { deps } = makeDeps();
+    const body = {
+      ...validVerifyBody("ROOM_A"),
+      declared: { codec: "mp3", durationMs: 0, sampleRate: 0, channels: 0 },
+    };
+    const req = await signedRequest({ path: "/audio/upload-url", roomId: "ROOM_A", body });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(200);
+    expect(await res!.json()).toMatchObject({
+      uploadId: "u1",
+      signedUrl: "https://signed/upload",
+      exists: false,
+      uploadUrlKind: "upload",
+      expiresAtMs: ts + 2 * 60 * 60 * 1000,
+    });
+    expect(storageState().calls).toEqual(["exists", "upload"]);
+  });
+
+  it("returns a no-URL reuse intent when the object already exists after a refresh", async () => {
+    const { deps } = makeDeps();
+    const s = storageState();
+    s.objectExists = true;
+    const reqBody = {
+      ...validVerifyBody("ROOM_A"),
+      declared: { codec: "mp3", durationMs: 0, sampleRate: 0, channels: 0 },
+    };
+    const req = await signedRequest({ path: "/audio/upload-url", roomId: "ROOM_A", body: reqBody });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(200);
+    const body = await res!.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ uploadId: "u1", exists: true, uploadUrlKind: "reuse" });
+    expect(body).not.toHaveProperty("signedUrl");
+    // The client has the local source file and never uses a signed GET here.
+    expect(s.calls).toEqual(["exists"]);
+  });
+
+  it("does not mint an upload URL when Storage cannot determine whether the object exists", async () => {
+    const { deps } = makeDeps();
+    const s = storageState();
+    s.probeFails = true;
+    const body = {
+      ...validVerifyBody("ROOM_A"),
+      declared: { codec: "mp3", durationMs: 0, sampleRate: 0, channels: 0 },
+    };
+    const req = await signedRequest({ path: "/audio/upload-url", roomId: "ROOM_A", body });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(502);
+    expect(await res!.json()).toEqual({ error: "storage unavailable" });
+    expect(s.calls).toEqual(["exists"]);
+  });
+
+  it("rejects zero metadata on verify even though upload-url accepts the placeholder", async () => {
+    const { deps } = makeDeps();
+    const body = {
+      ...validVerifyBody("ROOM_A"),
+      declared: { codec: "mp3", durationMs: 0, sampleRate: 0, channels: 0 },
+    };
+    const req = await signedRequest({ path: "/audio/verify", roomId: "ROOM_A", body });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(400);
+    expect(storageState().calls).toEqual([]);
+  });
+
+  it("returns 400, not 500, when declared metadata is null", async () => {
+    const { deps } = makeDeps();
+    const body = { ...validVerifyBody("ROOM_A"), declared: null };
+    const req = await signedRequest({ path: "/audio/verify", roomId: "ROOM_A", body });
+    const res = await handleAudioRoutes(req, env(), deps);
+    expect(res!.status).toBe(400);
     expect(storageState().calls).toEqual([]);
   });
 
@@ -309,13 +439,14 @@ describe("handleAudioRoutes — the security boundary", () => {
     s.absent = false;
   });
 
-  it("an oversized object → 400 (the P1-05 bounded read)", async () => {
+  it("an oversized object → 413 (the bounded Storage read)", async () => {
     const { deps } = makeDeps();
     const s = storageState();
     s.oversized = true;
     const req = await signedRequest({ path: "/audio/verify", roomId: "ROOM_A", body: validVerifyBody("ROOM_A") });
     const res = await handleAudioRoutes(req, env(), deps);
-    expect(res!.status).toBe(400);
+    expect(res!.status).toBe(413);
+    expect(await res!.json()).toEqual({ error: "object oversized" });
     s.oversized = false;
   });
 
@@ -325,7 +456,7 @@ describe("handleAudioRoutes — the security boundary", () => {
     const req = await signedRequest({ path: "/audio/upload-url", roomId: "ROOM_A", body: validVerifyBody("ROOM_A") });
     const res = await handleAudioRoutes(req, env(), deps);
     expect(res!.status).toBe(200);
-    expect(s.calls).toEqual(["upload"]);
+    expect(s.calls).toEqual(["exists", "upload"]);
     const uploadSpy = storage.createSignedUploadUrl as unknown as ReturnType<typeof vi.fn>;
     const [call] = uploadSpy.mock.calls;
     // The `path` arg is the object path WITHIN the bucket — the

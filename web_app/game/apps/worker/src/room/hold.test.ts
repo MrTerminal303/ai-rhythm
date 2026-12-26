@@ -11,6 +11,12 @@
 // The short pool's hold: noteId 7, head at t=3000 (window 110), tail at
 // t=4000 (window 150). Deadlines: head 3000+110+10+1000 = 4120, tail
 // 4000+150+10+1000 = 5160 (strictly greater).
+//
+// The harness uses a fixed TEST_NOW_MS seam (same as judge-boundary) so
+// `recvServerSongMs = nowMs() - start_at_ms` is exact — no wall-clock
+// elapsed ms can drift a ±1 ms eligibility or sweep edge.
+const TEST_NOW_MS = 1_800_000_000_000;
+
 import { describe, expect, it } from "vitest";
 import { poolSlot, PLAUSIBILITY_MARGIN_MS, GRACE_MS } from "@airhythm/shared";
 import { OPEN, type FakeSocketLike } from "./attachment.js";
@@ -47,7 +53,9 @@ function makeSocket(): TestSocket {
 }
 
 function make(): { h: Harness; doer: RoomDO } {
-  const h = makeState();
+  const h = makeState({
+    nowMs: () => TEST_NOW_MS,
+  });
   return { h, doer: new RoomDO(h.state as never, {}) };
 }
 
@@ -81,8 +89,9 @@ const TAIL_DEADLINE = TAIL_T + 150 + PLAUSIBILITY_MARGIN_MS + GRACE_MS; // 5160
 /** Bring the room to PLAYING with the short pool, and anchor the server clock
  *  so the batch's `recvServerSongMs` is controllable: `recvServerSongMs =
  *  nowMs() - start_at_ms`, so `setNowMs(ms)` rewrites `start_at_ms` to
- *  `Date.now() - ms` before the next batch — the batch's recv time (and its
- *  trailing sweep's `now`) lands exactly at `ms` of song time. */
+ *  `TEST_NOW_MS - ms` before the next batch — the batch's recv time (and its
+ *  trailing sweep's `now`) lands exactly at `ms` of song time (elapsed on
+ *  the fixed seam is exactly 0). */
 async function playingNow(
   h: Harness,
   doer: RoomDO,
@@ -103,9 +112,9 @@ async function playingNow(
   await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
   h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
-  // Anchor start_at_ms at epoch 0 so the FIRST recv is ~Date.now() of song
-  // time; the tests rewrite it via `setNowMs` for later sends.
-  h.sql.exec("UPDATE rounds SET start_at_ms = 0").toArray();
+  // Anchor start_at_ms at TEST_NOW_MS so the FIRST recv is song time 0;
+  // the tests rewrite it via `setNowMs` for later sends.
+  h.sql.exec("UPDATE rounds SET start_at_ms = ?", TEST_NOW_MS).toArray();
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   const guestId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
   return {
@@ -114,7 +123,7 @@ async function playingNow(
     hostId,
     guestId,
     setNowMs: (ms) => {
-      h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - ms).toArray();
+      h.sql.exec("UPDATE rounds SET start_at_ms = ?", TEST_NOW_MS - ms).toArray();
     },
   };
 }
@@ -142,16 +151,20 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
   it("head accepted + tail accepted → two grades, combo continues", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
-    setNowMs(3_005); // the head's song time
-    // Report the head + tail inside their windows.
+    setNowMs(HEAD_T + 5); // head's reconstructed hit time
     await send(doer, host, {
       type: "judge_batch",
       roundId: sel,
       seq: 1,
-      events: [
-        { noteId: 7, kind: "head", dt: 5 },
-        { noteId: 7, kind: "tail", dt: 10 },
-      ],
+      events: [{ noteId: 7, kind: "head", dt: 5 }],
+    });
+    // A hold tail is a later input, not a future event bundled with the head.
+    setNowMs(TAIL_T + 10);
+    await send(doer, host, {
+      type: "judge_batch",
+      roundId: sel,
+      seq: 2,
+      events: [{ noteId: 7, kind: "tail", dt: 10 }],
     });
     expect(row(h, hostId, 7, "head")).toEqual({ state: "judged", grade: "perfect" });
     expect(row(h, hostId, 7, "tail")).toEqual({ state: "judged", grade: "perfect" });
@@ -167,10 +180,10 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
   it("head accepted, tail never reported → tail swept Miss at its own deadline (intermediate: pending)", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
-    // The head only — the tail is never reported. The batch's recv time is the
-    // head's deadline + 1 (strictly past it), so the head is still a hit but
-    // the sweep's edge has not yet reached the tail.
-    setNowMs(HEAD_DEADLINE + 1);
+    // Report the head at its actual target time; the tail is never reported.
+    // The sweep is advanced independently afterwards to exercise the two
+    // target deadlines without pretending a hit packet was delayed >500 ms.
+    setNowMs(HEAD_T + 5);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 5 }] });
     expect(row(h, hostId, 7, "head")).toEqual({ state: "judged", grade: "perfect" });
     // INTERMEDIATE: before its deadline the tail is still pending — the batch's
@@ -196,7 +209,7 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
     // Now the tail arrives within ITS window (the batch's recv time is inside
     // the tail's plausibility band): it must be DROPPED (the head is not a
     // hit) — the tail stays pending.
-    setNowMs(TAIL_T);
+    setNowMs(TAIL_T + 200);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "tail", dt: 10 }] });
     expect(row(h, hostId, 7, "tail")).toEqual({ state: "pending", grade: null });
     // No batch log entry references the dropped tail with a grade.
@@ -238,17 +251,11 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
     // that is exactly the case a `state !== 'miss'` predicate gets wrong: the
     // head row is a HIT, the tail was reported late (event-judged miss), and a
     // LATER re-report of the tail must stay dropped, not retro-graded.
-    // Report the head hit + the tail at |dt| 150 (accepted, graded miss).
+    // Report the head first, then the tail at its own scheduled time.
     setNowMs(HEAD_T);
-    await send(doer, host, {
-      type: "judge_batch",
-      roundId: sel,
-      seq: 1,
-      events: [
-        { noteId: 7, kind: "head", dt: 0 },
-        { noteId: 7, kind: "tail", dt: 150 },
-      ],
-    });
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 0 }] });
+    setNowMs(TAIL_T + 150);
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 150 }] });
     expect(row(h, hostId, 7, "head")).toEqual({ state: "judged", grade: "perfect" });
     expect(row(h, hostId, 7, "tail")).toEqual({ state: "judged", grade: "miss" }); // event-judged miss
     // INTERMEDIATE: the tail is terminal (event-judged miss); a dropped
@@ -257,8 +264,8 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
     // A LATER batch tries the tail again: the row is no longer pending → drop.
     // (No second batch can re-grade it; the `state !== 'miss'` bug would only
     // misfire on a pending head, which the sweep case above covers.)
-    setNowMs(HEAD_DEADLINE + 1);
-    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 0 }] });
+    setNowMs(TAIL_T + 300);
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 3, events: [{ noteId: 7, kind: "tail", dt: 0 }] });
     expect(row(h, hostId, 7, "tail")).toEqual(before); // unchanged: terminal
     h.sql.close();
   });
@@ -280,9 +287,10 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
   it("tail before head in the SAME batch → tail dropped, stays pending, later swept", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
-    // Tail listed FIRST, then head: the head is eligible only if the head row
-    // is a hit at the time the tail event is validated. The head is not yet
-    // judged (pending), so the tail is dropped even though the head follows.
+    // A client cannot bundle the later tail as a future hit with the head.
+    // At head-time the tail claim is more than the 50 ms future-lead tolerance ahead of the server clock, so it
+    // is dropped; the head is accepted. This preserves the pending tail state
+    // without relying on event ordering for impossible future input.
     setNowMs(HEAD_T);
     await send(doer, host, {
       type: "judge_batch",
@@ -308,8 +316,8 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
     setNowMs(HEAD_T);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "tail", dt: 10 }] });
     expect(row(h, hostId, 7, "tail")).toEqual({ state: "pending", grade: null });
-    // Batch 2: the head now. The tail is NOT retro-graded.
-    setNowMs(HEAD_DEADLINE + 1);
+    // Batch 2: the head at its actual target time. The tail is NOT retro-graded.
+    setNowMs(HEAD_T);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "head", dt: 0 }] });
     expect(row(h, hostId, 7, "head")).toEqual({ state: "judged", grade: "perfect" });
     expect(row(h, hostId, 7, "tail").state).toBe("pending");
@@ -321,22 +329,17 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
   it("duplicate tail after a successful tail → rejected as already-reported, stored grade unchanged", async () => {
     const { h, doer } = await create();
     const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
-    // A successful tail: head + tail both accepted with a non-miss grade.
+    // A successful tail: the head and the later tail arrive in separate
+    // batches, each against the current server song clock.
     setNowMs(HEAD_T);
-    await send(doer, host, {
-      type: "judge_batch",
-      roundId: sel,
-      seq: 1,
-      events: [
-        { noteId: 7, kind: "head", dt: 0 },
-        { noteId: 7, kind: "tail", dt: 50 },
-      ],
-    });
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 0 }] });
+    setNowMs(TAIL_T + 50);
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 50 }] });
     const success = row(h, hostId, 7, "tail");
     expect(success).toEqual({ state: "judged", grade: "great" });
     // The duplicate: the row is no longer pending → dropped, grade stands.
     setNowMs(HEAD_DEADLINE + 1);
-    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 0 }] });
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 3, events: [{ noteId: 7, kind: "tail", dt: 0 }] });
     expect(row(h, hostId, 7, "tail")).toEqual(success);
     h.sql.close();
   });
@@ -345,7 +348,7 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
     const { h, doer } = await create();
     const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
     // A head event far outside the plausibility band: |dt| 1120 (late edge).
-    setNowMs(HEAD_T);
+    setNowMs(HEAD_T + 1120);
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 1120 }] });
     expect(row(h, hostId, 7, "head")).toEqual({ state: "pending", grade: null }); // not written
     expect(row(h, hostId, 7, "tail").state).toBe("pending"); // stays pending
@@ -360,17 +363,12 @@ describe("§5.6c hold lifecycle — the intermediate states", () => {
 
   it("vocabulary: event-Miss is judged/miss, sweep-Miss is miss/miss", async () => {
     const { h, doer } = await create();
-    const { host, sel, hostId } = await playingNow(h, doer);
+    const { host, sel, hostId, setNowMs } = await playingNow(h, doer);
     // An event-judged miss: the tail at |dt| 150 is accepted and graded miss.
-    await send(doer, host, {
-      type: "judge_batch",
-      roundId: sel,
-      seq: 1,
-      events: [
-        { noteId: 7, kind: "head", dt: 0 },
-        { noteId: 7, kind: "tail", dt: 150 },
-      ],
-    });
+    setNowMs(HEAD_T);
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 7, kind: "head", dt: 0 }] });
+    setNowMs(TAIL_T + 150);
+    await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 7, kind: "tail", dt: 150 }] });
     expect(row(h, hostId, 7, "tail")).toEqual({ state: "judged", grade: "miss" }); // event-Miss
     // A sweep miss: a TAP never reported, swept at its deadline.
     sweep(h, HEAD_DEADLINE + 1);

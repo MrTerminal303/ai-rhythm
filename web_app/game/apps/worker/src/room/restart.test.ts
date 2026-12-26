@@ -101,7 +101,9 @@ describe("restart — a DO rebuilt over the same SQLite contents mid-round", () 
     await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     // Mid-round: two committed batches on the host's sequence.
     h.sql.exec("UPDATE room SET phase = 'PLAYING'").toArray();
+    h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+    h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - 500).toArray();
     await send(doer, host, { type: "judge_batch", roundId: sel, seq: 2, events: [{ noteId: 1, kind: "tap", dt: 0 }] });
     const before = durableSnapshot(h);
     expect(before.room.phase).toBe("PLAYING");

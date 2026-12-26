@@ -2,11 +2,16 @@ name = "airhythm-worker"
 main = "src/index.ts"
 compatibility_date = "2026-09-01"
 
-# W9 P0-2 fix r1 (C2, T51 pre-freeze inventory) — URL-exposure config, explicit
-# not omitted: the .workers.dev URL must never be published and preview URLs
-# must not be generated. No [[routes]] (custom-domain) block is declared today,
-# so there is no route-level `previews_enabled` to set — T51 confirms this
-# inventory against the file before the freeze.
+# W9 P0-2 (T51 pre-freeze ruling, amendment 3) — explicit Worker URL-exposure
+# keys: an omitted key is not proof of disablement. `workers_dev = false`
+# disables the *.workers.dev subdomain URL, and `preview_urls = false` disables
+# generated preview URLs. Per this wrangler build's schema, `previews_enabled`
+# is a route-level key (a top-level key is warned "unexpected"), and NO
+# [[routes]] (custom-domain) block is declared today — so there is nothing to
+# set at the route level and no custom-domain preview can be generated. T51
+# confirms this inventory against the file before the freeze: if a
+# [[routes]] block is ever added, its `previews_enabled = false` must be
+# explicit.
 workers_dev = false
 preview_urls = false
 

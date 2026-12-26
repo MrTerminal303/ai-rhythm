@@ -131,18 +131,16 @@ describe("T57 energy sim (12-row space, W6 contract a–h)", () => {
     }
   });
 
-  it("costs of the 8 new V1.1 rows are all in the 30–50 range (existing table shape)", () => {
-    const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    for (const id of v11) {
+  it("costs of all 12 rows are in the 20–50 range (existing table shape)", () => {
+    for (const id of ALL_SKILL_IDS) {
       const cost = SKILLS[id].cost;
       expect(cost, `${id} cost=${cost}`).toBeGreaterThanOrEqual(20);
       expect(cost, `${id} cost=${cost}`).toBeLessThanOrEqual(50);
     }
   });
 
-  it("cooldowns of the 8 new V1.1 rows are all ≥ 8 s (existing table shape)", () => {
-    const v11 = ALL_SKILL_IDS.filter((id) => SKILLS[id].release === "v1.1");
-    for (const id of v11) {
+  it("cooldowns of all 12 rows are all ≥ 8 s (existing table shape)", () => {
+    for (const id of ALL_SKILL_IDS) {
       expect(SKILLS[id].cooldownMs, `${id} cooldownMs`).toBeGreaterThanOrEqual(8000);
     }
   });

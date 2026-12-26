@@ -78,6 +78,7 @@ async function setup(
     await send(doer, host, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     await send(doer, guest, { type: "client_ready", selectionId: sel, songKey: slot.songKey, beatmapContentHash: slot.contentHash , audioContentHash: slot.contentHash });
     h.sql.exec("UPDATE room SET phase = ?", phase).toArray();
+    if (phase === "PLAYING") h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
   }
   const hostId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 1").one().player_id;
   const guestId = h.sql.exec<{ player_id: string }>("SELECT player_id FROM players WHERE slot = 2").one().player_id;
@@ -105,7 +106,9 @@ describe("reconnect-seq — expectedSeq is the persisted next seq, and seq_gap a
     const { h, doer } = await create();
     // Round N: activated, two committed batches on the host.
     let s = await setup(h, doer, "PLAYING");
+    h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
     await send(doer, s.host, { type: "judge_batch", roundId: s.sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
+    h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now() - 500).toArray();
     await send(doer, s.host, { type: "judge_batch", roundId: s.sel, seq: 2, events: [{ noteId: 1, kind: "tap", dt: 0 }] });
     expect(h.sql.exec<{ last_seq: number | null }>("SELECT last_seq FROM players WHERE player_id = ?", s.hostId).one().last_seq).toBe(2);
     // The result deadline clears round N; a FRESH selection begins.
@@ -123,6 +126,7 @@ describe("reconnect-seq — expectedSeq is the persisted next seq, and seq_gap a
   it("mid-round reconnect → expectedSeq === max(last_seq, 0) + 1", async () => {
     const { h, doer } = await create();
     const s = await setup(h, doer, "PLAYING");
+    h.sql.exec("UPDATE rounds SET start_at_ms = ?", Date.now()).toArray();
     await send(doer, s.host, { type: "judge_batch", roundId: s.sel, seq: 1, events: [{ noteId: 0, kind: "tap", dt: 0 }] });
     await send(doer, s.host, { type: "judge_batch", roundId: s.sel, seq: 2, events: [] });
     const host2 = await reconnect(h, doer, s.host, 1);

@@ -157,6 +157,8 @@ export class RoomDO extends DurableObject<unknown> {
    *  parse stage 3; the socket closes at MAX_REJECTIONS). Keyed by socket id —
    *  a session-scoped bound; the entry drops on close. */
   private readonly rejections = new Map<string, number>();
+  /** Transient per-player progress throttle; progress is ephemeral, not persisted. */
+  private readonly progressLastSentAt = new Map<1 | 2, number>();
 
   /** I4 — the hash-mismatch detection: the player ids that have hit a
    *  `client_ready` hash mismatch (the FIRST mismatch re-sends the
@@ -298,7 +300,7 @@ export class RoomDO extends DurableObject<unknown> {
    *  idle expiry armed at now + IDLE_EXPIRY_MS (next_alarm_kind = 'idle').
    *  `match_seed` binds as the raw 16-byte BLOB — never a hex string. */
   private createRoom(): Response {
-    const now = Date.now();
+    const now = this.nowMs();
     const sql = this.sql();
     // The atomic reservation: one INSERT ON CONFLICT DO NOTHING. The DO is
     // named 1:1 with the room code, so at most one room row exists here —
@@ -509,7 +511,7 @@ export class RoomDO extends DurableObject<unknown> {
             JSON.stringify({
               type: "error",
               code: "bad_batch",
-              roundId: typeof msg.roundId === "string" ? msg.roundId : null,
+              ...(typeof msg.roundId === "string" ? { roundId: msg.roundId } : {}),
             }),
           );
         }
@@ -580,6 +582,9 @@ export class RoomDO extends DurableObject<unknown> {
         case "pick":
           await this.handlePick(socket, msg, rowAfter);
           return;
+        case "progress":
+          this.handleProgress(socket, msg, rowAfter);
+          return;
       }
       return;
     }
@@ -595,10 +600,10 @@ export class RoomDO extends DurableObject<unknown> {
     // A RESUME is by resumeToken only (spec §5.3): the token's sha256
     // matches the slot's stored hash → replace that slot's socket; no
     // match → treated as a NEW join (room_full if both slots are live).
-    // `token` is accepted but IGNORED — guests only in W4.
+    // V1 is guest-only: `resumeToken` proves ownership of an existing slot;
+    // the legacy `token` field is ignored and is not an account-auth credential.
     const displayName = typeof msg.displayName === "string" ? msg.displayName : "";
     const resumeToken = typeof msg.resumeToken === "string" ? msg.resumeToken : null;
-    void msg.token;
 
     // Resolve the target slot + mint the token OUTSIDE the transaction
     // (sha256 is async; the join itself is a single transactionSync).
@@ -653,7 +658,7 @@ export class RoomDO extends DurableObject<unknown> {
     }
     const slot = chosenSlot;
 
-    const now = Date.now();
+    const now = this.nowMs();
     // The join transaction: commit the durable state in ONE atomic
     // `transactionSync` callback — no awaits, no I/O (spec §5.9b).
     this.state.storage.transactionSync(() => {
@@ -2326,14 +2331,22 @@ export class RoomDO extends DurableObject<unknown> {
     // UPDATE are now one atomic unit.
     let outcome: BatchOutcome | undefined;
     let ackJson = "";
+    let missingStartAnchor = false;
     this.state.storage.transactionSync(() => {
       // The batch's recv time in SONG time: the rounds row's start instant is
       // the anchor; the column is `recv_server_song_ms`, not wall time.
-      const startAt = this.sql()
+      const startRow = this.sql()
         .exec<{ start_at_ms: number | null }>("SELECT start_at_ms FROM rounds WHERE round_id = ?", roundId)
-        .one()
-        .start_at_ms;
-      const recvServerSongMs = this.nowMs() - (startAt ?? 0);
+        .toArray()[0];
+      const startAt = startRow?.start_at_ms ?? null;
+      // A PLAYING round must have a persisted server start anchor. Treat both
+      // a missing rounds row and a NULL anchor as corrupt state; never let
+      // one() throw out of the commit or derive a NaN/epoch-zero clock.
+      if (startAt === null) {
+        missingStartAnchor = true;
+        return;
+      }
+      const recvServerSongMs = this.nowMs() - startAt;
       // T60 — the sender's self-buff intervals (wide windows per target-time;
       // score ×1.25 per reconstructed hit time). Read from the round payload
       // (`players.buff_intervals`) + in-memory map so replay is reproducible.
@@ -2380,6 +2393,12 @@ export class RoomDO extends DurableObject<unknown> {
       );
       outcome = o;
     });
+    if (missingStartAnchor) {
+      // The phase/round invariant is corrupt or incomplete. Use the existing
+      // protocol error and do not consume the sender sequence or cache an ACK.
+      socket.send(JSON.stringify({ type: "error", code: "round_closed", roundId }));
+      return;
+    }
     // Step 10 — outbound ONLY after the commit: `state` to both, `judge_ack`
     // to the sender, one `opp_judge` per accepted event to the opponent.
     this.broadcastState();
@@ -2618,6 +2637,42 @@ export class RoomDO extends DurableObject<unknown> {
    *  fail the strict frame schema (P2-4 R26), so the input is only sources +
    *  keys; everything trusted is rebuilt here.
    */
+  /** Relay the active picker’s transient preparation progress to the other player.
+   *  No database write/revision bump is performed; clients clear it when the
+   *  selection/phase changes. The picker slot is taken from the DO row, never
+   *  from a client-supplied slot. A 100 ms per-slot throttle bounds fan-out.
+   */
+  private handleProgress(
+    socket: Socket,
+    msg: Extract<ClientMessage, { type: "progress" }>,
+    row: RoomRow,
+  ): void {
+    const att = parseAttachment(attachmentOf(socket));
+    if (att === null || att.joined === false) return;
+    if (row.phase !== "PICKING" && row.phase !== "PICKING_FINAL") {
+      socket.send(JSON.stringify({ type: "error", code: "wrong_phase", message: "progress is only valid while a pick is open" }));
+      return;
+    }
+    if (row.picker_slot === null || row.picker_slot !== att.slot) {
+      socket.send(JSON.stringify({ type: "error", code: "not_owner", message: "only the picker may publish progress" }));
+      return;
+    }
+    const now = this.nowMs();
+    const previous = this.progressLastSentAt.get(att.slot);
+    if (previous !== undefined && now - previous < 100) return;
+    this.progressLastSentAt.set(att.slot, now);
+    const frame = JSON.stringify({
+      type: "opponent_progress",
+      slot: att.slot === 1 ? "p1" : "p2",
+      stage: msg.stage,
+      pct: msg.pct,
+    });
+    for (const recipient of this.recipients(row.generation)) {
+      const recipientAtt = parseAttachment(attachmentOf(recipient));
+      if (recipientAtt?.joined === true && recipientAtt.slot !== att.slot) recipient.send(frame);
+    }
+  }
+
   private async handlePick(
     socket: Socket,
     msg: ClientMessage,
@@ -2636,7 +2691,7 @@ export class RoomDO extends DurableObject<unknown> {
       socket.send(JSON.stringify({ type: "error", code, roundId: row.round_attempt_id, message }));
     };
     if (row.phase !== "PICKING" && row.phase !== "PICKING_FINAL") {
-      return refuse("stale_selection", "no pick is open");
+      return refuse("wrong_phase", "no pick is open");
     }
     if (row.picker_slot === null || row.picker_slot !== att.slot) {
       return refuse("not_owner", "only the picker may submit a pick");
@@ -2870,7 +2925,7 @@ export class RoomDO extends DurableObject<unknown> {
     };
     if (att === null || att.joined === false) return refuse("not_owner", "join the room first");
     if (row.phase !== "PICKING" && row.phase !== "PICKING_FINAL") {
-      return refuse("stale_selection", "no pick is open");
+      return refuse("wrong_phase", "no pick is open");
     }
     if (row.picker_slot === null || row.picker_slot !== att.slot) {
       return refuse("not_owner", "only the picker may upload audio");
@@ -2915,28 +2970,55 @@ export class RoomDO extends DurableObject<unknown> {
     const res = signed;
     if (res.status !== 200) return refuse("server_error", `upload-url HTTP ${res.status}`);
 
-    let reply: { signedUrl?: unknown; expiresAtMs?: unknown };
+    let reply: {
+      signedUrl?: unknown;
+      expiresAtMs?: unknown;
+      exists?: unknown;
+      uploadUrlKind?: unknown;
+    };
     try {
-      reply = (await res.json()) as { signedUrl?: unknown; expiresAtMs?: unknown };
+      reply = (await res.json()) as {
+        signedUrl?: unknown;
+        expiresAtMs?: unknown;
+        exists?: unknown;
+        uploadUrlKind?: unknown;
+      };
     } catch {
       return refuse("server_error", "malformed upload-url reply");
     }
-    if (typeof reply.signedUrl !== "string") return refuse("server_error", "malformed upload-url reply");
-    socket.send(
-      JSON.stringify({
-        type: "upload_intent",
-        requestId: msg.requestId,
-        uploadId: intent.uploadId,
-        signedUrl: reply.signedUrl,
-        objectKey: intent.objectKey,
-        expiresAtMs: typeof reply.expiresAtMs === "number" ? reply.expiresAtMs : nowMs + 30 * 60 * 1000,
-        // P1-2 R38 — the existence probe is the route's job (it holds the
-        // Storage credential); until it reports one, the safe default is a
-        // fresh PUT. The client's skip-PUT branch keys off `exists`.
-        exists: false,
-        uploadUrlKind: "upload" as const,
-      }),
-    );
+    const hasStateFlags = reply.exists !== undefined || reply.uploadUrlKind !== undefined;
+    // T9 compatibility: when both flags are absent, this is a fresh-upload
+    // reply and must carry a signed PUT URL. Current replies use an explicit
+    // `upload` or `reuse` branch; reuse intentionally has no signed URL.
+    const exists = hasStateFlags && reply.exists === true;
+    const uploadUrlKind = hasStateFlags ? reply.uploadUrlKind : "upload";
+    if (
+      (hasStateFlags && (typeof reply.exists !== "boolean" || (uploadUrlKind !== "upload" && uploadUrlKind !== "reuse"))) ||
+      exists !== (uploadUrlKind === "reuse")
+    ) {
+      return refuse("server_error", "inconsistent upload-url reply");
+    }
+    if (!exists && (typeof reply.signedUrl !== "string" || reply.signedUrl.length === 0)) {
+      return refuse("server_error", "malformed upload-url reply");
+    }
+    if (exists && reply.signedUrl !== undefined) {
+      return refuse("server_error", "reuse reply must not expose a signed URL");
+    }
+    const expiresAtMs = reply.expiresAtMs;
+    if (typeof expiresAtMs !== "number" || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs) {
+      return refuse("server_error", "malformed upload-url expiry");
+    }
+    const frame: Record<string, unknown> = {
+      type: "upload_intent",
+      requestId: msg.requestId,
+      uploadId: intent.uploadId,
+      objectKey: intent.objectKey,
+      expiresAtMs,
+      exists,
+      uploadUrlKind,
+    };
+    if (!exists) frame.signedUrl = reply.signedUrl;
+    socket.send(JSON.stringify(frame));
   }
 
   /** `request_download_url` — ANY connected member may download the CURRENT

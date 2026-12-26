@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "prebuild": "node scripts/copy-ort-wasm.mjs && node scripts/copy-ensomi-wasm.mjs && node scripts/gen-audio-fixture.mjs",
+    "prebuild": "node scripts/copy-ort-wasm.mjs && node scripts/copy-ensomi-wasm.mjs && node scripts/gen-audio-fixture.mjs && node scripts/check-worker-origin.mjs",
     "dev": "next dev --webpack",
     "build": "next build --webpack",
     "start": "next start",
@@ -15,7 +15,9 @@
     "copy:ort": "node scripts/copy-ort-wasm.mjs",
     "e2e": "playwright test",
     "e2e:timing": "playwright test --project=chromium --workers=1 w3-timing.spec.ts w3-clock-invariant.spec.ts",
-    "e2e:fixture-decode": "playwright test --config w3-fixture-decode.config.ts"
+    "e2e:fixture-decode": "playwright test --config w3-fixture-decode.config.ts",
+    "e2e:bots": "playwright test w8-two-bots.spec.ts",
+    "e2e:mobile": "playwright test w10-mobile-ui.spec.ts"
   },
   "dependencies": {
     "@airhythm/chartgen": "workspace:*",
@@ -36,6 +38,7 @@
     "@tailwindcss/postcss": "4.3.3",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
+    "@testing-library/jest-dom": "6.6.3",
     "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

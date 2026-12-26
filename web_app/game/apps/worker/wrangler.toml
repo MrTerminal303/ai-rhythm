@@ -2,6 +2,14 @@ name = "airhythm-worker"
 main = "src/index.ts"
 compatibility_date = "2026-09-01"
 
+# W9 P0-2 fix r1 (C2, T51 pre-freeze inventory) — URL-exposure config, explicit
+# not omitted: the .workers.dev URL must never be published and preview URLs
+# must not be generated. No [[routes]] (custom-domain) block is declared today,
+# so there is no route-level `previews_enabled` to set — T51 confirms this
+# inventory against the file before the freeze.
+workers_dev = false
+preview_urls = false
+
 [[durable_objects.bindings]]
 name = "COUNTER"
 class_name = "CounterDO"
@@ -54,8 +62,8 @@ new_sqlite_classes = ["NonceDO"]
 binding = "SELF"
 service = "airhythm-worker"
 
-# W5 T10 — the nightly audio backstop sweep (`.github/workflows/audio-sweep.yml`
-# is the 24 h staleness monitor; the cron itself fires the Worker's
-# `scheduled()` handler → `runAudioSweep`).
+# W5 T10 — the nightly audio backstop sweep. The cron fires the Worker's
+# `scheduled()` handler → `runAudioSweep`; no repository-level 24 h monitor
+# workflow is included in this archive.
 [triggers]
 crons = ["43 3 * * *"]

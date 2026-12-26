@@ -165,7 +165,7 @@ import { Container } from "pixi.js";
 const DEPS: Screen0Dependencies = {
   onPlaySolo: () => {},
   onDuel: () => {},
-  onEditor: () => {},
+  onImport: () => {},
   onLibrary: () => {},
   onSelect: () => {},
   openRecords: () => {},
@@ -255,6 +255,43 @@ describe("S0 buildMainMenuScreen (task 5)", () => {
     expect(labels).toContain("BEATMAP IMPORT");
     expect(labels).toContain("SETTINGS");
     expect(labels).not.toContain("BEATMAP EDITOR");
+  });
+
+  it("keyboard focus activates SETTINGS at its visible menu position", () => {
+    const onSettings = vi.fn();
+    const onPlaySolo = vi.fn();
+    const root = new Container() as { children: unknown[] };
+    const screen = buildMainMenuScreen(
+      root as never,
+      { ...DEPS, onSettings, onPlaySolo },
+      ATLAS,
+    );
+
+    // PLAY SOLO, DUEL, MUSIC LIBRARY, BEATMAP IMPORT, then SETTINGS.
+    for (let i = 0; i < 4; i++) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }));
+    }
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+
+    expect(onSettings).toHaveBeenCalledOnce();
+    expect(onPlaySolo).not.toHaveBeenCalled();
+    screen.destroy();
+  });
+
+  it("keyboard focus activates the featured quick-play action, not a recent card", () => {
+    const onPlaySolo = vi.fn();
+    const root = new Container() as { children: unknown[] };
+    const screen = buildMainMenuScreen(root as never, { ...DEPS, onPlaySolo }, ATLAS);
+
+    // The featured quick-play button follows the five left-rail menu buttons.
+    for (let i = 0; i < 5; i++) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }));
+    }
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+
+    expect(onPlaySolo).toHaveBeenCalledOnce();
+    expect(onPlaySolo).toHaveBeenCalledWith("pool-ascend");
+    screen.destroy();
   });
 
   it("player-signal panel carries NO fabricated PB when there is no real run", () => {

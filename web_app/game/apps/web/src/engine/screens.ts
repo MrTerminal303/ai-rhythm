@@ -1,4 +1,4 @@
-﻿// Screen 0: Main menu — PixiJS port of the reference prototype's S0.
+// Screen 0: Main menu — PixiJS port of the reference prototype's S0.
 // Left identity rail (custom four-bar mark + wordmark), select-your-entry rail,
 // featured stage (cover + orbit rings + waveform + quick play + recent-feed cards),
 // right player-signal panel (personal best, accuracy, combo, next-target).
@@ -13,7 +13,7 @@ import { getAuthSnapshot } from "../auth/auth.js";
 export interface Screen0Dependencies {
   onPlaySolo: (poolId: PoolId) => void;
   onDuel: () => void;
-  onEditor: () => void;
+  onImport: () => void;
   onLibrary: () => void;
   /** S1 song-select route. */
   onSelect: (poolId?: PoolId) => void;
@@ -120,14 +120,14 @@ export function buildMainMenuScreen(
   // Menu buttons (left rail) — two-mode focus: two primary combat modes
   // (PLAY SOLO / DUEL) on top, two supporting entries below (MUSIC LIBRARY /
   // BEATMAP IMPORT). PLAY SOLO launches the featured track (first). 04 BEATMAP
-  // IMPORT routes /import via deps.onEditor; 03 MUSIC LIBRARY routes /library
+  // IMPORT routes /import via deps.onImport; 03 MUSIC LIBRARY routes /library
   // via deps.onLibrary — no more no-op `() => {}` handlers (spec §4.3).
   const featuredId = tracks[0]!.id as PoolId;
   const buttonDefs = [
     { label: "PLAY SOLO", sub: "Instant launch", accent: COLORS.CYAN, index: "01", h: 84, primary: true, onClick: () => deps.onPlaySolo(featuredId) },
     { label: "DUEL", sub: "1v1 lobby", accent: COLORS.MAGENTA, index: "02", h: 84, primary: true, onClick: deps.onDuel },
     { label: "MUSIC LIBRARY", sub: "Browse all tracks", accent: COLORS.VIOLET, index: "03", h: 68, primary: false, onClick: () => deps.onLibrary() },
-    { label: "BEATMAP IMPORT", sub: "Create your chart", accent: COLORS.AMBER, index: "04", h: 68, primary: false, onClick: deps.onEditor },
+    { label: "BEATMAP IMPORT", sub: "Create your chart", accent: COLORS.AMBER, index: "04", h: 68, primary: false, onClick: deps.onImport },
     { label: "SETTINGS", sub: "Game options", accent: COLORS.TEXT_SOFT, index: "05", h: 68, primary: false, onClick: deps.onSettings },
   ];
   const menuButtons: MenuButton[] = [];
@@ -307,6 +307,7 @@ export function buildMainMenuScreen(
   });
   rail.addChild(quickPlay.container);
   menuButtons.push(quickPlay);
+  menuClicks.push(() => deps.onPlaySolo(featuredId));
 
   const browse = label(rail, "BROWSE TRACKS  →", 872, 628, 13, COLORS.TEXT_SOFT, "mono");
   browse.eventMode = "static";
@@ -392,6 +393,7 @@ export function buildMainMenuScreen(
     });
     rail.addChild(viewRecords.container);
     menuButtons.push(viewRecords);
+    menuClicks.push(deps.openRecords);
   } else {
     label(rail, "COMPLETE A RUN TO SET A TARGET", 1400, 526, 11, COLORS.TEXT_DIM, "mono");
   }
@@ -495,36 +497,33 @@ export function buildMainMenuScreen(
   });
 
   // â”€â”€ Keyboard focus navigation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // focusIndex 0-3 = menu buttons, 4-6 = recent cards.
-  // ArrowUp/Down: walk the whole vertical strip (buttons + cards), stopping at
-  // the first/last.  ArrowLeft/Right: jump between the button strip and cards.
-  // Enter / Space: activate the focused item.
+  // Keyboard focus navigation. Keep the action list aligned with every
+  // focusable menu button, including quick-play and optional records.
+  // Recent cards follow the dynamic menu-button range.
   let focusIndex = 0;
 
   const applyFocus = (): void => {
     menuButtons.forEach((b, i) => b.setFocused(i === focusIndex));
-    trackCards.forEach((c, i) => {
-      c.setFocus(i === focusIndex - 4);
-    });
+    const cardFocusIndex = focusIndex - menuButtons.length;
+    trackCards.forEach((c, i) => c.setFocus(i === cardFocusIndex));
   };
   applyFocus();
 
   const activateFocus = (): void => {
-    if (focusIndex < 4) {
-      menuClicks[focusIndex]!();
+    if (focusIndex < menuButtons.length) {
+      menuClicks[focusIndex]?.();
     } else {
-      const cardIdx = focusIndex - 4;
+      const cardIdx = focusIndex - menuButtons.length;
       const track = recentTracks[cardIdx];
       if (track) deps.onPlaySolo(track.id as PoolId);
     }
   };
 
   const onKeydown = (e: KeyboardEvent): void => {
-    const CARD_COUNT = trackCards.length; // 3
-    const TOTAL = 4 + CARD_COUNT; // 7
-    // focusIndex: 0-3 = menu buttons, 4..3+CARD_COUNT = cards. ArrowUp/Down walk
-    // buttons + cards in one vertical strip (wrap at both ends); ArrowRight/Left
-    // jump between the button strip and the card row.
+    const MENU_COUNT = menuButtons.length;
+    const TOTAL = MENU_COUNT + trackCards.length;
+    // ArrowUp/Down walk the current menu entries and recent cards. ArrowLeft/
+    // Right jump between the menu and card groups without hard-coded offsets.
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
@@ -538,14 +537,14 @@ export function buildMainMenuScreen(
         break;
       case "ArrowRight":
         e.preventDefault();
-        if (focusIndex < 4) focusIndex = 4; // jump to first card
+        if (focusIndex < MENU_COUNT) focusIndex = MENU_COUNT; // first card
         else if (focusIndex < TOTAL - 1) focusIndex++;
         applyFocus();
         break;
       case "ArrowLeft":
         e.preventDefault();
-        if (focusIndex > 4) focusIndex--;
-        else focusIndex = 3; // jump to last menu button
+        if (focusIndex > MENU_COUNT) focusIndex--;
+        else focusIndex = MENU_COUNT - 1; // last menu button
         applyFocus();
         break;
       case "Enter":

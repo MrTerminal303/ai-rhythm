@@ -99,7 +99,7 @@ export function PickPanel(p: PickPanelProps) {
       // The watcher view is the SAME Dialog (M-03): the picker is a modal the
       // opponent drives, so the room behind is inert for this player too.
       <Dialog open={phaseOpen} labelledBy="pick-watcher-title" data-testid="pick-panel" inertHost={p.inertHost}>
-        <section className="flex flex-col gap-3" style={{ width: "100%", maxWidth: 540 }}>
+        <section className="mobile-pick-panel flex flex-col gap-3" style={{ width: "100%", maxWidth: 540 }}>
           <h2 id="pick-watcher-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
             Player is choosing…
           </h2>
@@ -162,7 +162,7 @@ export function PickPanel(p: PickPanelProps) {
     // panel, and the rest of the room inert. Escape is NOT wired (the picker
     // has no Escape action — the deadline owns the exit).
     <Dialog open={phaseOpen} labelledBy="pick-title" data-testid="pick-panel" inertHost={p.inertHost}>
-    <section className="flex flex-col gap-3 db-chamfer-sm" style={{ width: "100%", maxWidth: 540 }}>
+    <section className="mobile-pick-panel flex flex-col gap-3 db-chamfer-sm" style={{ width: "100%", maxWidth: 540 }}>
       {/* Tab bar: three working tabs + the DISABLED YouTube tab (W10). */}
       <h2 id="pick-title" className="text-sm" style={{ color: "var(--text-dim)" }}>
         Pick a track

@@ -79,3 +79,27 @@ jobs:
         with:
           name: w1-highway-screenshot
           path: web_app/game/e2e/screenshots/w1-highway.png
+  # W9: the two-client regression (w8-two-bots.spec.ts) and the mobile library flow
+  # (w10-mobile-ui.spec.ts) both self-skip unless a local Cloudflare Worker is running and
+  # NEXT_PUBLIC_WORKER_ORIGIN is set. CI has no Worker (account-owned), so run them as a
+  # dedicated step: they skip, keeping the job green while still executing the skip gate
+  # (a spec that forgets to skip would turn this step red — that's the point).
+  e2e-worker-gated:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_app/game
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+        with:
+          package_json_file: web_app/game/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web_app/game/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @airhythm/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @airhythm/web e2e:bots
+      - run: pnpm --filter @airhythm/web e2e:mobile

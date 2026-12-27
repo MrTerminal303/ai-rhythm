@@ -9,7 +9,7 @@
 //                              workspace root (atlas output lands here in T21)
 // every file must have a row in
 // <root>/assets/ASSETS.csv whose license is in the allow-list:
-//   CC0, CC-BY-4.0, CC-BY-3.0, ISC, MIT, OFL, owned
+//   CC0, CC-BY-4.0, CC-BY-3.0, ISC, MIT, OFL, Apache-2.0, MPL-2.0, owned
 // and any CC-BY* row must carry non-empty attribution_text.
 //
 // Infrastructure exemptions (no CSV row required), matched against the
@@ -30,7 +30,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-const ALLOW = new Set(["CC0", "CC-BY-4.0", "CC-BY-3.0", "ISC", "MIT", "OFL", "owned"]);
+const ALLOW = new Set(["CC0", "CC-BY-4.0", "CC-BY-3.0", "ISC", "MIT", "OFL", "Apache-2.0", "MPL-2.0", "owned"]);
 const EXEMPT = [/favicon/i, /robots\.txt$/i, /manifest/i, /\.html$/i, /^assets\/ASSETS\.csv$/i]; // see header: infrastructure + THE CSV ITSELF
 const args = process.argv.slice(2);
 const rootArgIndex = args.indexOf("--root");

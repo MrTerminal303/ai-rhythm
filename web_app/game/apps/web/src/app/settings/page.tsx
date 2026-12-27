@@ -41,6 +41,8 @@ export default function SettingsPage() {
   const [conflict, setConflict] = useState<string | null>(null);
   const [syncDeferredReason, setSyncDeferredReason] = useState<null | "retry" | "invalid-remote">(null);
   const [syncing, setSyncing] = useState(false);
+  const [audioPreviewError, setAudioPreviewError] = useState<string | null>(null);
+  const [audioPreviewPlaying, setAudioPreviewPlaying] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || window.matchMedia === undefined) return;
@@ -73,6 +75,55 @@ export default function SettingsPage() {
     }
     setConflict(null);
     write("keybinds", next);
+  };
+
+  // Settings has a real, gesture-triggered SFX preview. The gameplay audio
+  // graph intentionally has no hit-SFX source yet (B5); this short synthesized
+  // preview exercises the user's current master/SFX mix without loading an
+  // asset or creating an AudioContext outside a click handler.
+  const playTestHitSound = async (): Promise<void> => {
+    setAudioPreviewError(null);
+    const AudioContextCtor = window.AudioContext;
+    if (typeof AudioContextCtor !== "function") {
+      setAudioPreviewError("Audio preview is unavailable in this browser.");
+      return;
+    }
+
+    let context: AudioContext | null = null;
+    try {
+      context = new AudioContextCtor();
+      await context.resume();
+      const now = context.currentTime;
+      const master = context.createGain();
+      const sfx = context.createGain();
+      const oscillator = context.createOscillator();
+      const envelope = context.createGain();
+      master.gain.setValueAtTime(Math.max(0, Math.min(1, settings.masterVolume)), now);
+      sfx.gain.setValueAtTime(Math.max(0, Math.min(1, settings.sfxVolume)), now);
+      oscillator.type = "triangle";
+      oscillator.frequency.setValueAtTime(880, now);
+      oscillator.frequency.exponentialRampToValueAtTime(440, now + 0.09);
+      envelope.gain.setValueAtTime(0.0001, now);
+      envelope.gain.exponentialRampToValueAtTime(0.22, now + 0.006);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      oscillator.connect(envelope);
+      envelope.connect(sfx);
+      sfx.connect(master);
+      master.connect(context.destination);
+      setAudioPreviewPlaying(true);
+      oscillator.start(now);
+      oscillator.stop(now + 0.13);
+      oscillator.onended = () => {
+        setAudioPreviewPlaying(false);
+        void context?.close().catch(() => {});
+      };
+    } catch (error) {
+      setAudioPreviewPlaying(false);
+      setAudioPreviewError(error instanceof Error ? error.message : "Could not play the audio preview.");
+      if (context !== null && context.state !== "closed") {
+        void context.close().catch(() => {});
+      }
+    }
   };
 
   const runSync = async (): Promise<void> => {
@@ -174,11 +225,19 @@ export default function SettingsPage() {
             <button
               type="button"
               data-testid="test-hit-sound"
-              className="db-chamfer-sm cursor-pointer border"
+              onClick={() => void playTestHitSound()}
+              disabled={audioPreviewPlaying}
+              aria-describedby={audioPreviewError !== null ? "test-hit-sound-error" : undefined}
+              className="db-chamfer-sm cursor-pointer border disabled:cursor-wait disabled:opacity-60"
               style={{ borderColor: "var(--line-bright)", background: "var(--surface-alt)", color: "var(--you)", padding: "var(--layout-button-padding)" }}
             >
-              Test Hit Sound
+              {audioPreviewPlaying ? "Playing preview…" : "Test Hit Sound"}
             </button>
+            {audioPreviewError !== null && (
+              <p id="test-hit-sound-error" role="alert" data-testid="test-hit-sound-error" style={{ color: "var(--warn)" }}>
+                {audioPreviewError}
+              </p>
+            )}
           </div>
 
         </section>
@@ -224,6 +283,11 @@ export default function SettingsPage() {
                 />
                 <span className="tabular-nums" style={{ fontFamily: "var(--font-mono)" }}>{settings.visualOffsetMs} ms</span>
               </label>
+              <p id="visual-offset-help" className="text-xs" style={{ color: "var(--text-dim)" }}>
+                Shifts note appearance only — it never changes when a note is judged. Positive = notes
+                appear later. Use it when notes look early or late against the line; use device
+                calibration when your audio and input disagree.
+              </p>
               <label className="flex items-center text-sm" style={{ gap: "var(--layout-control-gap)" }}>
                 <input
                   type="checkbox"
@@ -237,15 +301,16 @@ export default function SettingsPage() {
                 <input
                   type="checkbox"
                   data-testid="setting-reduceMotion"
+                  aria-describedby="reduce-motion-help"
                   checked={settings.reduceMotion}
                   onChange={(e) => write("reduceMotion", e.target.checked)}
                 />
                 Reduce Motion
               </label>
-              <p className="text-xs" style={{ color: "var(--text-dim)" }}>
-                Shifts the playfield only — it never changes when a note is judged. Positive = notes
-                appear later. Use it if the notes look early or late against the line; use
-                "device calibration" when your audio and input disagree.
+              <p id="reduce-motion-help" className="text-xs" style={{ color: "var(--text-dim)" }}>
+                Reduces decorative movement in menus and gameplay. It does not change notes,
+                timing windows, scoring, skill restrictions or judgement results. Your operating
+                system's reduced-motion preference is also respected.
               </p>
             </div>
             <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
@@ -282,15 +347,6 @@ export default function SettingsPage() {
                   onChange={(e) => write("dividers", e.target.checked)}
                 />
                 Lane dividers
-              </label>
-              <label className="flex items-center text-sm" style={{ gap: "var(--layout-control-gap)" }}>
-                <input
-                  type="checkbox"
-                  data-testid="setting-keyIndicators"
-                  checked={settings.keyIndicators}
-                  onChange={(e) => write("keyIndicators", e.target.checked)}
-                />
-                Key indicators
               </label>
             </div>
           </div>
@@ -368,6 +424,43 @@ export default function SettingsPage() {
               <Link href="/auth" className="text-sm" style={{ color: "var(--text-dim)" }}>
                 {isAuthenticated() ? "Account" : "Sign in to sync"}
               </Link>
+            </div>
+          </div>
+        </section>
+
+        <section className={card + " md:col-span-2"} style={cardStyle} aria-label="Credits and licence information" data-testid="settings-credits">
+          {cardTitle("05", "CREDITS & LICENCES")}
+          <div className="grid w-full grid-cols-1 md:grid-cols-2" style={{ gap: "var(--layout-inner-grid-gap)" }}>
+            <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
+              <h3 className="text-sm" style={{ color: "var(--text)" }}>Bundled music · CC0</h3>
+              <ul className="space-y-2 text-xs" style={{ color: "var(--text-dim)" }}>
+                <li><a href="https://opengameart.org/content/free-rhythm-game-music-pack-1" target="_blank" rel="noreferrer" style={{ color: "var(--you)" }}>Free Rhythm Game Music Pack 1</a> — tricksntraps: Ascend, Starting Over and Lost Utopia.</li>
+                <li><a href="https://opengameart.org/content/free-rhythm-game-music-pack-2" target="_blank" rel="noreferrer" style={{ color: "var(--you)" }}>Free Rhythm Game Music Pack 2</a> — tricksntraps: Extended.</li>
+                <li>Tracks are distributed as Opus re-encodes of the credited source audio under <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer" style={{ color: "var(--you)" }}>CC0 1.0</a>.</li>
+              </ul>
+            </div>
+            <div className="flex flex-col" style={{ gap: "var(--layout-control-gap)" }}>
+              <h3 className="text-sm" style={{ color: "var(--text)" }}>Visual atlas · CC0</h3>
+              <p className="text-xs" style={{ color: "var(--text-dim)" }}>
+                Kenney UI Pack, Particle Pack and Pattern Pack assets — CC0,
+                used in the generated renderer atlas. Attribution is not required;
+                source provenance is listed in <code>assets/ASSETS.csv</code>.
+              </p>
+              <h3 className="text-sm" style={{ color: "var(--text)" }}>Typefaces · SIL Open Font License 1.1</h3>
+              <ul className="space-y-2 text-xs" style={{ color: "var(--text-dim)" }}>
+                <li>Space Grotesk — Space Grotesk Project Authors. <a href="/fonts/SpaceGrotesk-OFL.txt" target="_blank" rel="noreferrer" style={{ color: "var(--you)" }}>Read licence</a>.</li>
+                <li>IBM Plex Mono — IBM Corp. <a href="/fonts/IBMPlexMono-OFL.txt" target="_blank" rel="noreferrer" style={{ color: "var(--you)" }}>Read licence</a>.</li>
+              </ul>
+              <h3 className="text-sm" style={{ color: "var(--text)" }}>Generator & runtime components</h3>
+              <ul className="space-y-2 text-xs" style={{ color: "var(--text-dim)" }}>
+                <li>Ensomi R2 runtime — Apache License 2.0; model package — MIT.</li>
+                <li><code>fflate</code> and <code>onnxruntime-web</code> — MIT.</li>
+                <li>Bundled Symphonia decoder component — Mozilla Public License 2.0.</li>
+                <li>Full notices and pinned versions are recorded in the source repository's <code>LICENSES.md</code>.</li>
+              </ul>
+              <p className="text-xs" style={{ color: "var(--text-dim)" }}>
+                Locally generated gameplay fixtures are first-party CC0 test material; they are not third-party song credits.
+              </p>
             </div>
           </div>
         </section>

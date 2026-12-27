@@ -35,7 +35,7 @@ vi.mock("../../components/route-shell.js", () => ({
 }));
 
 import SettingsPage from "./page.js";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 
 describe("Task 12: settings page", () => {
   beforeEach(() => {
@@ -68,6 +68,74 @@ describe("Task 12: settings page", () => {
     }
   });
 
+
+  it("plays the SFX preview from the click gesture using master and SFX volume", async () => {
+    const gainParam = {
+      setValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+    };
+    const gainNodes = [0, 1, 2].map(() => ({
+      gain: { ...gainParam },
+      connect: vi.fn(),
+    }));
+    const oscillator = {
+      type: "sine",
+      frequency: { ...gainParam },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null as null | (() => void),
+    };
+    const context = {
+      currentTime: 10,
+      destination: {},
+      state: "running",
+      resume: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+      createGain: vi.fn().mockImplementation(() => gainNodes.shift()),
+      createOscillator: vi.fn().mockReturnValue(oscillator),
+    };
+    class FakeAudioContext {
+      constructor() { return context as unknown as FakeAudioContext; }
+    }
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    mockStore.masterVolume = 0.7;
+    mockStore.sfxVolume = 0.4;
+
+    try {
+      const { findByTestId, getByTestId } = render(<SettingsPage />);
+      const button = getByTestId("test-hit-sound") as HTMLButtonElement;
+      button.click();
+      await findByTestId("test-hit-sound");
+      expect(context.resume).toHaveBeenCalledTimes(1);
+      expect(context.createOscillator).toHaveBeenCalledTimes(1);
+      expect(oscillator.start).toHaveBeenCalledWith(10);
+      expect(oscillator.stop).toHaveBeenCalledWith(10.13);
+      expect(context.createGain).toHaveBeenCalledTimes(3);
+      // Master and SFX gain use the currently saved settings, each separately.
+      expect(gainParam.setValueAtTime).toHaveBeenCalledWith(0.7, 10);
+      expect(gainParam.setValueAtTime).toHaveBeenCalledWith(0.4, 10);
+      expect(oscillator.onended).toEqual(expect.any(Function));
+      await act(async () => {
+        oscillator.onended?.();
+      });
+      expect(context.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("announces when AudioContext is unavailable instead of silently doing nothing", () => {
+    vi.stubGlobal("AudioContext", undefined);
+    try {
+      const { getByTestId } = render(<SettingsPage />);
+      (getByTestId("test-hit-sound") as HTMLButtonElement).click();
+      expect(getByTestId("test-hit-sound-error").textContent).toContain("unavailable");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders a spacebar keybind as SPC", () => {
     render(<SettingsPage />);
     const lane3 = document.querySelector('[data-testid="keybind-lane-3"]') as HTMLInputElement;
@@ -77,4 +145,14 @@ describe("Task 12: settings page", () => {
     // The input's DOM value is the stored key ("d"); uppercase is CSS-only.
     expect(lane0.value).toBe("d");
   });
+
+  it("renders one key-indicator control and the project credit/licence inventory", () => {
+    const { getAllByTestId, getByTestId, getByText } = render(<SettingsPage />);
+    expect(getAllByTestId("setting-keyIndicators")).toHaveLength(1);
+    expect(getByTestId("settings-credits")).toBeInTheDocument();
+    expect(getByText(/Free Rhythm Game Music Pack 1/)).toBeInTheDocument();
+    expect(getByText(/Space Grotesk/)).toBeInTheDocument();
+    expect(getByText(/Ensomi R2/)).toBeInTheDocument();
+  });
+
 });

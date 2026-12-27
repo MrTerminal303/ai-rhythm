@@ -388,7 +388,7 @@ assets/src/pattern-pack-lines/Vector/Thin/pattern_0028.svg,https://kenney.nl/ass
 assets/src/pattern-pack-lines/Vector/Thin/pattern_0029.svg,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
 assets/src/pattern-pack-lines/Visit Kenney.url,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
 assets/src/pattern-pack-lines/Visit Patreon.url,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
-assets/src/particles/.gitkeep,,,owned,,n,n
+assets/src/particles/.gitkeep,,,owned,,n,n,
 assets/src/patterns/Thick/Default (256px)/pattern_0000.png,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
 assets/src/patterns/Thick/Default (256px)/pattern_0007.png,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
 assets/src/patterns/Thin/Default (256px)/pattern_0000.png,https://kenney.nl/assets/pattern-pack-lines,Kenney,CC0,2026-10-07,,n,n
@@ -1739,7 +1739,7 @@ apps/web/public/w3-e2e-chart.json,handmade e2e fixture (W3 T19 B2),AIRhythm,owne
 apps/web/public/w3-e2e-audio.wav,handmade e2e fixture (W3 T19 B2),AIRhythm,owned,2026-10-18,,y,y
 apps/web/public/ort/ort-wasm-simd-threaded.mjs,copied from onnxruntime-web@1.30.0 (build artifact; gitignored),Microsoft,MIT,2026-10-17,,n,y
 apps/web/public/ort/ort-wasm-simd-threaded.wasm,copied from onnxruntime-web@1.30.0 (build artifact; gitignored),Microsoft,MIT,2026-10-17,,n,y
-apps/web/public/spike/long.webm,copy of apps/web/public/songs/long.webm (build artifact; gitignored),AIRhythm,owned,2026-10-17,,n,y
+apps/web/public/spike/long.webm,copy of apps/web/public/songs/long.webm by apps/web/scripts/copy-spike-benchmark.mjs (prebuild artifact; gitignored),AIRhythm,owned,2026-12-27,,n,y
 apps/web/public/songs/pool-ascend.webm,https://opengameart.org/sites/default/files/1_ascend.wav,tricksntraps (OpenGameArt Free Rhythm Game Music Pack 1),CC0,2026-11-24,CC0 public domain - no attribution required,y,y
 apps/web/public/songs/pool-starting-over.webm,https://opengameart.org/sites/default/files/2_starting_over.wav,tricksntraps (OpenGameArt Free Rhythm Game Music Pack 1),CC0,2026-11-24,CC0 public domain - no attribution required,y,y
 apps/web/public/songs/pool-lost-utopia.webm,https://opengameart.org/sites/default/files/7_lost_utopia.wav,tricksntraps (OpenGameArt Free Rhythm Game Music Pack 1),CC0,2026-11-24,CC0 public domain - no attribution required,y,y
@@ -1747,3 +1747,26 @@ apps/web/public/songs/pool-extended.webm,https://opengameart.org/sites/default/f
 assets/src/kenney/kenney-ui-sci-fi.zip,https://kenney.nl/assets/ui-pack-sci-fi,Kenney,CC0,2026-11-24,CC0 public domain,y,n
 assets/src/kenney/kenney-interface-sounds.zip,https://kenney.nl/assets/interface-sounds,Kenney,CC0,2026-11-24,CC0 public domain,y,n
 assets/src/kenney/kenney-sci-fi-sounds.zip,https://kenney.nl/assets/sci-fi-sounds,Kenney,CC0,2026-11-24,CC0 public domain,y,n
+apps/web/public/fonts/SpaceGrotesk-500.woff2,https://github.com/google/fonts/tree/main/ofl/spacegrotesk,The Space Grotesk Project Authors (Florian Karsten),OFL,2026-12-17,Copyright 2020 The Space Grotesk Project Authors; SIL OFL 1.1.,n,y
+apps/web/public/fonts/SpaceGrotesk-600.woff2,https://github.com/google/fonts/tree/main/ofl/spacegrotesk,The Space Grotesk Project Authors (Florian Karsten),OFL,2026-12-17,Copyright 2020 The Space Grotesk Project Authors; SIL OFL 1.1.,n,y
+apps/web/public/fonts/SpaceGrotesk-700.woff2,https://github.com/google/fonts/tree/main/ofl/spacegrotesk,The Space Grotesk Project Authors (Florian Karsten),OFL,2026-12-17,Copyright 2020 The Space Grotesk Project Authors; SIL OFL 1.1.,n,y
+apps/web/public/fonts/IBMPlexMono-600.woff2,https://github.com/google/fonts/tree/main/ofl/ibmplexmono,IBM Corp.,OFL,2026-12-17,"Copyright 2017 IBM Corp.; Reserved Font Name ""Plex""; SIL OFL 1.1.",n,y
+apps/web/public/fonts/IBMPlexMono-700.woff2,https://github.com/google/fonts/tree/main/ofl/ibmplexmono,IBM Corp.,OFL,2026-12-17,"Copyright 2017 IBM Corp.; Reserved Font Name ""Plex""; SIL OFL 1.1.",n,y
+apps/web/public/fonts/SpaceGrotesk-OFL.txt,https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/OFL.txt,The Space Grotesk Project Authors (Florian Karsten),OFL,2026-12-27,Original copyright notice and SIL Open Font License 1.1 text.,n,y
+apps/web/public/fonts/IBMPlexMono-OFL.txt,https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono/OFL.txt,IBM Corp.,OFL,2026-12-27,"Original copyright notice, Reserved Font Name ""Plex"", and SIL Open Font License 1.1 text.",n,y
+apps/web/public/songs/pool-ascend.osu,generated: packages/chartgen/scripts/gen-pool-charts.test.ts → apps/web/fixtures/pool-ascend.json; exported by packages/beatmap-formats/scripts/export-pool-osu.test.ts,AIRhythm / flux-v1,owned,2026-12-17,First-party chart generated from the committed canonical pool fixture; pool audio is separately recorded as CC0.,n,y
+apps/web/public/songs/pool-starting-over.osu,generated: packages/chartgen/scripts/gen-pool-charts.test.ts → apps/web/fixtures/pool-starting-over.json; exported by packages/beatmap-formats/scripts/export-pool-osu.test.ts,AIRhythm / flux-v1,owned,2026-12-17,First-party chart generated from the committed canonical pool fixture; pool audio is separately recorded as CC0.,n,y
+apps/web/public/songs/pool-lost-utopia.osu,generated: packages/chartgen/scripts/gen-pool-charts.test.ts → apps/web/fixtures/pool-lost-utopia.json; exported by packages/beatmap-formats/scripts/export-pool-osu.test.ts,AIRhythm / flux-v1,owned,2026-12-17,First-party chart generated from the committed canonical pool fixture; pool audio is separately recorded as CC0.,n,y
+apps/web/public/songs/pool-extended.osu,generated: packages/chartgen/scripts/gen-pool-charts.test.ts → apps/web/fixtures/pool-extended.json; exported by packages/beatmap-formats/scripts/export-pool-osu.test.ts,AIRhythm / flux-v1,owned,2026-12-17,First-party chart generated from the committed canonical pool fixture; pool audio is separately recorded as CC0.,n,y
+apps/web/public/ort/ort-wasm-simd-threaded.jsep.mjs,copied from onnxruntime-web@1.30.0 (prebuild artifact; gitignored),Microsoft,MIT,2026-12-27,ONNX Runtime Web MIT; see LICENSES.md,n,y
+apps/web/public/ort/ort-wasm-simd-threaded.jsep.wasm,copied from onnxruntime-web@1.30.0 (prebuild artifact; gitignored),Microsoft,MIT,2026-12-27,ONNX Runtime Web MIT; see LICENSES.md,n,y
+apps/web/public/ensomi/ensomi_generate_wasm_bg.wasm,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-44100.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-44100.json,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-44100-boundary.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-48000.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-48000.json,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-48000-boundary.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-96000.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-96000.json,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y
+apps/web/public/ensomi/resample-96000-boundary.bin,@ensomi/runtime@0.4.0 (copied by prebuild; generated artifact),Ensomi runtime contributors,Apache-2.0,2026-12-27,Apache-2.0 package; bundled Symphonia component notice is recorded in LICENSES.md,n,y

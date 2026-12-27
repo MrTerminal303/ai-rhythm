@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Container } from "pixi.js";
 import { bakeSpriteAtlas } from "../../engine/atlas.js";
@@ -8,6 +8,7 @@ import { buildSongSelectScreen, type ImportedEntry, type Screen1Dependencies } f
 import { getSharedPixi, whenSharedPixiReady, type SharedPixi } from "../../engine/shared-pixi.js";
 import { importChartWithAudio, listCharts, getAudioForChart, type ChartRecord, type AudioMeta } from "../../library/db.js";
 import { parseBeatmap, type Beatmap } from "@airhythm/shared";
+import { MobileLibrary } from "../../components/mobile-library.js";
 
 function formatDifficultyBadge(difficulty: string): string {
   const badges: Record<string, string> = {
@@ -59,6 +60,7 @@ declare global {
 
 export default function LibraryPage() {
   const router = useRouter();
+  const [mobileImported, setMobileImported] = useState<ImportedEntry[]>([]);
 
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_E2E === "1") {
@@ -79,6 +81,19 @@ export default function LibraryPage() {
     let screen: ReturnType<typeof buildSongSelectScreen> | null = null;
     let sharedRef: { detach: () => void } | null = null;
 
+    // IndexedDB loading is independent of the shared Pixi stage. The mobile
+    // library must remain usable even when WebGL initialization fails, and the
+    // mobile DOM should not wait for a graphics capability probe to settle.
+    const importedPromise: Promise<ImportedEntry[]> = listCharts()
+      .then((rows) => rows
+        .filter((r) => r.state === "playable")
+        .map(toImportedEntry)
+        .filter((entry): entry is ImportedEntry => entry !== null))
+      .catch(() => []);
+    void importedPromise.then((entries) => {
+      if (!disposed) setMobileImported(entries);
+    });
+
     void (async () => {
       let shared: SharedPixi;
       try {
@@ -90,17 +105,8 @@ export default function LibraryPage() {
       sharedRef = shared;
 
       const atlas = bakeSpriteAtlas();
-
-      let imported: ImportedEntry[] = [];
-      try {
-        const rows = await listCharts();
-        if (disposed) return;
-        imported = rows
-          .filter((r) => r.state === "playable")
-          .map(toImportedEntry)
-          .filter((e): e is ImportedEntry => e !== null);
-      } catch {
-      }
+      const imported = await importedPromise;
+      if (disposed) return;
 
       const deps: Screen1Dependencies = {
         onLaunchDuel: (poolId) => router.push(`/play?song=${poolId}`),
@@ -119,7 +125,7 @@ export default function LibraryPage() {
 
       scene = new Container();
       screen = buildSongSelectScreen(scene, deps, atlas, imported);
-      shared.attach(scene, (dt) => screen!.update(dt), "s1");
+      shared.attach(scene, (dt, reduceMotion) => screen!.update(dt, reduceMotion), "s1");
     })();
 
     return () => {
@@ -131,9 +137,13 @@ export default function LibraryPage() {
   }, [router]);
 
   return (
-    <main
-      className="fixed inset-0 flex items-center justify-center"
-      style={{ background: "transparent", pointerEvents: "none" }}
-    />
+    <>
+      <MobileLibrary imported={mobileImported} />
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 flex items-center justify-center"
+        style={{ background: "transparent", pointerEvents: "none" }}
+      />
+    </>
   );
 }

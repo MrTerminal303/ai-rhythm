@@ -39,6 +39,18 @@ files are Opus re-encodes of the source WAVs (the WAVs are `ships=n` source; the
 selected Opus outputs are `ships=y`). Durations measured from the actual audio
 (3:07–4:49), per E9.
 
+## Shipped visual atlas — Kenney CC0
+
+The renderer atlas and its selected frames are generated from the Kenney UI Pack,
+Particle Pack, and Pattern Pack / Pattern Pack Lines sources recorded in
+`assets/ASSETS.csv`. The exact runtime atlas inputs are listed in
+`docs/ASSET_MANIFEST.json`; the source packs are retained under `assets/src/`.
+These Kenney assets are CC0, so attribution is not a distribution condition;
+the Settings credits include a courtesy credit and the source ledger retains
+per-file provenance. No Light-Masks artwork or OGA visual artwork is in the
+shipped atlas. This does not mean the project contains no OGA assets: the four
+CC0 OGA audio tracks above are shipped and separately credited.
+
 ## Ensomi R2 generator chain (W7 T31-B / D72) — dependency inventory
 
 | Package / artifact | Relationship | License |
@@ -61,3 +73,35 @@ versions are MIT with their third-party notices recorded in the installed
 packages' own LICENSE/NOTICE files): audit method = `pnpm why onnxruntime-web`
 tree + the installed packages' LICENSE files; no additional first-party
 obligations introduced.
+
+
+## Shipped typefaces — SIL Open Font License 1.1
+
+The web UI self-hosts unmodified WOFF2 files under `apps/web/public/fonts/`. The
+upstream font files and license notices are recorded individually in `assets/ASSETS.csv`.
+The production static directory includes the corresponding full OFL 1.1 notices:
+
+| Family | Weights | Copyright / source | License notice |
+| --- | --- | --- | --- |
+| Space Grotesk | 500, 600, 700 | Copyright 2020 The Space Grotesk Project Authors; https://github.com/google/fonts/tree/main/ofl/spacegrotesk | `apps/web/public/fonts/SpaceGrotesk-OFL.txt` |
+| IBM Plex Mono | 600, 700 | Copyright 2017 IBM Corp.; Reserved Font Name “Plex”; https://github.com/google/fonts/tree/main/ofl/ibmplexmono | `apps/web/public/fonts/IBMPlexMono-OFL.txt` |
+
+The notices are shipped alongside the fonts to preserve the upstream copyright notice and
+license text in the web distribution. The individual font files are also identified by
+their embedded name-table version/copyright metadata.
+
+## Source-only test and model-comparison fixtures
+
+The T30 `hesitation-snow` golden `.osu` + receipt fixture is retained under
+`apps/web/fixtures/ensomi-r2/hesitation-snow/`, not in `public/`; the test suite reads it
+from disk and production routes do not require it. Its chart metadata names “Hesitation
+Snow” by fripSide. The project does not assert that model output is automatically free of
+third-party rights; confirm repository redistribution rights or replace the fixture with
+a synthetic input before public source distribution. Historical identities remain in
+`evidence/v4/ensomi-test-fixtures/README.md`.
+
+Unused W7 comparison outputs and an Ensomi `.osz` archive are retained under
+`apps/web/fixtures/model-comparison/`. Static source search found no runtime consumer for
+their previous `public/songs/` paths, so they are not included in the production static
+asset tree. The four canonical flux-v1 `.osu` maps remain in `public/songs/` and have
+first-party provenance rows in `assets/ASSETS.csv`.

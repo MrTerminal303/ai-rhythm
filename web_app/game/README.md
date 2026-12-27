@@ -53,6 +53,7 @@ pnpm -r typecheck && pnpm -r test && pnpm --filter @airhythm/web build && pnpm -
 Routes: `/` (home), `/play` (gameplay), `/room` (1v1 lobby), `/import` (chart import), `/library` (local chart/audio library), `/editor` (chart editor), `/ensomi` (AI chart generation), `/calibrate` (input/audio calibration), `/settings` (local settings), and `/auth` (optional Supabase sign-in). `/select` is a redirect route. `/spike` and `/spike-probe` are development/probe routes, not core user journeys.
 
 Click-track audio fixture is gitignored — regenerate with `pnpm --filter @airhythm/web gen:audio` (the Playwright global setup also regenerates it automatically when missing).
+The web `prebuild` also materializes ignored production assets: ONNX Runtime WASM, Ensomi runtime/resampler files, the click-track WAV, and the `/spike/long.webm` benchmark copy. Run the web build before `pnpm check:assets`; checking assets before prebuild will report these intentionally generated files as absent.
 
 `--webpack` remains required (see D15) until import specifiers are rewritten.
 

@@ -125,7 +125,7 @@ export default function LibraryPage() {
 
       scene = new Container();
       screen = buildSongSelectScreen(scene, deps, atlas, imported);
-      shared.attach(scene, (dt, reduceMotion) => screen!.update(dt, reduceMotion), "s1");
+      shared.attach(scene, (dt) => screen!.update(dt), "s1");
     })();
 
     return () => {

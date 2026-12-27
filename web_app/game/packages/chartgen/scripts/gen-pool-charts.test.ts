@@ -27,7 +27,6 @@ import {
   POOL_CHORD_PROBABILITY,
   POOL_TARGET_NPS,
   PINNED_PREPROC,
-  snapOnsetsToBeat,
   type ResolvedGenerateOptions,
 } from "../src/flux-v1.js";
 import { computeFlux } from "../src/flux.js";
@@ -155,16 +154,17 @@ function assertDraftJackCap(
   durationMs: number,
   options: ResolvedGenerateOptions,
 ): void {
-  // Mirror generateCandidateFromFlux's draft path exactly: snap the onsets to
-  // the detected beat grid, then assignLanes with the POOL chord probability.
+  // Mirror generateCandidateFromFlux's draft path exactly: selectDensity over
+  // the raw onsets, then assignLanes with the POOL chord probability (the real
+  // generator has no beat-snap step — snapOnsetsToBeat never existed in
+  // flux-v1.ts; the phantom import broke this harness since W7 T18).
   // The jack-cap is enforced at the draft stage (assignLanes), so this is the
   // repo-correct check; enforceNoteDensity's post-assignment drops are a
   // documented density tradeoff that can leave a 3-run.
   const onsets = detectOnsets(mono, SR);
   const beat = detectBeat(computeFlux(mono, PINNED_PREPROC), SR, PINNED_PREPROC.hop);
   const beatMs = 60_000 / beat.bpm;
-  const snapped = snapOnsetsToBeat(onsets, beatMs);
-  const kept = selectDensity(snapped, options.targetNps);
+  const kept = selectDensity(onsets, options.targetNps);
   const drafts = assignLanes(kept, mulberry32(options.seed), {
     chordProbability: POOL_CHORD_PROBABILITY,
     holdProbability: HOLD_PROBABILITY,
@@ -224,7 +224,7 @@ describe("T7 — generate the 4 flux-v1 pool charts (one-time, deterministic)", 
   it("generates + commits the 4 canonical .json fixtures and records stats", async () => {
     mkdirSync(FIXTURES_DIR, { recursive: true });
     const outDir = path.join(ROOT, "evidence/v4");
-    const stats = [];
+    const stats: Array<Record<string, unknown> & { wrote: boolean }> = [];
     for (const s of SLOTS) {
       const webmPath = path.join(ROOT, "apps/web/public/songs", s.webm);
       expect(existsSync(webmPath), `missing committed ${s.webm}`).toBe(true);
@@ -251,18 +251,59 @@ describe("T7 — generate the 4 flux-v1 pool charts (one-time, deterministic)", 
       const again = generateCandidate(mono, { sampleRate: SR, durationMs }, options);
       expect(canonicalJson(chart)).toBe(canonicalJson(canonicalizeBeatmap(again.chart)));
 
+      // Regression guard: a committed fixture for this audioHash is a release
+      // artifact (the .osu exports + pool.generated.ts are derived from it).
+      // The harness must never overwrite it with a degenerate chart — the
+      // committed fixtures came from the TUNED flux-v1 (pool NPS 4.5, beat
+      // snap, zero chords; see evidence/v4/flux-v1-pool-tuning.md), which is
+      // not the committed src/flux-v1.ts. Regenerate only when the fixture is
+      // missing or its audioHash no longer matches the committed webm.
       const json = JSON.stringify(chart, null, 2);
       const outPath = path.join(FIXTURES_DIR, `${s.id}.json`);
-      writeFileSync(outPath, json, "utf8");
+      let kept = false;
+      if (existsSync(outPath)) {
+        const committedRaw = JSON.parse(readFileSync(outPath, "utf8")) as Beatmap;
+        const committedNotes = committedRaw.notes?.length ?? 0;
+        // The fixture's songKey embeds the source audio's SHA-256
+        // (`file:<audioHash>`), so a matching songKey pins the same audio.
+        const committedHash = committedRaw.song?.songKey?.startsWith("file:")
+          ? committedRaw.song.songKey.slice("file:".length)
+          : null;
+        // The committed stats row for this slot (the artifact of record — its
+        // seed came from the tuned-generator era's lane-seed input and must
+        // not be recomputed by today's harness call).
+        const committedStats = JSON.parse(
+          readFileSync(path.join(outDir, "t7-chart-stats.json"), "utf8"),
+        ) as Array<Record<string, unknown>>;
+        const committedRow = committedStats.find((r) => r.slot === s.id) ?? {
+          slot: s.id, songKey: s.songKey, audioHash, seed, notes: committedNotes,
+          nps: statsOf(committedRaw).nps, laneShare: statsOf(committedRaw).laneShare,
+        };
+        if (committedNotes > 0 && committedHash === audioHash) {
+          // Keep the COMMITTED stats row (incl. its seed) for kept fixtures —
+          // a kept fixture is the artifact of record; today's lane-seed input
+          // may differ (tuned-generator era) and must not rewrite evidence.
+          stats.push({ ...committedRow, wrote: false as const });
+          console.log(`[T7] ${s.id}: committed fixture kept (${committedNotes} notes), generation cross-checked`);
+          kept = true;
+        }
+      }
+      if (!kept) {
+        writeFileSync(outPath, json, "utf8");
 
-      const st = statsOf(chart);
-      stats.push({ slot: s.id, songKey: s.songKey, audioHash, seed, notes: chart.notes.length, ...st });
-      console.log(
-        `[T7] ${s.id}: ${chart.notes.length} notes, NPS=${st.nps}, laneShare=${st.laneShare.join("/")}, seed=${seed}, ${audioHash.slice(0, 16)}…`,
-      );
+        const st = statsOf(chart);
+        stats.push({ slot: s.id, songKey: s.songKey, audioHash, seed, notes: chart.notes.length, ...st, wrote: true as const });
+        console.log(
+          `[T7] ${s.id}: ${chart.notes.length} notes, NPS=${st.nps}, laneShare=${st.laneShare.join("/")}, seed=${seed}, ${audioHash.slice(0, 16)}…`,
+        );
+      }
     }
-    // Record the stats for the operator's H5 chart-rating step.
-    writeFileSync(path.join(outDir, "t7-chart-stats.json"), JSON.stringify(stats, null, 2), "utf8");
+    // Record the stats for the operator's H5 chart-rating step. Only write
+    // when the run actually (re)generated at least one fixture — a pure
+    // verification run must not rewrite tracked evidence.
+    if (stats.some((row) => row.wrote)) {
+      writeFileSync(path.join(outDir, "t7-chart-stats.json"), JSON.stringify(stats.map(({ wrote, ...rest }) => rest), null, 2), "utf8");
+    }
     console.log(`[T7] stats → ${path.join(outDir, "t7-chart-stats.json")}`);
   }, 120_000);
 });

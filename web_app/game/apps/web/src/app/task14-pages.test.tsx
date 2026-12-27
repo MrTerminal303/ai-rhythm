@@ -39,9 +39,15 @@ vi.mock("../auth/auth.js", () => ({
   getAuthSnapshot: () => mockAuthSnap,
   getServerAuthSnapshot: () => mockAuthSnap,
 }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: () => undefined, replace: () => undefined }),
-}));
+vi.mock("next/navigation", () => {
+  // One stable instance: the real next/navigation useRouter returns a stable
+  // reference across renders. A fresh object per call made LibraryPage's
+  // `router` effect dep "change" on every render once the mobile-library
+  // setState trigger landed (P0-3) — the effect re-ran in a loop and the
+  // "exactly once" listCharts invariant counted 14-20 calls.
+  const router = { push: () => undefined, replace: () => undefined };
+  return { useRouter: () => router };
+});
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
@@ -69,6 +75,7 @@ vi.mock("../engine/shared-pixi.js", () => ({
 vi.mock("../engine/atlas.js", () => ({ bakeSpriteAtlas: () => ({}) }));
 vi.mock("../engine/screens-songselect.js", () => ({
   buildSongSelectScreen: () => ({ update: () => undefined, destroy: () => undefined }),
+  bundledPoolEntries: () => [],
 }));
 
 import AuthPage from "./auth/page.js";

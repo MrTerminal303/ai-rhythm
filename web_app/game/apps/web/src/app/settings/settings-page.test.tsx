@@ -35,7 +35,8 @@ vi.mock("../../components/route-shell.js", () => ({
 }));
 
 import SettingsPage from "./page.js";
-import { act, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach } from "vitest";
 
 describe("Task 12: settings page", () => {
   beforeEach(() => {
@@ -48,6 +49,10 @@ describe("Task 12: settings page", () => {
       backgroundRule: { style: "grid", cloud: false },
     });
     setSetting.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it("dispatches duelbeat:settings on every write() (live-sync)", () => {
@@ -125,12 +130,16 @@ describe("Task 12: settings page", () => {
     }
   });
 
-  it("announces when AudioContext is unavailable instead of silently doing nothing", () => {
+  it("announces when AudioContext is unavailable instead of silently doing nothing", async () => {
     vi.stubGlobal("AudioContext", undefined);
     try {
-      const { getByTestId } = render(<SettingsPage />);
+      const { getByTestId, findByTestId } = render(<SettingsPage />);
       (getByTestId("test-hit-sound") as HTMLButtonElement).click();
-      expect(getByTestId("test-hit-sound-error").textContent).toContain("unavailable");
+      // React 19 schedules the handler's setState; the error paragraph lands
+      // on a later tick, so the assertion must await it (same pattern as the
+      // SFX-preview test above).
+      const error = await findByTestId("test-hit-sound-error");
+      expect(error.textContent).toContain("unavailable");
     } finally {
       vi.unstubAllGlobals();
     }

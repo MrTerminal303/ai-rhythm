@@ -12,7 +12,11 @@ compatibility_date = "2026-09-01"
 # confirms this inventory against the file before the freeze: if a
 # [[routes]] block is ever added, its `previews_enabled = false` must be
 # explicit.
-workers_dev = false
+# 2026-12-28 operator ruling: keep the workers.dev URL — it is the production
+# NEXT_PUBLIC_WORKER_ORIGIN (inlined into the deployed web bundle) and the live
+# ALLOWED_ORIGINS entry. `preview_urls = false` stays (preview aliases remain
+# disabled); only the production *.workers.dev hostname is re-enabled.
+# workers_dev = false
 preview_urls = false
 
 [[durable_objects.bindings]]

@@ -1,0 +1,214 @@
+name: auto-deploy
+
+# W9 — automated deploy for the two production surfaces (Cloudflare Worker +
+# Vercel web app). Vercel's own project pipeline handles Vercel-side config,
+# but this workflow owns the cross-service ordering and the shared gate.
+#
+# Topology (DEPLOYMENT.md §1):
+#   - Cloudflare Worker: `apps/worker`, deployed via `wrangler deploy`.
+#     Owns the realtime rooms, audio lifecycle, Durable Objects.
+#   - Vercel web app: `apps/web`, deployed via the Vercel CLI.
+#     Next.js production build, inlined NEXT_PUBLIC_* at build time.
+#
+# Deploy order matters: the Worker must be live before the web build is
+# rebuilt, because `NEXT_PUBLIC_WORKER_ORIGIN` is baked into the browser
+# bundle at build time. If the Worker rolls back, the web app's inlined
+# origin string still points at the old Worker version's URL (a stable
+# hostname, so it keeps working — the Worker URL does not change on
+# redeploy, only the code behind it does).
+#
+# Secrets required (GitHub repo settings → Secrets and variables → Actions):
+#
+#   Repository secrets:
+#     CLOUDFLARE_API_TOKEN      — scoped Cloudflare API token (Worker Deploy
+#                                 + Durable Objects + Worker Version Read)
+#     CLOUDFLARE_ACCOUNT_ID     — the Cloudflare account hosting airhythm-worker
+#     VERCEL_TOKEN              — Vercel automation token (deploy permission
+#                                 on the target project)
+#
+#   Repository variables (non-secret, inlined into the web build):
+#     NEXT_PUBLIC_WORKER_ORIGIN — the Worker's production URL, e.g.
+#                                 https://airhythm-worker.<sub>.workers.dev
+#   Optional Supabase browser vars (unset = guest-only mode):
+#     NEXT_PUBLIC_SUPABASE_URL
+#     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+#
+#   The Worker's own runtime secrets (HMAC_MASTER_SECRET,
+#   SUPABASE_STORAGE_SECRET, ALLOWED_ORIGINS) live in the Cloudflare
+#   dashboard / wrangler secrets — NOT in GitHub. This workflow deploys
+#   code + bindings only; it never touches Worker secret state.
+#
+# Rollback (DEPLOYMENT.md §7):
+#   - Vercel:  `vercel rollback --deployment <id>` or via dashboard history
+#   - Worker:  `wrangler rollback` (last known-good version) — the deploy
+#               step prints the version list after each deploy for reference.
+#   - DO state rollback is NOT possible by code rollback; see §7.
+
+on:
+  # main push — the same paths trigger that web-game-ci.yml watches.
+  # This workflow is the deploy half of the CI pipeline; web-game-ci.yml
+  # (typecheck / test / e2e) runs in parallel and gates the PR merge.
+  # Only a green PR merge reaches main, so the gate below is a safety net
+  # for direct pushes, not a substitute for CI.
+  push:
+    branches: ["main"]
+    paths:
+      - "web_app/game/**"
+      - ".github/workflows/auto-deploy.yml"
+  # Manual re-deploy (post-rollback, secret rotation, Worker-only fix, etc.)
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  # ── Minimal gate: typecheck + unit/integration ──────────────────────────
+  # This is deliberately lighter than web-game-ci.yml's full e2e battery:
+  # the e2e suite already gates the PR that lands on main, and re-running
+  # the 30-minute e2e battery on every push to main would double CI time.
+  # The gate here catches what a direct push could introduce: a broken
+  # typecheck or a unit regression that slipped past the PR.
+  gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_app/game
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+        with:
+          package_json_file: web_app/game/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web_app/game/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm -r test
+      - run: pnpm build:atlas
+      - run: node scripts/check-assets.mjs
+
+  # ── Deploy Cloudflare Worker ─────────────────────────────────────────────
+  deploy-worker:
+    needs: gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_app/game
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+        with:
+          package_json_file: web_app/game/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web_app/game/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Deploy Worker (wrangler)
+        working-directory: web_app/game/apps/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # Wrangler reads wrangler.toml from this directory.
+          # The API token authenticates; ACCOUNT_ID scopes the account.
+          # Wrangler's own secret/vars sync is NOT run here — production
+          # secrets are managed in the dashboard (DEPLOYMENT.md §4 table).
+          pnpm exec wrangler deploy
+          # Version list printed for rollback reference (§7):
+          pnpm exec wrangler deployments list --output json | head -c 800
+
+      - name: Worker health smoke
+        working-directory: web_app/game
+        env:
+          WORKER_URL: ${{ vars.NEXT_PUBLIC_WORKER_ORIGIN }}
+          APP_ORIGIN: ${{ vars.NEXT_PUBLIC_WEB_ORIGIN }}
+        run: |
+          # smoke.mjs (workspace-root scripts/) checks /health, /health?db=1,
+          # and — when APP_ORIGIN is set — that /echo and /ws 404 (the
+          # production-safe checks per DEPLOYMENT.md §6).
+          #
+          # The script intentionally does NOT run the live pool-BO3 two-client
+          # game smoke; that is operator acceptance per §6, not a CI gate.
+          #
+          # If NEXT_PUBLIC_WORKER_ORIGIN is not yet set as a repo var, this
+          # step prints the URL it would have used and exits 0 (the deploy
+          # itself succeeded; the smoke is advisory, not a gate).
+          if [ -z "${WORKER_URL}" ]; then
+            echo "NEXT_PUBLIC_WORKER_ORIGIN not set — skipping smoke (deploy succeeded)"
+            exit 0
+          fi
+          node scripts/smoke.mjs "${WORKER_URL}"
+
+  # ── Deploy Vercel web app ────────────────────────────────────────────────
+  # The Worker deploys first (needs: [gate, deploy-worker]) so that any
+  # NEXT_PUBLIC_WORKER_ORIGIN baked into this build already points at a
+  # Worker that is serving the matching code version.
+  deploy-web:
+    needs: [gate, deploy-worker]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_app/game
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+        with:
+          package_json_file: web_app/game/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web_app/game/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+
+      # prebuild materializes gitignored public/ assets (click-track.wav,
+      # ORT + Ensomi wasm, spike benchmark) BEFORE `next build` — Next
+      # snapshots public/ at boot, so these must exist at build time.
+      - name: Materialize prebuild assets
+        run: pnpm --filter @airhythm/web run prebuild
+        # check-worker-origin.mjs (part of prebuild) requires this var to be
+        # set and to be a bare http(s) origin — a missing/malformed value
+        # aborts the build here, not silently.
+        env:
+          NEXT_PUBLIC_WORKER_ORIGIN: ${{ vars.NEXT_PUBLIC_WORKER_ORIGIN }}
+
+      - name: Deploy to Vercel (prod)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          # NEXT_PUBLIC_* vars are inlined at build time by Next.js — set
+          # them on the build env, not on `vercel deploy --env`, so they
+          # land in the browser bundle.
+          NEXT_PUBLIC_WORKER_ORIGIN: ${{ vars.NEXT_PUBLIC_WORKER_ORIGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          # Vercel CLI 62.2.0 (pinned in apps/web devDependencies).
+          # `vercel deploy --prod` runs the project's configured install +
+          # build commands (root dir, install cmd, build cmd — all set in
+          # the Vercel project settings per DEPLOYMENT.md §5) and promotes
+          # to the production alias.
+          #
+          # The Vercel project is identified by slug or ID via VERCEL_ORG_ID
+          # + VERCEL_PROJECT_SLUG, or by linking. We use the token +
+          # `--yes` non-interactive mode with the project slug:
+          VERCEL_PROJECT="${VERCEL_PROJECT_SLUG:-airhythm-web}"
+          npx vercel deploy apps/web \
+            --prod \
+            --yes \
+            --token "$VERCEL_TOKEN" \
+            --name "$VERCEL_PROJECT"
+
+      - name: Print release record (DEPLOYMENT.md §6 step 10)
+        if: always()
+        run: |
+          echo "=== auto-deploy release record ==="
+          echo "commit:   $(git rev-parse HEAD)"
+          echo "branch:   $(git rev-parse --abbrev-ref HEAD)"
+          echo "worker:   ${{ vars.NEXT_PUBLIC_WORKER_ORIGIN }}"
+          echo "web:      Vercel project '${VERCEL_PROJECT_SLUG:-airhythm-web}' (prod alias)"
+          echo "timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "rollback: vercel rollback / wrangler rollback (DEPLOYMENT.md §7)"

@@ -1,4 +1,4 @@
-﻿// W5 T7 — the PixiJS v8 port of the WebGL renderer, behind the frozen `Renderer`
+// W5 T7 — the PixiJS v8 port of the WebGL renderer, behind the frozen `Renderer`
 // interface (engine/types.ts). The WebGLRenderer baseline was deleted in W5 T19
 // (Step 8b): the Pixi renderer is now the sole implementation. This class is a
 // NEW implementation of the SAME interface, so the engine (judge/sweep/freeze)
@@ -380,7 +380,13 @@ export class PixiRenderer implements Renderer {
         this.canvas.addEventListener("webglcontextrestored", this.onWebGLContextRestored);
       }
       await this.app.init({
-        preference: "webgl",
+        // ARRAY form, not the string: a string only REORDERS pixi's autoDetect
+        // walk (webgl → webgpu → canvas); the array is a blocklist, so a
+        // failed webgl context surfaces as a rejection here instead of
+        // silently detouring into WebGPURenderer.init — whose promise
+        // silently never settles (pixijs#11928) on Firefox ≥141/Windows
+        // (the w3-timing firefox hang, 2026-12-23).
+        preference: ["webgl"],
         canvas: this.canvas,
         // Round 13: on E2E / low-GPU runs force the Lite path (no AA, 1Ã— res) — see LITE_GPU_MODE.
         antialias: !LITE_GPU_MODE,

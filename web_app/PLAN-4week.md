@@ -3,6 +3,7 @@
 > Baseline Mon 2026-11-23. Deadline **Sun 2026-12-20**. Pace ~2 tasks/day → **56 tasks (T1–T56)**, 28 days.
 > v5 resolves the 2026-11-24 review: **four scheduled UI tasks** now own production screen work; the demo's Sci-Fi UI and visual asset families remain in V1; prototype-generated textures are correctly classified as `owned`; D55 layout and automated gaze test are repaired; energy gains are reduced and simulated in T17; missing operational states are specified. `DUELBEAT-SCREEN-DESIGN-SPEC-v2.md` is the detailed implementation guide.
 > The HTML remains a visual/interaction reference, not production architecture or authoritative gameplay data. Each task: Do · Accept · Evidence. One review/fix pass per task. Skipped test ≠ pass. D21/C7 budgets never widened. No new product features after Dec 14.
+> **Current-source reconciliation (2026-12-21):** the runtime registry in `game/packages/shared/src/skills.ts` and `skills-parity.test.ts` currently define **12 `v1` skills and 0 `v1.1` skills** after the W8 T58–T61 promotions. Earlier baseline-4 and V1.1 statements below are historical planning snapshots; §S row release labels are updated here to reflect the current checked-in registry.
 > **Skill system is data-driven (§S).** One registry table is the single source of truth for which skills ship, their numbers, icons, and per-skill HUD/effect behaviour. To add or swap a skill: edit one row in §S (or add one), set `release=v1`; no task number, HUD, dock, bot, energy, or loadout gate changes — they all read from §S. See §S and T56.
 
 ---
@@ -135,18 +136,18 @@ One row per skill. **No other plan section hard-codes a skill's identity, cost, 
 | 3 | `shield` | buff | self | up to 8 s | 30 | 15 s | `shield` | `shield` | blocks next valid incoming attack (consumed); steady aura outline on `scifi_panel_chamfer` family (E3 #43); blocked cast still costs attacker | static: same block, no aura pulse | **v1** |
 | 4 | `cleanse` | buff | self | instant | 25 | 12 s | `sparkles` | `cleanse` | ends current negative effect on self, cancels queued telegraph, grants 4 s immunity; one-shot panel clear (E6) | static: same cancel, no flash | **v1** |
 
-**V1.1 rows (registry rows 5–12, restored in T57):**
+**V1 rows 5–12 (promoted in W8 T58–T61):**
 
 | # | id | type | target | dur | cost | cd | icon | gameplayEffect | render-effect | static-equiv | release |
 |---|----|------|--------|-----|------|----|------|----------------|---------------|---------------|---------|
-| 5 | `shake` | attack | opp | 2.5 s | 30 | 10 s | `move-horizontal` | `displace` | highway displacement 12 px, seeded 9-offset schedule synced to beat | static: fixed 12 px offset, no oscillation | v1.1 |
-| 6 | `fog` | attack | opp | 4 s | 40 | 14 s | `cloud` | `noise` | noise overlay, upper 60% of highway, opacity ≤0.6, drifting | static: same noise, no drift | v1.1 |
-| 7 | `invert` | attack | opp | 3 s | 30 | 10 s | `contrast` | `invert` | `ColorMatrixFilter` full negative on `highwayLayer` only | static: same inversion, no animation | v1.1 |
-| 8 | `fade` | attack | opp | 3 s | 45 | 18 s | `eye-off` | `noteFade` | note alpha floors at 0.35 over effect, level [1.0, 0.7, 0.5, 0.35] | static: notes at fixed 0.35 alpha, no fade | v1.1 |
-| 9 | `speed` | attack | opp | 4 s | 40 | 15 s | `gauge` | `speedWobble` | scroll speed wobble ±25 % (transient; coexists with other effects); static 4-level schedule [1.25, 1.0, 0.75, 1.0] step 500 ms | static: fixed 4-level speed schedule, no wobble | v1.1 |
-| 10 | `score` | buff | self | 6 s | 40 | 20 s | `trophy` | `scoreBoost` | ×1.25 points earned during effect (self buff, no layer filter) | n/a (no visual restriction) | v1.1 |
-| 11 | `wide` | buff | self | 6 s | 35 | 18 s | `maximize` | `wideTiming` | judgement windows +20 % (self buff, no layer filter) | n/a (no visual restriction) | v1.1 |
-| 12 | `collide` | attack | opp | 3.5 s | 50 | 20 s | `app-window` | `collide` | popup/ghost overlay, displacement 20 % of pane width; `popup: true` | static: fixed 20 % displacement, no popup | v1.1 |
+| 5 | `shake` | attack | opp | 2.5 s | 30 | 10 s | `move-horizontal` | `displace` | highway displacement 12 px, seeded 9-offset schedule synced to beat | stepped static offset, ≤3 fixed positions, ≤2 Hz (C10) | **v1** |
+| 6 | `fog` | attack | opp | 4 s | 40 | 14 s | `cloud` | `noise` | noise overlay, upper 60% of highway, opacity ≤0.6, drifting | same noise, same opacity, no drift (C10) | **v1** |
+| 7 | `invert` | attack | opp | 3 s | 30 | 10 s | `contrast` | `invert` | `ColorMatrixFilter` full negative on `highwayLayer` only | same inversion, no animation (C10) | **v1** |
+| 8 | `fade` | attack | opp | 3 s | 45 | 18 s | `eye-off` | `noteFade` | note alpha floors at 0.35 over effect, level [1.0, 0.7, 0.5, 0.35] | discrete alpha steps: 1.0 → 0.7 → 0.5 → 0.35 at hit line (C10) | **v1** |
+| 9 | `speed` | attack | opp | 4 s | 40 | 15 s | `gauge` | `speedWobble` | scroll speed wobble ±25 % (transient; coexists with other effects); static 4-level schedule [1.25, 1.0, 0.75, 1.0] step 500 ms | fixed 4-level schedule [1.25, 1.0, 0.75, 1.0], 500 ms step (C10) | **v1** |
+| 10 | `score` | buff | self | 6 s | 40 | 20 s | `trophy` | `scoreBoost` | ×1.25 points earned during effect (self buff, no layer filter) | no visual restriction (n/a) | **v1** |
+| 11 | `wide` | buff | self | 6 s | 35 | 18 s | `maximize` | `wideTiming` | judgement windows +20 % (self buff, no layer filter) | no visual restriction (n/a) | **v1** |
+| 12 | `collide` | attack | opp | 3.5 s | 50 | 20 s | `app-window` | `collide` | in-page pane displacement 20 % of pane width, center-merge; `popup: false` | same 20 % displacement, no popup, no drift (C10) | **v1** |
 
 **Field semantics:**
 - `type` ∈ `attack` | `buff` (replaces the W7 placeholder `kind`). `target` ∈ `self` | `opp`. Cross-field invariant: `target === 'opp' ⟺ type === 'attack'`; `target === 'self' ⟺ type === 'buff'`.
@@ -155,7 +156,7 @@ One row per skill. **No other plan section hard-codes a skill's identity, cost, 
 - `gameplayEffect`: the discriminated union on `.kind` used by DO dispatch (T57 F5). Slot occupants (`mirror`/`blur`/`noise`/`invert`/`noteFade`/`displace`/`collide`) are mutually exclusive; non-occupants (`speedWobble`, self buffs `scoreBoost`/`wideTiming`) coexist.
 - `render-effect`: which Pixi filter/transform is applied, and to which layer (D57: `highwayLayer` < `contactLayer` < `hudLayer`; `blur`/`flip`/`invert`/`fog`/`fade`/`speed`/`collide`/`shake` = `highwayLayer` only; `shield`/`cleanse`/`score`/`wide` = no layer filter, UI state only).
 - `static-equiv`: what is drawn when Reduce-motion / Effects-Off is active (C10 invariant, frozen control points in `C10_FROZEN`). Must impose the **same** gameplay restriction; only decorative motion is removed.
-- `release`: `v1` = ships in this release (4 rows: flip, blur, shield, cleanse); `v1.1` = spec'd, not yet implemented (8 rows: shake, fog, invert, fade, speed, score, wide, collide). T56 Case B promotion gate: a row flips `v1.1 → v1` only in the same commit as its DO handler + renderer arm + static equivalent + icon + a11y row.
+- `release`: `v1` = ships in the current registry (12 rows: flip, blur, shield, cleanse, shake, fog, invert, fade, speed, score, wide, collide); no `v1.1` rows remain in the current registry. T56 Case B promotion gate: a row flips `v1.1 → v1` only in the same commit as its DO handler + renderer arm + static equivalent + icon + a11y row.
 - The §S table is the human-readable view of `packages/shared/src/skills.ts`; `skills-parity.test.ts` enforces exact field correspondence.
 
 **Task-gate reading rule (binding for sub-agents):**
@@ -164,7 +165,7 @@ One row per skill. **No other plan section hard-codes a skill's identity, cost, 
 - T27 bot sim: `SkillBot` casts every `release=v1` attack row in a round-robin; win-rate/energy/cast-share are reported per registry `id`, not per hard-coded name.
 - T42 loadout: choose K = min(3, N) of N where N = `count(release=v1)`; match-locked, no between-round swap in V1; card grid and lock logic are data-driven.
 - G done criteria: "N skills" = `count(release=v1)` at the time of the Dec 14 freeze.
-- T56 Case B promotion gate (`validateReleaseGates`): a row's `release` may only flip to `v1` in the same commit as its real `IMPLEMENTED_GAMEPLAY_HANDLERS` entry AND its real `IMPLEMENTED_RENDERERS` entry. T58 (shake+fog) → N=6, T59 (invert+fade) → N=8, T60 (speed+score) → N=10, T61 (wide+collide) → N=12.
+- T56 Case B promotion gate (`validateReleaseGates`): a row's `release` may only flip to `v1` in the same commit as its real `IMPLEMENTED_GAMEPLAY_HANDLERS` entry AND its real `IMPLEMENTED_RENDERERS` entry. T58 (shake+fog; registry also includes invert per current test contract) → N=6, T59 (invert+fade; release count recorded by the registry test) → N=8, T60 (speed+score) → N=10, T61 (wide+collide) → N=12.
 
 ---
 

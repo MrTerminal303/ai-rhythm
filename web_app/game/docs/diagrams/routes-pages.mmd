@@ -1,12 +1,19 @@
-graph LR
-    HOME["/ landing (server component)"] -->|"Play solo"| PLAY["/play (client)"]
-    HOME -->|"Import"| IMPORT["/import (client)"]
-    HOME -->|"Calibrate"| CAL["/calibrate (client)"]
-
-    IMPORT -->|"setItem w2-import = canonicalJson"| SS[("sessionStorage: w2-import")]
-    IMPORT -->|"router.push /play?import=1"| PLAY
-    PLAY -->|"?import=1: getItem, size ≤ 10MB chars, parseBeatmap"| SS
-    PLAY -->|"missing/invalid → import-error + link /import"| IMPORT
-
-    PLAY -->|"default"| FIX["fixtures/w1-chart.json"]
-    PLAY -->|"?chart=benchmark"| BENCH["fixtures/w1-benchmark-chart.json"]
+flowchart LR
+    HOME["/ — landing menu (Client Component)"] -->|"Play solo"| PLAY["/play"]
+    HOME -->|"Duel"| ROOM["/room"]
+    HOME -->|"Beatmap editor"| EDITOR["/editor — waveform/audio preview"]
+    HOME -->|"Music library"| LIB["/library"]
+    HOME -->|"Settings"| SETTINGS["/settings"]
+    LIB -->|"Import"| IMPORT["/import"]
+    LIB -->|"Play pool chart"| PLAY
+    LIB -->|"Play local chart"| PLAYLOCAL["/play?libraryChartId=..."]
+    LIB -->|"Duel with selected track"| ROOMPRE["/room?preselect=..."]
+    IMPORT -->|"Validate, parse/decode, optionally generate"| PERSIST["IndexedDB: charts + audioAssets"]
+    PERSIST -->|"Read in library"| LIB
+    IMPORT -->|"Open imported preview"| EDITORPRE["/editor?chart=..."]
+    SETTINGS -->|"Audio calibration"| CAL["/calibrate"]
+    SETTINGS -->|"Cloud account"| AUTH["/auth"]
+    PLAY -->|"Output device changed"| CAL
+    SELECT["/select — compatibility redirect"] --> LIB
+    ENS["/ensomi — standalone route"]
+    SPIKE["/spike and /spike-probe — technical probes"]

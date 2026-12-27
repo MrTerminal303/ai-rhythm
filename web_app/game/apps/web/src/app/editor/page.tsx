@@ -16,6 +16,8 @@ import { RouteShell } from "../../components/route-shell.js";
 import { PanelFrame } from "../../components/PanelFrame.js";
 import { SectionLabel } from "../../components/SectionLabel.js";
 import { CutButton } from "../../components/CutButton.js";
+import { parseBeatmap } from "@airhythm/shared";
+import { startTestPlay, type TestPlayRun } from "./test-play.js";
 
 const WAVEFORM_PIXELS = 10;
 const WAVEFORM_HEIGHT = 64;
@@ -29,6 +31,10 @@ function EditorPageInner() {
   const [peaks, setPeaks] = useState<Float32Array | null>(null);
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(1.0);
+  const [testPlay, setTestPlay] = useState<TestPlayRun | null>(null);
+  const [testPlayPending, setTestPlayPending] = useState(false);
+  const [audioReady, setAudioReady] = useState(false);
+  const testPlayCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -73,6 +79,7 @@ function EditorPageInner() {
         }
         audioCtxRef.current = ctx;
         bufferRef.current = buffer;
+        setAudioReady(true);
 
         // Compute peaks via Worker with owned copies (never detach the
         // AudioBuffer's channel data — the original stays attached).
@@ -159,10 +166,11 @@ function EditorPageInner() {
   const currentMs = (): number => {
     if (!audioCtxRef.current) return 0;
     const elapsed = (audioCtxRef.current.currentTime - startedAtRef.current) * 1000;
-    return Math.min(pausedAtRef.current + elapsed, bufferRef.current?.duration * 1000 ?? 0);
+    const buf = bufferRef.current;
+    return Math.min(pausedAtRef.current + elapsed, buf ? buf.duration * 1000 : 0);
   };
 
-  const durationMs = bufferRef.current ? bufferRef.current.duration * 1000 : chart?.durationMs ?? 0;
+  const durationMs = bufferRef.current ? bufferRef.current.duration * 1000 : (chart?.durationMs ?? 0);
 
   const handleSeek = (ms: number): void => {
     pausedAtRef.current = ms;
@@ -190,14 +198,62 @@ function EditorPageInner() {
     const max = Math.max(...Array.from(peaks), 0.001);
     const barW = canvas.width / peaks.length;
     for (let i = 0; i < peaks.length; i++) {
-      const h = (peaks[i] / max) * canvas.height;
+      const v = peaks[i];
+      if (v === undefined) continue;
+      const h = (v / max) * canvas.height;
       ctx.fillStyle = "var(--you)";
       ctx.fillRect(i * barW, (canvas.height - h) / 2, barW - 1, h);
     }
   }, [peaks]);
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // T37: Esc leaves test-play (explicit-leave contract: button + Esc). The wiring's
+  // own keydown listener judges lane keys only — Esc never reaches the engine.
+  useEffect(() => {
+    if (!testPlayPending && testPlay === null) return;
+    const onEsc = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      testPlay?.dispose();
+      setTestPlay(null);
+      setTestPlayPending(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [testPlayPending, testPlay]);
 
+  // T37 test-play: spawn the real renderer + engine once the overlay canvas is mounted.
+  // startTestPlay is async (GL init); on leave-before-ready the run is disposed on arrival.
+  useEffect(() => {
+    if (!testPlayPending || testPlay) return;
+    const canvas = testPlayCanvasRef.current;
+    const buffer = bufferRef.current;
+    if (!canvas || !chart || !buffer) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const beatmap = parseBeatmap(JSON.parse(chart.chartJson));
+        const run = await startTestPlay({
+          canvas,
+          chart: beatmap,
+          audioBuffer: buffer,
+        });
+        if (cancelled) {
+          run.dispose();
+          return;
+        }
+        setTestPlay(run);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+          setTestPlayPending(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [testPlayPending, testPlay, chart]);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   if (error) {
     return (
       <RouteShell title="Beatmap Editor" backHref="/library">
@@ -207,7 +263,6 @@ function EditorPageInner() {
       </RouteShell>
     );
   }
-
   return (
     <RouteShell title="Beatmap Editor" backHref="/library">
       <PanelFrame aria-label="Beatmap Editor">
@@ -255,19 +310,43 @@ function EditorPageInner() {
         </p>
 
         {chartId && (
-          <Link
-            href={`/play?libraryChartId=${chartId}`}
-            className="db-chamfer-sm border text-sm"
-            style={{
-              padding: "var(--layout-button-padding)",
-              borderColor: "var(--line-bright)",
-              background: "var(--surface)",
-              color: "var(--you)",
-              fontFamily: "var(--font-mono)",
-            }}
-          >
-            Play in Game
-          </Link>
+          <div style={{ marginTop: "var(--layout-section-gap)" }}>
+            {testPlay !== null || testPlayPending ? (
+              <div data-testid="editor-test-play" style={{ gap: 8, display: "flex", flexDirection: "column" }}>
+                <canvas
+                  ref={testPlayCanvasRef}
+                  data-testid="editor-test-play-canvas"
+                  width="800"
+                  height="450"
+                  style={{ width: "100%", height: "100%", background: "var(--surface)" }}
+                />
+                <CutButton
+                  data-testid="test-play-leave"
+                  onClick={() => {
+                    testPlay?.dispose();
+                    setTestPlay(null);
+                    setTestPlayPending(false);
+                  }}
+                  variant="secondary"
+                  disabled={testPlay === null}
+                >
+                  Leave Test-Play
+                </CutButton>
+              </div>
+            ) : (
+              <CutButton
+                data-testid="test-play-enter"
+                onClick={() => {
+                  if (!bufferRef.current || !chart) return;
+                  setTestPlayPending(true);
+                }}
+                variant="primary"
+                disabled={!audioReady}
+              >
+                Test Play
+              </CutButton>
+            )}
+          </div>
         )}
       </PanelFrame>
     </RouteShell>

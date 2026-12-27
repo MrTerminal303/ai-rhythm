@@ -222,6 +222,10 @@ graph TD
     LOAD --> ENG["new GameEngine({ deviceCalibrationOffsetMs }) → judgeDt = inputChartTime − offset − note.t"]
 ```
 
+## api-realtime-sequence
+
+Room creation, two independent WebSocket clients, join/ready/pick, the internal HMAC audio flow through NonceDO and Supabase signed URLs, plus authoritative judgement ACKs. Source: `../../../docs/report/diagrams/api-realtime-sequence.mmd` (the canonical diagram under the web_app report folder). Related contract drafts are in `../api/openapi.yaml` and `../api/websocket-protocol.md`; both API documents were added from source during the Part 4 review and still require maintainer approval.
+
 ## worker-endpoints
 
 Worker routes with the 60 s health cache, same-origin gate on stateful endpoints, and the deterministic `smoke` Durable Object counter.
@@ -273,4 +277,4 @@ graph TD
 
 - Edit any diagram by changing its `.mmd`, then re-render (mermaid is the source of truth). The `.excalidraw` files open at excalidraw.com (File → Open) for manual layout edits.
 - Keep diagrams ≤ ~20 nodes; split rather than clutter.
-- Embedded copies of all 12 sources also live in `../WEB-APP-ARCHITECTURE.md` at their topical sections — keep the two in sync when editing a `.mmd`.
+- Embedded copies of the original architecture sources also live in `../WEB-APP-ARCHITECTURE.md` at their topical sections — keep the two in sync when editing a `.mmd`.

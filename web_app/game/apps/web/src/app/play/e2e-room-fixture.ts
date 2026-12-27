@@ -49,6 +49,7 @@ export function makeE2ERoomStore(selectionId: string, poolId: string): E2ERoomSt
     selectedPoolId: poolId as PoolId,
     round: { roundId: selectionId, poolId: poolId as PoolId, contentHash: "e2e", roundSeed: "0".repeat(64) },
     revision: 1,
+    opponentProgress: null,
     // W5 T11 — the match-series defaults (the e2e path is a single pool
     // round; the fixture has no series state to carry).
     format: "BO3",

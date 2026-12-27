@@ -337,7 +337,6 @@ export function PixiAmbientStage(): React.JSX.Element {
     // already awaited whenSharedPixiReady — it resolves here). The rAF
     // loop is parked until init settles (`inited`).
     const mySeq = initSeq;
-    setSharedPixi(shared);
     setActiveScene("none");
     setInteractive(false);
     setPaused(false);
@@ -347,9 +346,51 @@ export function PixiAmbientStage(): React.JSX.Element {
     // `inited`. An aborted first mount's `initSeq` was bumped by its
     // cleanup, so its late-settling init is a no-op (no second GL
     // context, no destroy of the live one).
+    //
+    // W8 context-loss re-arm (2026-12-24, firefox w3-timing build 13): when
+    // Firefox LRU-evicts this ambient context (LoseLruContextIfLimitExceeded
+    // — a SECOND Application, the probe or an owned-app fallback, trips the
+    // per-principal cap and the OLDEST context is evicted), the
+    // `webglcontextlost` event on this canvas arrives WITHOUT
+    // `defaultPrevented` (nobody requested the loss — the browser did it).
+    // The browser then only re-fires `webglcontextrestored` if a page-side
+    // handler called `preventDefault()` on the lost event (the spec's
+    // "restore" contract). Without this, the context stays permanently lost
+    // and the shared app rides a dead GL backend — `isContextLost()` is
+    // true, `whenSharedPixiReady` rejects, and /play's owned-app path
+    // creates ANOTHER context that gets LRU-evicted again (the build-12
+    // loop). The `force()` call after `preventDefault()` is the forced-loss
+    // re-arm from the pixijs#11928 playbook: it flips Pixi's
+    // `_contextLossForced` flag, so Pixi's OWN `handleContextLost` listener
+    // (attached in GlContextSystem.initFromContext to the same canvas) fires
+    // `loseContext.restoreContext()` on the next tick — the browser then
+    // restores + re-fires `webglcontextrestored`, Pixi's
+    // handleContextRestored re-arms its pipelines, and the stage renders to
+    // settle the rebuild.
+    const onAmbientLost = (e: Event) => {
+      e.preventDefault(); // wish-for-restore on a browser-initiated loss
+      if (!inited) return;
+      // Pixi's own listener + its forced-loss path does the re-arm; our
+      // renders settle any deferred pipeline rebuild.
+      canvas.addEventListener("webglcontextrestored", () => {
+        try { app.renderer.render({ container: app.stage }); } catch { /* half-init */ }
+        setTimeout(() => {
+          if (disposed) return;
+          try { app.renderer.render({ container: app.stage }); } catch { /* half-init */ }
+        }, 300);
+      }, { once: true });
+    };
+    canvas.addEventListener("webglcontextlost", onAmbientLost, false);
+
     void app
       .init({
         canvas,
+        // ARRAY form: the blocklist excludes webgpu/canvas from pixi's
+        // autoDetect fallback walk. The string form (or none) lets a failed
+        // webgl detour into WebGPURenderer.init, whose promise silently never
+        // settles (pixijs#11928) on Firefox ≥141/Windows — the shared app
+        // would never register and whenSharedPixiReady() would hang.
+        preference: ["webgl"],
         width: DESIGN_W,
         height: DESIGN_H,
         background: COLORS.BG,
@@ -362,15 +403,33 @@ export function PixiAmbientStage(): React.JSX.Element {
         if (disposed || mySeq !== initSeq) return;
         inited = true;
         last = performance.now();
+        // Register ONLY after the renderer is actually live (2026-12-23, the
+        // firefox w3-timing hang): the slot used to fill before app.init
+        // settled, so a poisoned/failed init left a RENDERER-LESS app
+        // registered — /play's shared path then called
+        // sharedApp.renderer.resize() on an undefined renderer (TypeError →
+        // webglFailed even though WebGL works caveat-free). A pending slot
+        // keeps consumers in whenSharedPixiReady(); an init failure keeps
+        // them pending too, and the /play owned-path fallback handles it.
+        setSharedPixi(shared);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         // A no-WebGL env (headless test / SSR) — the canvas simply never
         // paints. Contain the rejection; the data layer stays live.
+        // NOTE: the slot stays null → /play takes the owned-path fallback
+        // (which itself throws UnsupportedGraphicsError → UnsupportedDevice
+        // UI). No renderer-less app is ever published. An init rejection
+        // that is NOT the disposed case is logged: the pixijs#11928 wedge
+        // never settles at all, so a settled-but-failed init is signal.
+        if (!(disposed || mySeq !== initSeq)) {
+          console.error("[ambient] app.init FAILED — shared pixi will NOT register; /play falls back to owned app", err);
+        }
       });
 
     return () => {
       setSharedPixi(null);
       stop();
+      canvas.removeEventListener("webglcontextlost", onAmbientLost, false);
       // Item 2 — the settings live-sync listeners (Task 12's /settings dispatch
       //es `duelbeat:settings`; the storage event covers cross-tab writes).
       window.removeEventListener("storage", onStorageSync);
@@ -392,6 +451,13 @@ export function PixiAmbientStage(): React.JSX.Element {
         justifyContent: "center",
         overflow: "hidden",
         background: "var(--bg)",
+        // The letterbox root is not a click target: at zIndex 0 it sits ABOVE
+        // non-positioned page content (bare-<main> routes like /spike), and an
+        // opaque hit-test layer there swallowed clicks (w3-spike e2e). The
+        // canvas manages its own pointer-events via setInteractive(), and a
+        // `pointer-events: auto` child still receives events under a `none`
+        // parent, so attached scenes are unaffected.
+        pointerEvents: "none",
       }}
     >
       <canvas

@@ -120,8 +120,8 @@ test("journey 2: library lists the real song → play → analyser RMS > 0 + clo
   await expect(page.getByTestId("results-rank")).not.toBeEmpty();
   await shot(page, "w3-journey-2-results.png");
   await page.getByRole("link", { name: /back to library/i }).click();
-  // The results overlay's link targets `/` (a pre-existing label, not changed here).
-  await expect(page).toHaveURL(/\/$/);
+  // The results overlay's "Back to library" link targets /library (cd5a4a1, W8 T36).
+  await expect(page).toHaveURL(/\/library$/);
   await page.goto("/library");
   // The row is now canvas-drawn (S1); re-poll the scene surface instead of a
   // DOM `library-row` count (the row is rendered by the S1 Pixi screen, not the DOM).

@@ -8,17 +8,22 @@
 // attempt #1 is surfaced, not retried).
 //
 // Pixi mechanics this relies on (pixi.js 8.23.0, read from node_modules):
-// `app.init({ preference: "webgl", failIfMajorPerformanceCaveat })` calls
-// `isWebGLSupported(flag)` BEFORE picking a renderer, and that probe result is
-// PAGE-MEMOIZED. A probe attempt therefore passes the page canvas, which pixi's
-// auto-detect path never sets — so the page memo stays cold and attempt #2 gets
-// a real fresh probe. When the flag rejects, `app.init` does NOT throw: it walks
-// the preference order and silently lands on the Canvas renderer. The cascade
-// classifies a resolved init by `renderer.name` (`renderer.type` is a NUMERIC
-// RendererType id in pixi.js 8 — WEBGL=1, WEBGPU=2, CANVAS=4 — read from
-// node_modules/pixi.js/lib/rendering/renderers/types.mjs, NOT a string). So the
-// string `renderer.name` ("webgl" = WebGL; anything else = the caveat was swallowed
-// into the Canvas/WebGPU fallback) is the reliable discriminator.
+// `app.init({ preference: ["webgl"], failIfMajorPerformanceCaveat })` calls
+// `isWebGLSupported(flag)` BEFORE picking a renderer — and that memo is
+// FLAG-BLIND (first caller wins, later flags ignored), so a memo poisoned by
+// an earlier no-flag caller (the ambient stage inits first on every route)
+// makes attempt #1 skip the probe and go straight to
+// createContext({ failIfMajorPerformanceCaveat }) — which the browser itself
+// refuses on a software-compositor box. That refusal surfaces as pixi's
+// GENERIC "does not support WebGL" throw (createContext null path), and the
+// cascade treats that flagged-throw as RETRYABLE (the unflagged attempt #2 is
+// the empirical verdict). The ARRAY preference is a BLOCKLIST (webgpu/canvas
+// are excluded from the walk): a rejected webgl context THROWS for real
+// instead of silently detouring into WebGPURenderer.init — whose promise can
+// never settle on Firefox ≥141/Windows (pixijs#11928, the w3-timing firefox
+// hang of 2026-12-23). The cascade still classifies a RESOLVED init by
+// `renderer.name` ("webgl" = WebGL landed; anything else = a non-webgl backend
+// — unreachable under the array blocklist, kept as a safety net).
 const isWebGLRenderer = (app: Application): boolean =>
   (app.renderer as unknown as { name?: string } | undefined)?.name === "webgl";
 
@@ -38,10 +43,34 @@ export type TierDecision =
   | { tier: "unsupported"; reason: "no-webgl" | "init-failed"; cause: unknown };
 
 /** The page canvas the probe attempts init into. `ApplicationClass` is the unit
- *  test seam — production always gets the real `Application`. */
+ *  test seam — production always gets the real `Application`. `probeTimeoutMs`
+ *  is the per-attempt wall-clock budget (test seam; production default below):
+ *  a third-party `app.init` that never settles (pixijs#11928 class — Firefox
+ *  ≥141/Windows flagged-context creation, run 6 of the w3-timing firefox hang)
+ *  must not wedge the /play critical path — expiry commits the conservative
+ *  "low" tier, since the shared GL context is already live underneath. */
 export interface ProbeArgs {
   canvas: HTMLCanvasElement;
   ApplicationClass?: typeof Application;
+  probeTimeoutMs?: number;
+}
+
+/** 8 s: ~8× the observed healthy init (≈1 s) on this box; a context that
+ *  hasn't landed by then is the never-settling class. */
+const PROBE_TIMEOUT_MS = 8_000;
+
+/** Race one attempt against the budget. True timeout = the sentinel — the
+ *  cascade commits "low" instead of treating it as an init failure. */
+const PROBE_TIMEOUT = Symbol("probe-timeout");
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | typeof PROBE_TIMEOUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof PROBE_TIMEOUT>((resolve) => {
+    timer = setTimeout(() => resolve(PROBE_TIMEOUT), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 /** One probe attempt. Resolves true only when pixi landed on the WebGL backend;
@@ -70,7 +99,14 @@ async function attempt({ canvas, ApplicationClass }: ProbeArgs, failIfCaveat: bo
   const app = new App();
   try {
     await app.init({
-      preference: "webgl",
+      // ARRAY form, not the string: a string only REORDERS pixi's autoDetect
+      // walk (webgl → webgpu → canvas), so a swallowed webgl throw detours
+      // into WebGPURenderer.init — whose promise silently never settles
+      // (pixijs#11928) on Firefox ≥141/Windows, leaving this probe hung with
+      // no resolve AND no reject (the w3-timing firefox hang, 2026-12-23).
+      // The array is a blocklist: webgl throws for real and the cascade's
+      // retry-without-flag handles it; webgpu/canvas are never entered.
+      preference: ["webgl"],
       failIfMajorPerformanceCaveat: failIfCaveat,
       canvas: probeCanvas,
       autoStart: false,
@@ -116,15 +152,34 @@ async function attempt({ canvas, ApplicationClass }: ProbeArgs, failIfCaveat: bo
 const isCaveatRejection = (e: unknown): boolean =>
   e instanceof Error && /performance caveat/i.test(`${e.name} ${e.message}`);
 
-/** Pixi's own no-WebGL error, thrown by GlContextSystem.createContext. */
+/** Pixi's own no-WebGL error, thrown by GlContextSystem.createContext.
+ *  Under the ARRAY `preference` blocklist this doubles as the caveat
+ *  signature: a flagged `getContext("webgl", { failIfMajorPerformanceCaveat:
+ *  true })` that the browser refuses returns null → the generic throw. */
 const isNoWebGLError = (e: unknown): boolean =>
   e instanceof Error && /does not support WebGL/i.test(e.message);
 
+/** Pixi's array-walk failure, thrown by autoDetectRenderer when no entry in
+ *  `preference` supports the env (pixi.js 8.23.0). Retried unflagged — the
+ *  memo may be stale, the fresh probe is the verdict. */
+const isNoAvailableRendererError = (e: unknown): boolean =>
+  e instanceof Error && /no available renderer/i.test(e.message);
+
 export async function probeGraphicsTier(a: ProbeArgs): Promise<TierDecision> {
+  const budgetMs = a.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
   let firstOk = false;
   let firstError: unknown;
   try {
-    firstOk = await attempt(a, true);
+    const first = await withTimeout(attempt(a, true), budgetMs);
+    if (first === PROBE_TIMEOUT) {
+      // The never-settling third-party init (pixijs#11928 class — Firefox
+      // ≥141/Windows flagged-context creation wedges with NO throw, NO
+      // console output; w3-timing run 6, 2026-12-23). Commit the conservative
+      // low tier and unblock the page; the shared GL context is already live
+      // underneath (the ambient stage initialized it unflagged).
+      return { tier: "low", reason: "caveat" };
+    }
+    firstOk = first;
   } catch (cause) {
     firstError = cause;
   }
@@ -134,22 +189,38 @@ export async function probeGraphicsTier(a: ProbeArgs): Promise<TierDecision> {
     // swallowed a caveat → retry without the flag.
     if (firstOk) return { tier: "full" };
     try {
-      return (await attempt(a, false))
+      const second = await withTimeout(attempt(a, false), budgetMs);
+      return second === PROBE_TIMEOUT
         ? { tier: "low", reason: "caveat" }
-        : { tier: "unsupported", reason: "no-webgl", cause: null };
+        : second
+          ? { tier: "low", reason: "caveat" }
+          : { tier: "unsupported", reason: "no-webgl", cause: null };
     } catch (cause) {
       return { tier: "unsupported", reason: isNoWebGLError(cause) ? "no-webgl" : "init-failed", cause };
     }
   }
 
-  // Attempt #1 THREW. ONLY a caveat rejection is retried; every other error is
-  // the real failure and is surfaced from THIS attempt — never masked by a
-  // second one (spec §3.1).
-  if (isCaveatRejection(firstError)) {
+  // Attempt #1 THREW. Retried cases: (a) a caveat rejection, and (b) pixi's
+  // generic no-WebGL throw — with the ARRAY preference blocklist there is no
+  // canvas-swallow left to observe (pixi.js 8.23.0: the flag flows through
+  // finalOptions into createContext, NOT through the flag-blind memoized
+  // support probe, so a flagged attempt that refused the context surfaces as
+  // the generic "does not support WebGL" throw and attempt #2 — unflagged,
+  // same createContext call — is what actually retries it), and (c)
+  // "No available renderer for the current environment" — the array walk
+  // found no supported entry; the memo may be flag-blind/stale, so attempt #2
+  // still settles it empirically. A retry-#2 throw keeps its own cause; the
+  // firstError cause above is the terminal fallback.
+  // Every OTHER error is the real failure and is surfaced from THIS attempt —
+  // never masked by a second one (spec §3.1).
+  if (isCaveatRejection(firstError) || isNoWebGLError(firstError) || isNoAvailableRendererError(firstError)) {
     try {
-      return (await attempt(a, false))
+      const second = await withTimeout(attempt(a, false), budgetMs);
+      return second === PROBE_TIMEOUT
         ? { tier: "low", reason: "caveat" }
-        : { tier: "unsupported", reason: "no-webgl", cause: firstError };
+        : second
+          ? { tier: "low", reason: "caveat" }
+          : { tier: "unsupported", reason: "no-webgl", cause: firstError };
     } catch (cause) {
       return { tier: "unsupported", reason: isNoWebGLError(cause) ? "no-webgl" : "init-failed", cause };
     }

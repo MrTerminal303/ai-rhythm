@@ -106,13 +106,16 @@ export default defineConfig({
         ...devices["Desktop Firefox"],
         // Firefox on Windows blocklists Intel HD 530 WebGL drivers, quantizes
         // performance.now() (privacy.reduceTimerPrecision), and gates autoplay
-        // unless configured via firefoxUserPrefs. These prefs bypass the blocklist,
-        // disable timer clamping, and allow immediate AudioContext.resume() so
-        // the w3-timing / w3-clock-invariant / w3-fixture-decode specs run on this box.
+        // unless configured via firefoxUserPrefs. Timer clamping and autoplay prefs
+        // stay. GL prefs are ALL REMOVED (2026-12-23, root cause found): the
+        // w3-timing hang was never a GL-backend problem — pixi's autoDetect
+        // (string "webgl" preference) swallowed the caveat throw and detoured
+        // into WebGPURenderer.init, whose promise silently never settles
+        // (pixijs#11928) on FF ≥141/Windows (WebGPU on by default there).
+        // Fixed app-side with preference: ["webgl"] (blocklist) at all three
+        // app.init sites — no Firefox pref can influence that walk.
         launchOptions: {
           firefoxUserPrefs: {
-            "webgl.force-enabled": true,
-            "layers.acceleration.force-enabled": true,
             "media.autoplay.default": 0,
             "dom.min_background_timeout_value": 4,
             "privacy.reduceTimerPrecision": false,

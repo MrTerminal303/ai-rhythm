@@ -5,7 +5,9 @@ export function aggregatePeaks(
   pixels: number,
 ): Float32Array {
   if (channels.length === 0 || pixels <= 0) return new Float32Array(0);
-  const len = channels[0].length;
+  const first = channels[0];
+  if (!first) return new Float32Array(0);
+  const len = first.length;
   const peaks = new Float32Array(pixels);
   const samplesPerPixel = Math.max(1, Math.floor(len / pixels));
   for (let p = 0; p < pixels; p++) {
@@ -14,7 +16,9 @@ export function aggregatePeaks(
     let max = 0;
     for (let s = start; s < end; s++) {
       for (let c = 0; c < channels.length; c++) {
-        const v = Math.abs(channels[c][s]);
+        const ch = channels[c];
+        if (!ch) continue;
+        const v = Math.abs(ch[s] ?? 0);
         if (v > max) max = v;
       }
     }

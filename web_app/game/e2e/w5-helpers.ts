@@ -113,7 +113,7 @@ export function downloadUrlFrames(
 export function uploadIntentFrames(
   track: { frames: CapturedFrame[] },
   url: string,
-): { uploadId: string; objectKey: string; signedUrl: string; exists?: boolean; uploadUrlKind?: string }[] {
+): { uploadId: string; objectKey: string; signedUrl?: string; exists?: boolean; uploadUrlKind?: string }[] {
   return track.frames
     .filter((f) => f.url === url && f.frame.type === "upload_intent")
     .map((f) => f.frame as never);

@@ -1,8 +1,8 @@
-# VISUAL_DESIGN — duelbeat's visual identity (W5 T16, D42)
+# VISUAL_DESIGN — shipped visual identity (source-verified, 22/12/2026)
 
 The reference is osu!'s **pattern** — minimal chrome over a living background —
 not osu!'s appearance. duelbeat's identity is asset-led and its own: a calm
-ambient field painted in the §6.1 palette, with quiet, high-contrast controls
+ambient field painted in the §6.1 palette, with quiet controls
 floating over it.
 
 ## Color system (§6.1)
@@ -23,14 +23,14 @@ floating over it.
 The three ambient gradients are cyan / magenta / energy (`--you` / `--opp` /
 `--energy`) — never an arbitrary hue. Each is capped at 8 % opacity.
 
-## Type pair
+## Type pair (current implementation)
 
-- **Inter** (`--font-inter`) — the UI voice: menus, buttons, labels, body copy.
-- **JetBrains Mono** (`--font-mono`) — the readout voice: scores, counts,
-  room codes, timers, the results tables.
+The shipped CSS in `apps/web/src/app/globals.css` self-hosts these families:
 
-Mono is reserved for numbers a player must read at a glance; prose is Inter.
-Headings are Inter semibold, tight tracking.
+- **Space Grotesk** (`--font-display`) — display/UI typeface used for headings, menus, buttons and body UI.
+- **IBM Plex Mono** (`--font-mono`) — numeric/readout typeface for scores, counts, room codes and timers.
+
+The previous Inter / JetBrains Mono description is obsolete and must not be used as evidence for the current source tree. `globals.css` declares Space Grotesk weights 500/600/700 and IBM Plex Mono weights 600/700 with `font-display: swap`.
 
 ## Motion intent
 
@@ -77,9 +77,7 @@ The menu/library screens (single-player context) use MY rule.
 
 ## Text-on-field
 
-Text never floats on the ambient field. Every text block sits on a
-`--surface` panel at ≥ 85 % opacity; the WCAG contrast ratios are the
-acceptance gate (T17/T19), not the palette.
+Text never floats on the ambient field. The intended design rule is to place text on an opaque `--surface` panel rather than directly on the ambient field. This is a design intention, not a measured conformance claim: the archive does not contain a current contrast-audit result. Measure each rendered foreground/background pair before claiming WCAG conformance.
 
 ## Asset direction
 
@@ -87,3 +85,8 @@ The CC0 Kenney packs (UI + Particle + Pattern, `assets/ASSETS.csv`) supply the
 chrome and the bundled backdrops; `docs/ASSET_MANIFEST.json` is the
 authoritative asset list. User-uploaded art is out of scope for W5 (W11
 cosmetics).
+
+
+## Source verification note
+
+This document is subordinate to the implementation. The current source of truth for fonts, CSS tokens, focus-ring behavior, breakpoints and reduced-motion rules is `apps/web/src/app/globals.css` plus `apps/web/src/tokens.css`. The product label in `apps/web/src/app/layout.tsx` currently reads `duelbeat`; the submission/report name is AIrhythm and requires an operator decision before release.

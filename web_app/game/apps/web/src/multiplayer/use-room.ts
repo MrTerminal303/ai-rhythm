@@ -134,6 +134,7 @@ const EMPTY: UseRoom = {
   selectedPoolId: null,
   round: null,
   revision: 0,
+  opponentProgress: null,
   // W5 T11 — the match-series defaults (LOBBY, no match row yet).
   format: "BO3",
   pickerSlot: null,

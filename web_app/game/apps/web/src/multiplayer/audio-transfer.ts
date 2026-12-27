@@ -29,24 +29,20 @@ import {
 // Reply + outcome shapes
 // ---------------------------------------------------------------------------
 
-/** The server's reply to `request_upload_intent` (P1-5 R24 — requestId
- * the server: exists=true (uploadUrlKind "download") → the bytes are already
- * stored, recompute the hash locally and skip the PUT; exists=false
- * (uploadUrlKind "upload") → PUT the bytes to `signedUrl`. The DO resolves
- * these from the intent's state + Storage existence; the client never
- * guesses. The wire `upload_intent` frame carries them once T10's DO handler
- * lands; the client's `requestUploadIntent` maps wire → this shape, defaulting
- * to a fresh upload when the fields are absent. */
+/** The server's reply to `request_upload_intent`. A new upload carries a
+ * signed PUT URL; an already-present object uses `reuse` and intentionally
+ * carries no URL because the picker re-hashes its local source and only sends
+ * the verification ACK. Legacy pre-probe frames map to the upload branch. */
 export interface UploadIntentReply {
   requestId: string;
   uploadId: string;
   objectKey: string;
-  signedUrl: string;
+  signedUrl: string | null;
   expiresAtMs: number;
   /** The object already exists on the server → skip the PUT. */
   exists: boolean;
-  /** "upload" → a PUT is required. "download" → the bytes already exist. */
-  uploadUrlKind: "upload" | "download";
+  /** `upload` requires signed PUT; `reuse` means local bytes are already stored. */
+  uploadUrlKind: "upload" | "reuse";
 }
 
 export interface UploadOutcome {
@@ -133,7 +129,7 @@ export async function uploadSelectionAudio(a: {
 
   if (reply.exists) {
     // P1-2 R38 — refresh after a COMPLETED upload: the bytes already exist on
-    // the server (uploadUrlKind "download"). SKIP the PUT; we re-hashed the
+    // the server (uploadUrlKind "reuse"). SKIP the PUT; we re-hashed the
     // same file so the claim is still the stored hash. Send audio_acked
     // directly — the single verify trigger (the DO's audio_acked handler
     // re-verifies the existing object's bytes + marks it verified).
@@ -152,8 +148,12 @@ export async function uploadSelectionAudio(a: {
     return { uploadId: reply.uploadId, claimedSha256, metadata };
   }
 
-  // 3. Fresh upload: PUT the bytes to the signed URL. onProgress is driven
-  //    from the transfer (0 → 100 across the body); a failed PUT is a hard
+  // 3. Fresh upload: a signed PUT URL is mandatory for the `upload` branch.
+  if (reply.signedUrl === null || reply.signedUrl.length === 0) {
+    throw new Error("upload URL missing from fresh upload intent");
+  }
+  //    The current fetch implementation reports completion (100%) after the response; it does
+  //    not expose incremental upload-byte progress. A failed PUT is a hard
   //    reject (no audio_acked — the DO has nothing to verify).
   const res = await fetch(reply.signedUrl, {
     method: "PUT",

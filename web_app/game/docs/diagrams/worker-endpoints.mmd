@@ -1,19 +1,44 @@
 graph TD
-    REQ["request → airhythm-worker (apps/worker/src/index.ts)"] --> H["/health"]
-    REQ --> E["/echo"]
-    REQ --> WS["/ws"]
-    REQ --> N["anything else → 404 JSON not found"]
+    REQ["Request → AIrhythm Worker"] --> HEALTH["GET /health"]
+    REQ --> ECHO["GET /echo?msg=..."]
+    REQ --> SMOKE["GET /ws + Upgrade: websocket"]
+    REQ --> CREATE["POST /room"]
+    REQ --> ROOMWS["GET /room/{code}/ws + Upgrade"]
+    REQ --> AUDIO["POST /audio/* — internal HMAC only"]
+    REQ --> FALLBACK["Unknown route → 404 JSON"]
 
-    H --> HC{"healthCache fresh (60s)?"}
-    HC -->|"yes"| H1["{ok:true, cached:true}"]
-    HC -->|"?db=1"| H2["COUNTER DO /health-db → SELECT 1"]
-    HC -->|"expired"| H1
+    HEALTH --> CACHE{"Health cache fresh?"}
+    CACHE -->|"Yes"| HC["{ok:true,cached:true}"]
+    CACHE -->|"No"| HN["{ok:true,cached:false}; cache 60 s"]
+    HEALTH -->|"?db=1"| COUNTER["CounterDO /health-db → SQLite SELECT 1"]
 
-    E --> OG["sameHostOrigin guard → 403 origin not allowed"]
-    OG --> M{"msg param?"}
-    M -->|"missing"| M4["400 msg required"]
-    M -->|"ok"| M2["{msg} · Content-Type application/json; charset=utf-8"]
+    ECHO --> ORIGIN1["Exact same-origin / allowlist check"]
+    ORIGIN1 -->|"Denied"| F403["403 JSON"]
+    ORIGIN1 -->|"Allowed"| MSG{"msg query present?"}
+    MSG -->|"No"| M400["400 JSON"]
+    MSG -->|"Yes"| M200["200 JSON {msg}"]
 
-    WS --> OG2["sameHostOrigin guard → 403"]
-    OG2 --> DO["COUNTER DO idFromName(smoke) — welcome {count}, ping→pong"]
-    DO --> SQL["CounterDO SQLite: counter table, value+1 on connect"]
+    SMOKE --> UP1{"GET + Upgrade:websocket?"}
+    UP1 -->|"No"| U426["426 + Upgrade header"]
+    UP1 -->|"Yes"| ORIGIN2["Origin allowlist"]
+    ORIGIN2 -->|"Allowed"| COUNTERWS["CounterDO smoke socket"]
+
+    CREATE --> CORS["OPTIONS preflight / CORS"]
+    CREATE --> POST{"POST + allowed Origin?"}
+    POST -->|"Method"| M405["405 + Allow: POST, OPTIONS"]
+    POST -->|"Origin denied"| C403["403 JSON"]
+    POST -->|"Allowed"| CODE["Mint code → RoomDO reservation; retry ≤5 collisions"]
+    CODE --> C201["201 JSON {code}"]
+
+    ROOMWS --> UP2{"GET + Upgrade:websocket?"}
+    UP2 -->|"No"| R426["426 + Upgrade header"]
+    UP2 -->|"Yes"| SHAPE["Validate six-character room code"]
+    SHAPE --> ORIGIN3["Exact Origin allowlist"]
+    ORIGIN3 -->|"Allowed"| ROOMDO["Resolve RoomDO → forward /ws"]
+
+    AUDIO --> HMAC["Bounded body ≤16 KiB; verify HMAC ±30 s"]
+    HMAC --> NONCE["NonceDO atomic replay consume + rate 10/60 s/room"]
+    NONCE --> SHAPE2["Strict body/room-prefix/uploadId validation"]
+    SHAPE2 --> STORAGE["Supabase Storage signed URL / verify"]
+
+    CORS -->|"204, allowed methods POST/OPTIONS"| PRE["Vary: Origin; allowlisted ACAO"]

@@ -67,10 +67,68 @@ export function getSharedPixi(): SharedPixi | null {
 
 /** The readiness promise: resolves the first time a non-null stage registers
  *  (cached — a later mount after an unmount starts fresh), rejects on
- *  `setSharedPixi(null)` while pending. */
-export function whenSharedPixiReady(): Promise<SharedPixi> {
-  if (sharedPixi !== null) return Promise.resolve(sharedPixi);
-  return new Promise<SharedPixi>((resolve, reject) => {
-    waiters.push((p) => (p !== null ? resolve(p) : reject(new Error("PixiAmbientStage unmounted before init settled"))));
+ *  `setSharedPixi(null)` while pending, or after `readyTimeoutMs` (default
+ *  10 s) if the stage never registers — the Firefox w3-timing fix: the
+ *  ambient stage's `app.init` can wedge without ever settling or rejecting
+ *  (pixijs#11928, FF≥141/Windows WebGPU default-on), leaving consumers
+ *  blocked on /play's critical path. A 10 s budget converts that to the
+ *  owned-app fallback instead of an indefinite hang.
+ *
+ *  W8 context-loss recheck (2026-12-24, build-11 trace): the cached
+ *  promise also resolves on a stage whose WebGL context LATER went loss
+ *  + auto-restore (Firefox's LRU evict — `LoseLruContextIfLimitExceeded`)
+ *  between /import and /play. The loss IS clean per the webglcontextrestored
+ *  contract — the page canvas's listeners re-arm the atlas — but the
+ *  shared ambient canvas has NO listener, and Pixi's GlContextSystem only
+ *  re-arms its extensions for a FORCED loss (`_contextLossForced`), so a
+ *  real browser-initiated loss leaves the shared renderer's pipelines /
+ *  shaders unre-armed. The shared-app path then draws on a damaged GL
+ *  state and `webglReady` never lands (the 60 s w3-timing firefox wait).
+ *  Resolution therefore re-checks `renderer.gl.isContextLost()`; if still
+ *  lost, it rejects so consumers fall back to the owned-app path (a fresh
+ *  context on the play canvas). The 10 s budget still applies — the
+ *  rejection is delivered within it either way. */
+const READY_TIMEOUT_MS = 10_000;
+
+export function whenSharedPixiReady(readyTimeoutMs: number = READY_TIMEOUT_MS): Promise<SharedPixi> {
+  // W8: re-check at RESOLUTION time, not at cache-fill time. A context loss
+  // that lands while a consumer is cached-resolved shows up here — that's
+  // the exact window Firefox's LRU eviction hits between /import and /play.
+  const recheckLoss = (p: SharedPixi): SharedPixi => {
+    const gl = (p.app.renderer as { gl?: { isContextLost?: () => boolean } } | undefined)?.gl;
+    if (gl?.isContextLost?.()) {
+      throw new Error("whenSharedPixiReady: shared app GL context is lost — falling back to owned app");
+    }
+    return p;
+  };
+  if (sharedPixi !== null) return Promise.resolve(sharedPixi).then(recheckLoss);
+  if (readyTimeoutMs <= 0) {
+    // No budget — the old unbounded path (test seam, or a caller that opts out).
+    return new Promise<SharedPixi>((resolve, reject) => {
+      waiters.push((p) => {
+        if (p === null) return reject(new Error("PixiAmbientStage unmounted before init settled"));
+        try { resolve(recheckLoss(p)); } catch (err) { reject(err as Error); }
+      });
+    });
+  }
+  // Race the waiters against a wall-clock budget: on expiry the ambient stage
+  // is presumed wedged — reject so the caller falls through to the owned-app
+  // path (its `catch` sets `sharedRef = null` → the owned path's `app.init`
+  // has the 8 s probe budget and lands `webglReady` within ~8 s).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutP = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("whenSharedPixiReady: ambient stage did not register within budget — falling back to owned app")), readyTimeoutMs);
+  });
+  const readyP = new Promise<SharedPixi>((resolve, reject) => {
+    waiters.push((p) => {
+      if (p === null) return reject(new Error("PixiAmbientStage unmounted before init settled"));
+      try { resolve(recheckLoss(p)); } catch (err) { reject(err as Error); }
+    });
+  });
+  return Promise.race([readyP, timeoutP]).then(
+    (p) => p,
+    (err: unknown) => { throw err; },
+  ).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
   });
 }

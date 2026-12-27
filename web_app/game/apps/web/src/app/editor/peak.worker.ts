@@ -17,17 +17,18 @@ type PeakInMessage =
     }
   | { type: "flush" };
 
-self.onmessage = (e: MessageEvent<PeakInMessage>): void => {
+const workerSelf = self as unknown as { onmessage: ((e: MessageEvent<PeakInMessage>) => void) | null; postMessage: (msg: { type: string; peaks?: ArrayBuffer } | { type: string }, transfer?: ArrayBuffer[]) => void };
+workerSelf.onmessage = (e: MessageEvent<PeakInMessage>): void => {
   const { type } = e.data;
   if (type === "peaks") {
     const channels = e.data.channels.map((buf) => new Float32Array(buf));
     const peaks = aggregatePeaks(channels, e.data.sampleRate, e.data.pixels);
     // Return the peaks buffer detached — the main thread owns it after this.
-    self.postMessage({ type: "peaks", peaks: peaks.buffer }, [peaks.buffer]);
+    workerSelf.postMessage({ type: "peaks", peaks: peaks.buffer as ArrayBuffer }, [peaks.buffer as ArrayBuffer]);
     return;
   }
   if (type === "flush") {
-    self.postMessage({ type: "done" });
+    workerSelf.postMessage({ type: "done" });
     return;
   }
 };

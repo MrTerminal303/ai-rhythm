@@ -388,7 +388,10 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
   // renderer + debug hook at mount: dataset.webglReady must be set BEFORE any click/await (B6 contract)
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      console.warn("[play] mount effect: canvas ref null — bailing before any work");
+      return;
+    }
     mountedRef.current = true; // re-arm on (Strict Mode) remount
     const params = new URLSearchParams(window.location.search);
     const benchmark = params.get("chart") === "benchmark";
@@ -401,6 +404,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
     if (songId !== null && songSlot === undefined) {
       console.error(`[play] unknown ?song= pool id: ${songId}`);
       setStartError(`Unknown song: ${songId}`);
+      console.warn("[play] mount effect: bad-song early-return");
       return; // no renderer / __w2 / listeners on the bad-song branch
     }
     // W3 T2 (T15)/T20 source precedence (chart-source.ts) — one resolver, not two param reads:
@@ -416,6 +420,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
     if (audioSource.kind === "fixture" && !isSafeFixtureName(audioSource.name)) {
       console.error(`[play] refusing unsafe fixtureAudio source: /songs/${audioSource.name}.webm`);
       setStartError(`Could not load the audio fixture: ${audioSource.name}`);
+      console.warn("[play] mount effect: unsafe-fixture early-return");
       return; // no renderer / __w2 / listeners on the unsafe branch
     }
     audioSourceRef.current = audioSource;
@@ -440,12 +445,30 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
     try {
       sharedRef = await whenSharedPixiReady();
       if (!mountedRef.current) return; // unmounted mid-`await` — no attach; cleanup resumes ambient
-      sharedRef.pause(); // stops the ambient rAF + hides ambientRoot (Blocker 4)
-      sharedApp = sharedRef.app;
-      // T7 fixup (C-1): the ambient stage's `pause()` already flips
-      // `data-active-scene` to "play" (the e2e @complete row's gate).
-      // No extra `attach()` needed — the renderer's `buildScene()` parents
-      // `sceneRoot` under `sharedSceneRoot` when `sharedPixi` is supplied.
+      // W8 context-loss guard (2026-12-24, firefox w3-timing trace 10):
+      // the ambient stage's WebGL context may have been lost + auto-restored
+      // between /import and /play (Firefox LRU eviction, pixi #6494 probe
+      // context). GlContextSystem.handleContextLost only re-arms extensions
+      // for FORCED loss (_contextLossForced); a real browser-initiated loss
+      // leaves the shared renderer's pipelines/shaders invalid — the shared-app
+      // path in initPixiRenderer then hangs and webglReady never lands.
+      // If the context is currently lost, fall back to the owned-app path
+      // (fresh context on the play canvas) instead of riding the damaged shared
+      // renderer.
+      const sharedRendererCtx = sharedRef.app.renderer as
+        | { gl?: { isContextLost?: () => boolean } }
+        | undefined;
+      if (sharedRendererCtx?.gl?.isContextLost?.()) {
+        console.warn("[play] shared app GL context is lost — falling back to owned app");
+        sharedRef = null;
+      } else {
+        sharedRef.pause(); // stops the ambient rAF + hides ambientRoot (Blocker 4)
+        sharedApp = sharedRef.app;
+        // T7 fixup (C-1): the ambient stage's `pause()` already flips
+        // `data-active-scene` to "play" (the e2e @complete row's gate).
+        // No extra `attach()` needed — the renderer's `buildScene()` parents
+        // `sceneRoot` under `sharedSceneRoot` when `sharedPixi` is supplied.
+      }
     } catch {
       // Ambient stage unmounted while we were awaiting — the owned-app fallback
       // is the default; `sharedApp` stays undefined.
@@ -708,6 +731,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
         const loaded = rec.ok ? await loadVerifiedAudio(libraryChartId) : null;
         if (!rec.ok || !loaded || !loaded.ok) {
           setLibraryError(true); // missing/corrupt/damaged → inline import-error UI
+          console.error("[play] library store read failed, libraryChartId=" + libraryChartId, { recOk: rec.ok, loadedOk: loaded ? loaded.ok : null });
           return; // no renderer / __w2 / listeners on the error branch
         }
         if (!mountedRef.current) return; // unmounted mid-store-read
@@ -1500,7 +1524,7 @@ function SoloPlayPage({ gaze = false, gray = false, fixtureMode = false }: { gaz
 // W4 T14 — the `?room=<code>` branch: TWO highways, one WebGL context.
 // ---------------------------------------------------------------------------
 
-const ROOM_NOTICE = "Timing is reported by each player's browser; scores here are not anti-cheat verified.";
+const ROOM_NOTICE = "Timing claims are checked against the room server clock; the server cannot independently verify physical input.";
 const BATCH_INTERVAL_MS = 200; // §5.6b — batches leave every 200 ms, one in flight
 
 function roomDisplayName(): string {
@@ -1798,6 +1822,19 @@ function RoomPlayPage({ code }: { code: string }) {
     let sharedApp: import("pixi.js").Application | undefined;
     initPromise = whenSharedPixiReady().then((ref) => {
       if (cancelled) return;
+      // W8 context-loss guard (2026-12-24): the ambient stage's GL context may
+      // have been LRU-evicted + auto-restored between routes (Firefox's
+      // LoseLruContextIfLimitExceeded). GlContextSystem only re-arms its
+      // pipelines on a FORCED loss, so a browser-initiated loss leaves the
+      // shared renderer's shaders/pipelines invalid and the shared-app path in
+      // initPixiRenderer silently no-ops. If the context is lost, reject so
+      // the .catch sets sharedRef=null and initPixiRenderer takes the owned
+      // path (fresh context on the room canvas).
+      const gl = (ref.app.renderer as { gl?: { isContextLost?: () => boolean } } | undefined)?.gl;
+      if (gl?.isContextLost?.()) {
+        console.warn("[room] shared app GL context is lost — falling back to owned app");
+        throw new Error("shared app GL context lost");
+      }
       sharedRef = ref;
       sharedRef.pause(); // stops the ambient rAF + hides ambientRoot
       sharedApp = sharedRef.app;

@@ -105,8 +105,6 @@ test.describe("W4 transport — the allowed path, under the app CSP", () => {
     const ok = await page.evaluate(async (args) => {
       const r = await fetch(`${args.worker}/room`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName: "w4-transport" }),
       });
       const text = await r.text();
       // T5 `POST /room` → 201 {code}: the Worker mints the code, the DO is
@@ -166,8 +164,6 @@ test.describe("W4 transport — the allowed path, under the app CSP", () => {
     const room = await page.evaluate(async (args) => {
       const r = await fetch(`${args.worker}/room`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName: "w4-transport" }),
       });
       const body = (await r.json()) as { code: string };
       return body.code;

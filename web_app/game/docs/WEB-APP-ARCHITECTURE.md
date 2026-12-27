@@ -1,5 +1,7 @@
 # duelbeat — web_app Architecture
 
+> **Historical document warning (W2 snapshot).** This handoff describes the repository at the end of Week 2 and is not an accurate description of the current backend. The implementation has since added `RoomDO`, `NonceDO`, room WebSocket transport, multiplayer round state, audio-intent handling, and the `/audio/*` service boundary. Use the current source under `apps/worker/src/`, `apps/web/src/`, `packages/`, and the project README for present behavior. This historical document is retained to preserve its original architecture notes; do not use its old “smoke-test Worker only” claims as the current system description.
+
 **duelbeat** is a 4-key browser rhythm game (lanes on **D F J K**), offline-first: all gameplay,
 judgement, rendering, and chart import run client-side with zero backend dependency. The only
 server component is a smoke-test Cloudflare Worker (§10). This document is the senior-engineer

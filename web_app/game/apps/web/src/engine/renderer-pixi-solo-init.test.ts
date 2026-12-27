@@ -110,13 +110,16 @@ vi.mock("pixi.js", () => {
     canvas: HTMLCanvasElement;
     ticker: { running: boolean };
     destroyed = false;
+    static initCalls: unknown[] = [];
     constructor() {
       const canvas = {} as HTMLCanvasElement;
       this.renderer = { render: () => {}, resize: () => {}, canvas };
       this.canvas = canvas;
       this.ticker = { running: false };
     }
-    async init(_opts: unknown) {}
+    async init(opts: unknown) {
+      FakeApplication.initCalls.push(opts);
+    }
     destroy(_r: unknown, _a: unknown) {
       this.destroyed = true;
     }
@@ -226,5 +229,24 @@ describe("/play solo crash regression: buildScene() must never see unpopulated F
     await r.whenReady();
     expect(r.atlasState).toBe("loaded");
     r.dispose();
+  });
+
+  it("owned-app path init() passes preference as an ARRAY ['webgl'] — webgpu excluded", async () => {
+    // Firefox regression (w3-timing, 2026-12-23): the STRING "webgl" only
+    // reorders pixi's autoDetect walk (webgl → webgpu → canvas); a swallowed
+    // caveat throw detours into WebGPURenderer.init, which silently never
+    // settles (pixijs#11928) on FF≥141/Windows. The ARRAY form is the
+    // blocklist — WebGPU is never entered.
+    const { Application: FakeApplication } = (await import("pixi.js")) as unknown as {
+      Application: { initCalls: unknown[] };
+    };
+    FakeApplication.initCalls.length = 0;
+    const r = new PixiRenderer(makeFakeCanvas(), chart, {});
+    await r.whenReady();
+    r.dispose();
+    expect(FakeApplication.initCalls.length).toBeGreaterThan(0);
+    for (const opts of FakeApplication.initCalls) {
+      expect((opts as { preference?: unknown }).preference).toEqual(["webgl"]);
+    }
   });
 });

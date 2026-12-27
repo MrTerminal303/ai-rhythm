@@ -151,9 +151,12 @@ export default function AuthPage() {
           </form>
 
           {!configured && (
-            <p style={{ fontSize: "var(--text-xs)", color: "var(--warn)", marginTop: "var(--layout-section-gap)" }}>
+            <p
+              data-testid="auth-unconfigured"
+              style={{ fontSize: "var(--text-xs)", color: "var(--warn)", marginTop: "var(--layout-section-gap)" }}
+            >
               Supabase not configured — auth is disabled. Set NEXT_PUBLIC_SUPABASE_URL and
-              NEXT_PUBLIC_SUPABASE_ANON_KEY to enable.
+              NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to enable.
             </p>
           )}
         </div>

@@ -95,7 +95,6 @@ describe("editor store — grid division (1/1..1/16)", () => {
   });
   it("setDivision rejects unsupported values", () => {
     const s = new EditorStore({ timing: singleBpm() });
-    // @ts-expect-error — unsupported division value
     s.setDivision(32 as never);
     expect(s.getSnapshot().division).toBe(4);
   });

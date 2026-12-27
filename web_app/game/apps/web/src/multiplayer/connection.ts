@@ -89,6 +89,8 @@ export interface RoomSnapshot {
   /** The ACTIVE round, or null. */
   round: { roundId: string; poolId: PoolId; contentHash: string; roundSeed: string } | null;
   revision: number;
+  /** Transient picker progress relayed from the opponent; cleared on selection/phase changes. */
+  opponentProgress: { slot: "p1" | "p2"; stage: "upload" | "download" | "decode"; pct: number } | null;
   // W5 T11 — the match-series fields (snapshot.room, verbatim). The room's
   // `room` object carries format / pickerSlot / pickDeadlineMs /
   // player1Wins / player2Wins / matchId / clientReadyCount; the client
@@ -175,7 +177,7 @@ type ErrMsg = Extract<ServerMessage, { type: "error" }>;
 // ---------------------------------------------------------------------------
 // W5 T9 — audio URL request/reply types + the client-side error surface.
 // P2-2 R28 + R36 — `AudioUrlServerErrorCode` mirrors the DO's audio_url_error
-// schema (the 5 DO codes); `AudioUrlLocalErrorCode` adds "timeout" which is a
+// schema (including the picker-phase refusal); `AudioUrlLocalErrorCode` adds "timeout" which is a
 // CLIENT-LOCAL outcome only (rejected by the per-request timer, never a DO
 // frame — the wire schema must NOT contain "timeout").
 // ---------------------------------------------------------------------------
@@ -185,7 +187,8 @@ export type AudioUrlServerErrorCode =
   | "stale_selection"
   | "expired"
   | "server_error"
-  | "pool_audio_no_upload";
+  | "pool_audio_no_upload"
+  | "wrong_phase";
 export type AudioUrlLocalErrorCode = AudioUrlServerErrorCode | "timeout";
 
 export class AudioUrlError extends Error {
@@ -198,15 +201,15 @@ export class AudioUrlError extends Error {
 }
 
 /** The client's resolved upload-intent reply (T5's wire `upload_intent` frame
- * mapped through `requestUploadIntent`; `exists`/`uploadUrlKind` are present
- * once T10's DO handler lands, defaulting to a fresh upload when absent). */
+ * mapped through `requestUploadIntent`; a legacy frame without the state flags
+ * defaults to a fresh upload, while a current reuse frame has no URL. */
 export interface UploadIntentResult {
   uploadId: string;
   objectKey: string;
-  signedUrl: string;
+  signedUrl: string | null;
   expiresAtMs: number;
   exists: boolean;
-  uploadUrlKind: "upload" | "download";
+  uploadUrlKind: "upload" | "reuse";
 }
 
 /** The client's resolved download-URL reply (the T5 wire `download_url` frame). */
@@ -382,6 +385,7 @@ export class RoomConnection {
       selectedPoolId: null,
       round: null,
       revision: 0,
+      opponentProgress: null,
       // W5 T11 — the match-series defaults (LOBBY, no match row yet).
       format: "BO3",
       pickerSlot: null,
@@ -659,6 +663,9 @@ export class RoomConnection {
         this.options.onAudioVerifyError?.({ uploadId: m.uploadId, message: m.message });
         this.options.onMessage(m);
         return;
+      case "opponent_progress":
+        this.onOpponentProgress(m);
+        return;
       // W5 T14 — the source-aware restore frame (the RESUME path only; a
       // first join never receives it). The page's re-anchor path reads it
       // via `getRestore()` + the `onRestore` option (the input gate is the
@@ -749,6 +756,11 @@ export class RoomConnection {
           }
         : null,
       revision: snap.revision,
+      opponentProgress:
+        (snap.room.phase === "PICKING" || snap.room.phase === "PICKING_FINAL") &&
+        this.snapshot.selectionId === snap.room.selectionId
+          ? this.snapshot.opponentProgress
+          : null,
     };
     // Stable identity: a `state` message with the same revision carries the
     // same observable fields (the server bumps revision per mutation).
@@ -756,6 +768,14 @@ export class RoomConnection {
       this.lastMyPlayerId = this.myPlayerId;
       this.publish(next);
     }
+    this.options.onMessage(m);
+  }
+
+  private onOpponentProgress(m: Extract<ServerMessage, { type: "opponent_progress" }>): void {
+    // The server relays only to the opponent. Still enforce this invariant at
+    // the client boundary so a malformed/stale self frame cannot alter HUD state.
+    if (this.snapshot.mySlot === null || (m.slot === "p1" ? 1 : 2) === this.snapshot.mySlot) return;
+    this.publish({ ...this.snapshot, opponentProgress: { slot: m.slot, stage: m.stage, pct: m.pct } });
     this.options.onMessage(m);
   }
 
@@ -1309,18 +1329,18 @@ export class RoomConnection {
       return;
     }
     if (m.type === "upload_intent") {
-      // Map the wire reply to the client result. `exists`/`uploadUrlKind` are
-      // present once T10's DO handler lands; until then default to a fresh
-      // upload (exists=false, uploadUrlKind="upload") — the safe path that
-      // performs the PUT.
-      const exists = (m as { exists?: boolean }).exists ?? false;
+      // The shared schema accepts the legacy frame (no state flags) and the
+      // two current, internally consistent branches. A reuse frame carries no
+      // signed URL, avoiding an unnecessary bearer download capability.
+      const exists = "exists" in m && m.exists === true;
+      const signedUrl = "signedUrl" in m ? m.signedUrl : null;
       pending.resolve({
         uploadId: m.uploadId,
         objectKey: m.objectKey,
-        signedUrl: m.signedUrl,
+        signedUrl: signedUrl ?? null,
         expiresAtMs: m.expiresAtMs,
         exists,
-        uploadUrlKind: (m as { uploadUrlKind?: "upload" | "download" }).uploadUrlKind ?? (exists ? "download" : "upload"),
+        uploadUrlKind: exists ? "reuse" : "upload",
       } satisfies UploadIntentResult);
       return;
     }

@@ -126,7 +126,7 @@ describe("/editor — waveform + timeline", () => {
     // (samples-per-pixel = 100). Peak at index 5 covers samples 500-599.
     // posted.channels[0] is an owned ArrayBuffer copy (transferable; detached
     // inside the Worker, so rewrap the same memory before asserting).
-    const ch0 = new Float32Array(posted.channels![0]);
+    const ch0 = new Float32Array(posted.channels?.[0] ?? new ArrayBuffer(0));
     expect(ch0[500]).toBeCloseTo(0.75, 5);
     expect(ch0[499]).toBe(0);
     expect(ch0[501]).toBe(0);

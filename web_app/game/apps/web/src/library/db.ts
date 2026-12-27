@@ -226,26 +226,42 @@ export async function listCharts(db?: IDBDatabase, opts?: { verifyAudio?: boolea
     // isolated connection first. Default verifyAudio = true (small libraries;
     // flips state so badges render from real state).
     const verify = opts?.verifyAudio !== false;
-    const tx = owner.transaction(["charts", "audioAssets"], "readwrite");
-    const chartStore = tx.objectStore("charts");
-    const audioStore = tx.objectStore("audioAssets");
-    const all = await req<ChartRecord[]>(chartStore.getAll());
+    // W8 fix (same firefox auto-commit gap as loadVerifiedChart): read both
+    // stores in one readonly tx, END it, then verify hashes OUTSIDE any tx;
+    // damaged downgrades land in one small readwrite tx afterwards.
+    const readTx = owner.transaction(["charts", "audioAssets"], "readonly");
+    const chartStoreR = readTx.objectStore("charts");
+    const audioStoreR = readTx.objectStore("audioAssets");
+    const all = await req<ChartRecord[]>(chartStoreR.getAll());
+    const assets = verify
+      ? await Promise.all(all.map((c) => req<AudioAssetRecord | undefined>(audioStoreR.get(c.audioHash))))
+      : [];
+    await txDone(readTx);
     if (verify) {
-      for (const c of all) {
-        const asset = await req<AudioAssetRecord | undefined>(audioStore.get(c.audioHash));
+      const damaged: ChartRecord[] = [];
+      for (let i = 0; i < all.length; i++) {
+        const c = all[i]!;
+        const asset = assets[i];
+        let bad = true;
         if (asset) {
-          const hash = await sha256Hex(asset.bytes);
-          if (hash !== c.audioHash) {
-            await req(chartStore.put({ ...c, state: "damaged" } as ChartRecord));
-            c.state = "damaged";
+          try {
+            bad = (await sha256Hex(asset.bytes)) !== c.audioHash;
+          } catch {
+            bad = true;
           }
-        } else {
-          await req(chartStore.put({ ...c, state: "damaged" } as ChartRecord));
+        }
+        if (bad) {
           c.state = "damaged";
+          damaged.push(c);
         }
       }
+      if (damaged.length > 0) {
+        const tx2 = owner.transaction("charts", "readwrite");
+        const chartStoreW = tx2.objectStore("charts");
+        for (const c of damaged) await req(chartStoreW.put(c));
+        await txDone(tx2);
+      }
     }
-    await txDone(tx);
     return all;
   } finally {
     if (closeAfter) owner.close();
@@ -285,6 +301,17 @@ export async function getAudioForChart(
 }
 
 // Round 11 P2-26: chart-JSON integrity on read.
+// W8 fix (2026-12-24, firefox w3-timing build-16 trace): the hash re-check
+// below awaits `crypto.subtle.digest` — a NON-IndexedDB promise — between the
+// `get()` and `txDone()`. Firefox auto-commits an IndexedDB transaction the
+// moment control returns to the event loop with no pending IDB request
+// (robertknight/462d16b46a438ab67e29301861f5d55f, browser-storage.com
+// auto-commit-timing-bug): the `complete` event then NEVER fires and
+// `await txDone(tx)` hangs forever — the exact 60 s `webglReady` stall in
+// the firefox w3-timing runs (chromium tolerates the same pattern, so the
+// suite only ever failed here on firefox). The fix: end the read tx BEFORE
+// any non-IDB await, then hash OUTSIDE the tx; a `damaged` downgrade happens
+// in its own tiny readwrite tx (get→put back-to-back, no non-IDB await).
 export async function loadVerifiedChart(
   chartId: string,
   db?: IDBDatabase,
@@ -296,6 +323,9 @@ export async function loadVerifiedChart(
     const chartStore = tx.objectStore("charts");
     const chart = await req<ChartRecord | undefined>(chartStore.get(chartId));
     if (!chart) return { ok: false };
+    // End the read tx BEFORE any non-IDB await: only IDB requests were
+    // pending, so `complete` fires normally here.
+    await txDone(tx);
     // chartJson IS the canonical JSON string that chartHash was computed over —
     // re-hash it directly; unparseable JSON is also a mismatch (corrupt).
     let good = false;
@@ -308,11 +338,13 @@ export async function loadVerifiedChart(
       good = false; // unparseable JSON → corrupt
     }
     if (!good) {
-      await req(chartStore.put({ ...chart, state: "damaged" } as ChartRecord));
-      await txDone(tx);
+      // The downgrade needs its own tx — the read tx above has already
+      // committed (get → txDone back-to-back, no interleaved await).
+      const tx2 = owner.transaction("charts", "readwrite");
+      await req(tx2.objectStore("charts").put({ ...chart, state: "damaged" } as ChartRecord));
+      await txDone(tx2);
       return { ok: false };
     }
-    await txDone(tx);
     return { ok: true, chart };
   } finally {
     if (closeAfter) owner.close();
@@ -320,6 +352,11 @@ export async function loadVerifiedChart(
 }
 
 // Review P0: audio hash verification on read.
+// W8 fix (same firefox auto-commit hang as loadVerifiedChart, 2026-12-24):
+// `sha256Hex(asset.bytes)` is a NON-IDB await between the gets and `txDone`
+// — on Firefox the tx auto-commits in that gap and `complete` never fires.
+// Scope the tx to the two gets, end it, hash outside, downgrade in a second
+// tx when the hash mismatches.
 export async function loadVerifiedAudio(
   chartId: string,
   db?: IDBDatabase,
@@ -333,18 +370,16 @@ export async function loadVerifiedAudio(
     const chart = await req<ChartRecord | undefined>(chartStore.get(chartId));
     if (!chart) return { ok: false };
     const asset = await req<AudioAssetRecord | undefined>(audioStore.get(chart.audioHash));
-    if (!asset) {
-      await req(chartStore.put({ ...chart, state: "damaged" } as ChartRecord));
-      await txDone(tx);
-      return { ok: false };
-    }
+    // End the tx before the non-IDB hash await (firefox auto-commit gap).
+    await txDone(tx);
+    if (!asset) return { ok: false };
     const hash = await sha256Hex(asset.bytes);
     if (hash !== chart.audioHash) {
-      await req(chartStore.put({ ...chart, state: "damaged" } as ChartRecord));
-      await txDone(tx);
+      const tx2 = owner.transaction("charts", "readwrite");
+      await req(tx2.objectStore("charts").put({ ...chart, state: "damaged" } as ChartRecord));
+      await txDone(tx2);
       return { ok: false };
     }
-    await txDone(tx);
     return { ok: true, bytes: asset.bytes.slice(0) };
   } finally {
     if (closeAfter) owner.close();

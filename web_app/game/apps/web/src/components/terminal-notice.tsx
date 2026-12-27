@@ -23,6 +23,8 @@ const COPY: Record<ErrorCode, string> = {
   no_selection: "",
   stale_selection: "",
   round_closed: "",
+  not_owner: "",
+  wrong_phase: "",
   hash_mismatch: "The song data did not match. Leave and rejoin.",
   room_full: "This room is full.",
 };

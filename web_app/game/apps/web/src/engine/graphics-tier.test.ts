@@ -13,11 +13,11 @@ type InitResult = { backend: "gl" | "canvas" } | Error;
  *  outcome and records the flag it was given. `name` mirrors pixi's renderer
  *  backend name ("webgl" = WebGL, "canvas" = the silent caveat fallback). */
 function makeApp(script: InitResult[]) {
-  const calls: { failIfMajorPerformanceCaveat?: boolean }[] = [];
+  const calls: { failIfMajorPerformanceCaveat?: boolean; preference?: unknown }[] = [];
   class FakeApp {
     renderer: { name: string } = { name: "canvas" };
     destroy(): void {}
-    async init(opts: { failIfMajorPerformanceCaveat?: boolean }): Promise<void> {
+    async init(opts: { failIfMajorPerformanceCaveat?: boolean; preference?: unknown }): Promise<void> {
       calls.push(opts);
       const next = script.shift();
       if (next === undefined) throw new Error("unscripted init call");
@@ -50,12 +50,39 @@ describe("probeGraphicsTier — the cascade", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("no WebGL at all → unsupported/no-webgl", async () => {
+  it("a FLAGGED attempt-#1 no-WebGL throw is the caveat signature under the array blocklist — retried", async () => {
+    // pixi.js 8.23.0 (read from node_modules): with the ARRAY preference the
+    // caveat flag flows through finalOptions into createContext — a refused
+    // context returns null there and surfaces as pixi's GENERIC "does not
+    // support WebGL" throw. There is no canvas-swallow left to observe, so
+    // this throw IS the caveat signature: attempt #2 (unflagged) is the
+    // empirical verdict → low/caveat when it lands WebGL.
     const noGl = new Error("This browser does not support WebGL. Try using the canvas renderer");
-    const { ApplicationClass, calls } = makeApp([noGl]);
+    const { ApplicationClass, calls } = makeApp([noGl, { backend: "gl" }]);
+    const d = await probeGraphicsTier({ canvas, ApplicationClass });
+    expect(d).toEqual({ tier: "low", reason: "caveat" });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.failIfMajorPerformanceCaveat).toBe(true);
+    expect(calls[1]!.failIfMajorPerformanceCaveat).toBe(false);
+  });
+
+  it("no WebGL on BOTH attempts → unsupported/no-webgl", async () => {
+    const noGl = new Error("This browser does not support WebGL. Try using the canvas renderer");
+    const { ApplicationClass, calls } = makeApp([noGl, noGl]);
     const d = await probeGraphicsTier({ canvas, ApplicationClass });
     expect(d).toMatchObject({ tier: "unsupported", reason: "no-webgl" });
-    expect(calls).toHaveLength(1); // a no-WebGL failure is not a caveat → no retry
+    expect(calls).toHaveLength(2); // retried once, then terminal
+  });
+
+  it("pixi's array-walk 'No available renderer' throw is retried unflagged (stale flag-blind memo)", async () => {
+    // autoDetectRenderer (8.23.0) throws this when no `preference` entry is
+    // supported — the flag-blind memo may be poisoned by an earlier no-flag
+    // caller, so attempt #2 settles it empirically.
+    const nar = new Error("No available renderer for the current environment");
+    const { ApplicationClass, calls } = makeApp([nar, { backend: "gl" }]);
+    const d = await probeGraphicsTier({ canvas, ApplicationClass });
+    expect(d).toEqual({ tier: "low", reason: "caveat" });
+    expect(calls).toHaveLength(2);
   });
 
   it("attempt #1 flag-on reaching WebGL is full, with no second attempt", async () => {
@@ -63,6 +90,41 @@ describe("probeGraphicsTier — the cascade", () => {
     const d = await probeGraphicsTier({ canvas, ApplicationClass });
     expect(d).toEqual({ tier: "full" });
     expect(calls).toHaveLength(1);
+  });
+
+  it("the probe passes preference as an ARRAY ['webgl'] — webgpu/canvas excluded from the walk", async () => {
+    // Firefox regression (w3-timing, 2026-12-23): the STRING "webgl" only
+    // reorders pixi's autoDetect walk (webgl → webgpu → canvas). When the
+    // caveat throw is swallowed, the walk detours into WebGPURenderer.init,
+    // whose promise silently never settles (pixijs#11928) on FF≥141/Windows —
+    // app.init never resolved OR rejected and webglReady never landed. The
+    // ARRAY form is the blocklist: webgl throws for real, the cascade's
+    // retry-without-flag handles it, and WebGPU is never entered.
+    const { ApplicationClass, calls } = makeApp([{ backend: "gl" }]);
+    await probeGraphicsTier({ canvas, ApplicationClass });
+    expect(calls[0]!.preference).toEqual(["webgl"]);
+  });
+
+  it("a never-settling app.init hits the probe budget → low (never hangs the page)", async () => {
+    // Firefox w3-timing (run 6, 2026-12-23): even with the array blocklist,
+    // the FLAGGED attempt-#1 context creation on this box's Firefox neither
+    // resolves nor rejects and logs nothing — a third-party promise that can
+    // wedge forever on the /play critical path. The probe now bounds each
+    // attempt: on expiry it commits tier "low" (the conservative budget —
+    // bloom/rgbSplit off, 0.75× buffer) instead of hanging.
+    class HangingApp {
+      renderer: { name: string } = { name: "webgl" };
+      destroy(): void {}
+      async init(_opts: unknown): Promise<never> {
+        return new Promise<never>(() => {}); // never settles
+      }
+    }
+    const d = await probeGraphicsTier({
+      canvas,
+      ApplicationClass: HangingApp as never,
+      probeTimeoutMs: 50, // test-only short bound
+    });
+    expect(d).toEqual({ tier: "low", reason: "caveat" });
   });
 });
 

@@ -83,11 +83,14 @@ vi.mock("pixi.js", () => ({
       stage = new FakeContainer();
       renderer = { render: (_o?: unknown) => {}, resize: () => {} };
       ticker = { running: false };
+      static initCalls: unknown[] = [];
       constructor() {
         // jsdom: no WebGL. The fake `init` settles instantly; a real app
         // would create one GL context here.
       }
-      async init(_opts: unknown) {}
+      async init(opts: unknown) {
+        FakeApplication.initCalls.push(opts);
+      }
       destroy(_o?: unknown) {}
     }
     return {
@@ -134,13 +137,35 @@ describe("PixiAmbientStage — the global one-canvas WebGL field", () => {
     const canvas = getByTestId("ambient-stage");
     // The e2e-observable surface on the ambient-only routes:
     expect(canvas.getAttribute("data-active-scene")).toBe("none");
-    expect(canvas.getAttribute("data-ambient-paused")).toBe("false");
-    // The mount's `app.init` settled (the stub resolves instantly) and
-    // registered the stage — `getSharedPixi()` sees it now.
-    expect(getSharedPixi(), "the mounted stage registered the shared app").not.toBeNull();
+    expect(getByTestId("ambient-stage").getAttribute("data-ambient-paused")).toBe("false");
+    // 2026-12-23 registration-timing change: the slot fills only AFTER
+    // `app.init` settles (never publish a renderer-less app — the firefox
+    // w3-timing hang). The stub init resolves on a microtask, so flush first.
     await flush();
+    expect(getSharedPixi(), "the mounted stage registered the shared app after init settled").not.toBeNull();
     unmount();
     expect(getSharedPixi(), "the unmounted stage cleared the shared app").toBeNull();
+  });
+
+  it("the ambient stage init() passes preference as an ARRAY ['webgl'] — webgpu excluded", async () => {
+    // Firefox regression (w3-timing, 2026-12-23): the STRING "webgl" only
+    // reorders pixi's autoDetect walk (webgl → webgpu → canvas); a swallowed
+    // init failure detours into WebGPURenderer.init, which silently never
+    // settles (pixijs#11928) on FF≥141/Windows — the shared ambient app would
+    // never register and every downstream whenSharedPixiReady() would hang.
+    // The ARRAY form is the blocklist.
+    const { Application: FakeApplication } = (await import("pixi.js")) as unknown as {
+      Application: { initCalls: unknown[] };
+    };
+    FakeApplication.initCalls.length = 0;
+    matchMediaMock(false);
+    const { unmount } = render(<PixiAmbientStage />);
+    await flush();
+    unmount();
+    expect(FakeApplication.initCalls.length).toBeGreaterThan(0);
+    for (const opts of FakeApplication.initCalls) {
+      expect((opts as { preference?: unknown }).preference).toEqual(["webgl"]);
+    }
   });
 
   it("reduced-motion leaves driftActive false — the 48 s orbit never starts (§8.5)", () => {
@@ -209,6 +234,8 @@ describe("PixiAmbientStage — the global one-canvas WebGL field", () => {
   it("whenSharedPixiReady() resolves to the live stage, and rejects after unmount", async () => {
     matchMediaMock(false);
     const { unmount } = render(<PixiAmbientStage />);
+    // 2026-12-23: the slot fills only after app.init settles — flush first.
+    await flush();
     // While mounted, sharedPixi is non-null — resolves immediately.
     const p = await whenSharedPixiReady();
     expect(p.app, "the readiness promise resolved to the live application").toBeTruthy();

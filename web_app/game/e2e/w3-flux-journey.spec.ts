@@ -226,10 +226,10 @@ test("ensomi-r2 journey: generate from a real song → library → play → resu
   await expect(page.getByTestId("results-rank")).not.toBeEmpty();
   await page.screenshot({ path: evidencePath("w3-b8-flux-journey-02-results.png") });
   // Back out of the results screen through its OWN link (the results overlay's
-  // "Back to library" link targets the landing route `/` — a pre-existing app
-  // label, not something this journey changes), then open the library itself.
+  // "Back to library" link targets /library — cd5a4a1, W8 T36), then open the
+  // library itself.
   await page.getByRole("link", { name: /back to library/i }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/library$/);
   await page.goto("/library");
   // The row is now canvas-drawn (S1); re-poll the scene surface instead of a
   // DOM `library-row` count (the row is rendered by the S1 Pixi screen, not the DOM).

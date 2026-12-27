@@ -1,4 +1,4 @@
-# T27 — Bot Simulation (1000 seeded matches) — 2026-12-20
+# T27 — Bot Simulation (1000 seeded matches) — 2026-12-27
 
 Fresh implementation under the operator freeze — work uncommitted, this file is the local evidence record (evidence/v4 is gitignored).
 

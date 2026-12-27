@@ -28,7 +28,12 @@ test("production CSP: play, import, and Worker/WASM probe run with zero violatio
   });
 
   const header = await page.request.get("/");
-  const csp = header.headers()["content-security-policy"] ?? "";
+  const responseHeaders = header.headers();
+  const csp = responseHeaders["content-security-policy"] ?? "";
+  expect(responseHeaders["strict-transport-security"]).toContain("max-age=31536000");
+  expect(responseHeaders["permissions-policy"]).toContain("camera=()");
+  expect(responseHeaders["permissions-policy"]).toContain("microphone=()");
+  expect(responseHeaders["permissions-policy"]).toContain("geolocation=()");
   expect(csp).toContain("object-src 'none'");
   expect(csp).toContain("base-uri 'self'");
   expect(csp).toContain("form-action 'self'");

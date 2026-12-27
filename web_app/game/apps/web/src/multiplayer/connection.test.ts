@@ -1165,6 +1165,44 @@ describe("requestUploadIntent / requestDownloadUrl — requestId correlation (W5
     expect((e2 as AudioUrlError).code).toBe("server_error");
   });
 
+  it("maps an existing-object upload intent without issuing a signed URL", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pending = h.conn.requestUploadIntent("mp3");
+    const requestId = lastFrame(h, "request_upload_intent")!.requestId as string;
+    h.socket.server({
+      type: "upload_intent",
+      requestId,
+      uploadId: "u-reuse",
+      objectKey: "temp-audio/room/m/r/u-reuse/audio.mp3",
+      expiresAtMs: Date.now() + 1_000_000,
+      exists: true,
+      uploadUrlKind: "reuse",
+    } as never);
+    const reply = await pending;
+    expect(reply).toMatchObject({ exists: true, uploadUrlKind: "reuse", signedUrl: null });
+    h.conn.close();
+  });
+
+  it("parses and correlates the RoomDO wrong_phase audio URL refusal instead of timing out", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    const pending = h.conn.requestUploadIntent("mp3").catch((error: unknown) => error);
+    const requestId = lastFrame(h, "request_upload_intent")!.requestId as string;
+
+    h.socket.server({
+      type: "audio_url_error",
+      requestId,
+      code: "wrong_phase",
+      message: "no pick is open",
+    } as never);
+
+    const error = await pending;
+    expect(error).toBeInstanceOf(AudioUrlError);
+    expect((error as AudioUrlError).code).toBe("wrong_phase");
+    h.conn.close();
+  });
+
   it("audio_verify_error for upload U1 does NOT reject/remove a pending request for U2 in flight", async () => {
     const h = makeHarness();
     await h.conn.open;
@@ -1230,6 +1268,20 @@ describe("requestUploadIntent / requestDownloadUrl — requestId correlation (W5
     h.conn.progress("upload", 42);
     const frame = lastFrame(h, "progress")!;
     expect(frame).toMatchObject({ stage: "upload", pct: 42 });
+  });
+
+  it("publishes opponent progress and clears it when the selection/phase changes", async () => {
+    const h = makeHarness();
+    await h.conn.open;
+    h.socket.server({
+      type: "state_self", playerId: "p1", resumeToken: "resume", expectedSeq: 1,
+      audioContentHash: null, beatmapContentHash: null,
+    });
+    establishRound(h, R1, "sel-1", 1);
+    h.socket.server({ type: "opponent_progress", slot: "p2", stage: "upload", pct: 67 });
+    expect(h.conn.getSnapshot().opponentProgress).toEqual({ slot: "p2", stage: "upload", pct: 67 });
+    establishRound(h, "round-2", "sel-2", 2);
+    expect(h.conn.getSnapshot().opponentProgress).toBeNull();
   });
 });
 

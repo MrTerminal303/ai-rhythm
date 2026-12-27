@@ -163,3 +163,6 @@ venv/
 # web_app/game/evidence/v4/ are COMMITTED (gate records, energy sim, bot
 # report, Ensomi acceptance gate). The authoritative per-file allowlist
 # lives in web_app/game/.gitignore (the closest `evidence/*` rule wins).
+
+docs/
+_untracked-staging

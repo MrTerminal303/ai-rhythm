@@ -106,10 +106,10 @@ describe("uploadSelectionAudio", () => {
       requestId: "rq-1",
       uploadId: "u-existing",
       objectKey: "temp-audio/.../audio.mp3",
-      signedUrl: "https://sup.example/download?sig=x",
+      signedUrl: null,
       expiresAtMs: 1_900_000_000_000,
       exists: true,
-      uploadUrlKind: "download",
+      uploadUrlKind: "reuse",
     };
     const outcome = await uploadSelectionAudio({
       file,

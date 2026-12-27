@@ -1,8 +1,8 @@
 # B6 — Live RLS + grants evidence (W3 T23 / W5 T22 Step 4)
 
-**Run date:** 2026-11-22. **Project ref:** `crxlxefkfylmsyaprgzj`
-(`https://crxlxefkfylmsyaprgzj.supabase.co`). **Publishable key used:**
-`sb_publishable_ArPrms597uDsQLB4asxATg_ojMQGco7`. **Test email domain:**
+**Run date:** 2026-11-22. **Project reference and publishable key:** redacted from
+repository evidence. The test used a dedicated Supabase test project and a
+publishable client key; no service-role key is recorded here. **Test email domain:**
 `proton.me` (the suite's `SUPABASE_TEST_EMAIL_DOMAIN` default — the original
 `@example.com` is RFC-2606-reserved and Supabase rejects it, fixed in commit
 `a71956e`).
@@ -58,4 +58,4 @@ zero-touch invariant) is never reached because the guest play step fails first.
   step's playback timing; not an RLS defect, unblocks on D8.
 
 **A mocked-Supabase unit test did NOT satisfy this gate** — all 6 cases ran
-against the real `crxlxefkfylmsyaprgzj` project.
+against the real dedicated Supabase test project (project identifier redacted).

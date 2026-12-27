@@ -154,7 +154,7 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
   // The content panel — `.db-hud-panel.db-chamfer` (Task 1 tokens).
   const shell: ReactNode = animate ? (
     <motion.div
-      className="db-hud-panel db-chamfer flex w-full flex-col"
+      className="route-shell-card db-hud-panel db-chamfer flex w-full flex-col"
       style={{ padding: "var(--layout-shell-padding)", fontFamily: "var(--font-mono)", gap: "var(--layout-shell-gap)" }}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
@@ -164,7 +164,7 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
     </motion.div>
   ) : (
     <div
-      className="db-hud-panel db-chamfer flex w-full flex-col"
+      className="route-shell-card db-hud-panel db-chamfer flex w-full flex-col"
       style={{ padding: "var(--layout-shell-padding)", fontFamily: "var(--font-mono)", gap: "var(--layout-shell-gap)" }}
     >
       {panelInner}
@@ -177,7 +177,7 @@ export function RouteShell(p: RouteShellProps): React.JSX.Element {
   // layout's copy — for `style: "art"` the art tile the layout mounts would be
   // covered by this one's plain field.
   return (
-    <main className="relative z-[1] mx-auto flex min-h-screen w-full max-w-6xl flex-col items-center justify-center" style={{ padding: "var(--layout-page-padding)", gap: "var(--layout-page-gap)" }}>
+    <main className="route-shell-main relative z-[1] mx-auto flex min-h-screen w-full max-w-6xl flex-col items-center justify-center" style={{ padding: "var(--layout-page-padding)", gap: "var(--layout-page-gap)" }}>
       {shell}
     </main>
   );

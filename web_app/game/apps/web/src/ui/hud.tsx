@@ -109,13 +109,16 @@ export function Hud({
       {/* F-08: pinned top-right only at ≥848px (the width where the centered row can no
           longer reach it); below that the strip flows under COMBO — same anchor model,
           different anchor, never overlapping the readouts at any width ≥320 */}
-      <div className="absolute right-4 top-4 flex gap-2 max-[848px]:static">
+      <div className="absolute right-4 top-4 flex gap-2 max-[848px]:static" data-testid="hud-key-strip">
         {KEYS.map(([label, lane]) => {
           const k = keyLabels?.[lane] ?? label;
           return (
             <span
               key={label}
-              data-key={k}
+              /* data-key is the e2e hook (w2-hud F-08) — keep it the canonical
+                 D/F/J/K so the selector is stable; the DISPLAYED label stays
+                 the user's bind (k). */
+              data-key={label}
               className="flex h-9 w-9 items-center justify-center rounded-[6px] border text-sm"
               style={{
                 borderColor: "var(--line)",
